@@ -1,26 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Eye, FileText, Image as ImageIcon, Paperclip, Upload, X } from 'lucide-react';
-import { downloadAuthorizedBlob, fetchAuthorizedObjectUrl, uploadFiles } from '../lib/api';
-import type { FileAttachment } from '../types/portal';
+import {
+  downloadFirestoreFile,
+  fetchFileObjectUrl,
+  uploadFilesToFirestore,
+} from '../lib/portalStore';
+import type { FileAttachment, PortalUser } from '../types/portal';
 
 interface AttachmentUploaderProps {
   attachments: FileAttachment[];
   onChange: (next: FileAttachment[]) => void;
+  currentUser: PortalUser;
   category?: string;
-  visibility?: string;
-  councilId?: number | null;
-  unitId?: number | null;
+  visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam';
+  councilId?: string | null;
+  unitId?: string | null;
   label?: string;
+  accept?: string;
 }
 
 export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
   attachments,
   onChange,
+  currentUser,
   category = 'belge',
   visibility = 'unit',
   councilId,
   unitId,
   label = 'Fotoğraf veya Belge Ekle',
+  accept = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv',
 }) => {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,12 +39,16 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
     setUploading(true);
     setError(null);
     try {
-      const uploaded = await uploadFiles(files, {
-        category,
-        visibility,
-        council_id: councilId,
-        unit_id: unitId,
-      });
+      const uploaded = await uploadFilesToFirestore(
+        files,
+        {
+          category,
+          visibility,
+          council_id: councilId,
+          unit_id: unitId,
+        },
+        currentUser
+      );
       onChange([...attachments, ...uploaded]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Dosya yüklenemedi.');
@@ -56,7 +68,7 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
           <input
             type="file"
             multiple
-            accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv"
+            accept={accept}
             className="hidden"
             onChange={handleSelect}
             disabled={uploading}
@@ -109,7 +121,7 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
   const handleDownload = async (file: FileAttachment) => {
     setActionError(null);
     try {
-      await downloadAuthorizedBlob(`/api/files/${file.id}/download`, file.original_name);
+      await downloadFirestoreFile(file);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'İndirme hatası');
     }
@@ -118,7 +130,7 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
   const handlePreview = async (file: FileAttachment) => {
     setActionError(null);
     try {
-      const url = await fetchAuthorizedObjectUrl(`/api/files/${file.id}/download`);
+      const url = await fetchFileObjectUrl(file.id);
       setPreviewFile({ file, url });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Önizleme açılamadı');

@@ -4,34 +4,51 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
+  Activity,
+  Award,
   Bell,
   Building2,
   CheckSquare,
   Crown,
   FolderArchive,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Mail,
   Menu,
   Send,
   Shield,
+  Users,
   X,
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { CommunicationsCenter } from './components/CommunicationsCenter';
 import { CouncilOverview } from './components/CouncilOverview';
 import { EmergencyBanner } from './components/EmergencyBanner';
+import { ExamResultsView } from './components/ExamResultsView';
 import { HighCouncilCenter } from './components/HighCouncilCenter';
 import { LoginScreen } from './components/LoginScreen';
+import { ManagementRosterView } from './components/ManagementRosterView';
+import { SystemMovementsView } from './components/SystemMovementsView';
 import { TasksAndArchive } from './components/TasksAndArchive';
 import { UnitWorkspace } from './components/UnitWorkspace';
-import { apiFetch, formatCurrency, setAuthToken } from './lib/api';
+import { auth, PortalErrorBoundary } from './lib/firebase';
+import {
+  type DashboardPayload,
+  fetchDashboard,
+  fetchStructure,
+  formatCurrency,
+  isFullViewerUser,
+  isHighAdminUser,
+  resolveSignedInSession,
+  signOutPortal,
+  subscribeEmergencies,
+  subscribeMyNotifications,
+} from './lib/portalStore';
 import type {
   Council,
-  DevelopmentRecord,
-  EmergencyBroadcast,
+  DirectoryUser,
   PortalUser,
   RoleDefinition,
   Unit,
@@ -39,39 +56,25 @@ import type {
 
 type NavView =
   | { type: 'dashboard' }
-  | { type: 'unit'; unitId: number }
-  | { type: 'council'; councilId: number }
+  | { type: 'unit'; unitId: string }
+  | { type: 'council'; councilId: string }
   | { type: 'notifications' }
   | { type: 'directives' }
   | { type: 'correspondence' }
   | { type: 'tasks' }
   | { type: 'archive' }
   | { type: 'high_council' }
+  | { type: 'system_movements' }
+  | { type: 'management_roster' }
+  | { type: 'exam_results' }
   | { type: 'admin' };
 
-interface DirectoryUser {
-  id: number;
-  username: string;
-  full_name: string;
-  role_title: string;
-  council_id: number | null;
-  unit_id: number | null;
-  custom_title: string;
-}
-
-interface DashboardPayload {
-  unreadNotifications: number;
-  activeEmergencies: EmergencyBroadcast[];
-  myOpenTasks: number;
-  unitMonthlyDevelopments: number;
-  unitMonthlySalesCount: number;
-  unitMonthlyRevenue: number;
-  recentDevelopments: DevelopmentRecord[];
-}
-
-export default function App() {
+function PortalShell() {
   const [user, setUser] = useState<PortalUser | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [bootstrapFbUser, setBootstrapFbUser] = useState<FirebaseUser | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
   const [councils, setCouncils] = useState<Council[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [roles, setRoles] = useState<RoleDefinition[]>([]);
@@ -80,111 +83,11 @@ export default function App() {
   const [view, setView] = useState<NavView>({ type: 'dashboard' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Change password modal
-  const [pwModalOpen, setPwModalOpen] = useState(false);
-  const [currentPw, setCurrentPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [pwFeedback, setPwFeedback] = useState<string | null>(null);
+  const initializedViewUidRef = useRef<string | null>(null);
 
-  const wsRef = useRef<WebSocket | null>(null);
-
-  const loadStructureAndDashboard = useCallback(async () => {
-    if (!token) return;
-    try {
-      const [sRes, dRes] = await Promise.all([
-        apiFetch<{
-          councils: Council[];
-          units: Unit[];
-          roles: RoleDefinition[];
-          directory: DirectoryUser[];
-          me: PortalUser;
-        }>('/api/structure'),
-        apiFetch<DashboardPayload>('/api/dashboard'),
-      ]);
-      setCouncils(sRes.councils);
-      setUnits(sRes.units);
-      setRoles(sRes.roles);
-      setDirectory(sRes.directory);
-      setUser(sRes.me);
-      setDashboard(dRes);
-    } catch {
-      // Session expired or invalid
-      setAuthToken(null);
-      setToken(null);
-      setUser(null);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    if (token) {
-      loadStructureAndDashboard();
-    }
-  }, [token, loadStructureAndDashboard]);
-
-  // WebSocket real-time connection for emergency alerts & notifications
-  useEffect(() => {
-    if (!token) return;
-    let closedByUser = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
-      wsRef.current = ws;
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(String(event.data || '{}')) as { event?: string };
-          if (
-            msg.event === 'emergency:created' ||
-            msg.event === 'emergency:closed' ||
-            msg.event === 'notification:created'
-          ) {
-            loadStructureAndDashboard();
-          }
-        } catch {
-          // ignore
-        }
-      };
-
-      ws.onclose = () => {
-        if (!closedByUser) {
-          reconnectTimer = setTimeout(connect, 4000);
-        }
-      };
-    };
-
-    connect();
-    return () => {
-      closedByUser = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      wsRef.current?.close();
-      wsRef.current = null;
-    };
-  }, [token, loadStructureAndDashboard]);
-
-  // Immediately close this tab's server session when the tab/browser is closed or refreshed
-  useEffect(() => {
-    if (!token) return;
-    const handlePageHide = () => {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        keepalive: true,
-      }).catch(() => {
-        // ignore
-      });
-    };
-    window.addEventListener('pagehide', handlePageHide);
-    return () => {
-      window.removeEventListener('pagehide', handlePageHide);
-    };
-  }, [token]);
-
-  const handleAuthenticated = (loggedUser: PortalUser, rawToken: string) => {
-    setAuthToken(rawToken);
-    setToken(rawToken);
-    setUser(loggedUser);
+  const applyInitialViewForUser = useCallback((loggedUser: PortalUser) => {
+    if (initializedViewUidRef.current === loggedUser.uid) return;
+    initializedViewUidRef.current = loggedUser.uid;
     if (loggedUser.scope === 'unit_head' && loggedUser.unit_id) {
       setView({ type: 'unit', unitId: loggedUser.unit_id });
     } else if (loggedUser.scope === 'council_chair' && loggedUser.council_id) {
@@ -194,57 +97,125 @@ export default function App() {
     } else {
       setView({ type: 'dashboard' });
     }
-    if (loggedUser.must_change_password) {
-      setPwModalOpen(true);
+  }, []);
+
+  const loadStructureAndDashboard = useCallback(
+    async (targetUser?: PortalUser | null) => {
+      const activeUser = targetUser ?? user;
+      if (!activeUser) return;
+      try {
+        const [sRes, dRes] = await Promise.all([
+          fetchStructure(),
+          fetchDashboard(activeUser),
+        ]);
+        setCouncils(sRes.councils);
+        setUnits(sRes.units);
+        setRoles(sRes.roles);
+        setDirectory(sRes.directory);
+        setDashboard(dRes);
+      } catch (err) {
+        console.error('Portal verileri yüklenemedi:', err);
+      }
+    },
+    [user]
+  );
+
+  // Firebase Auth persistent session listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        initializedViewUidRef.current = null;
+        setUser(null);
+        setBootstrapFbUser(null);
+        setDashboard(null);
+        setCheckingAuth(false);
+        return;
+      }
+
+      setCheckingAuth(true);
+      try {
+        const res = await resolveSignedInSession(fbUser);
+        if (res.status === 'authenticated') {
+          setBootstrapFbUser(null);
+          setAuthNotice(null);
+          setUser(res.user);
+          applyInitialViewForUser(res.user);
+        } else if (res.status === 'needs_bootstrap') {
+          setUser(null);
+          setBootstrapFbUser(res.fbUser);
+          setAuthNotice(null);
+        } else if (res.status === 'uninvited') {
+          setUser(null);
+          setBootstrapFbUser(null);
+          setAuthNotice(
+            `"${res.email}" Google hesabı yetkili listesinde tanımlı değil. Yönetici Panelinden davet edilmelidir.`
+          );
+        } else if (res.status === 'disabled') {
+          setUser(null);
+          setBootstrapFbUser(null);
+          setAuthNotice(res.reason);
+        }
+      } catch (err) {
+        setUser(null);
+        setBootstrapFbUser(null);
+        setAuthNotice(
+          err instanceof Error ? err.message : 'Google oturum doğrulaması tamamlanamadı.'
+        );
+      } finally {
+        setCheckingAuth(false);
+      }
+    });
+    return () => unsub();
+  }, [applyInitialViewForUser]);
+
+  // Load portal data when authenticated user changes
+  useEffect(() => {
+    if (user) {
+      loadStructureAndDashboard(user);
     }
+  }, [user, loadStructureAndDashboard]);
+
+  // Firestore real-time listeners for emergency alerts & notifications
+  useEffect(() => {
+    if (!user) return;
+    const unsubEmerg = subscribeEmergencies(user, () => {
+      void loadStructureAndDashboard(user);
+    });
+    const unsubNotifs = subscribeMyNotifications(user, () => {
+      void loadStructureAndDashboard(user);
+    });
+    return () => {
+      unsubEmerg();
+      unsubNotifs();
+    };
+  }, [user, loadStructureAndDashboard]);
+
+  const handleAuthenticated = (loggedUser: PortalUser) => {
+    setBootstrapFbUser(null);
+    setAuthNotice(null);
+    setUser(loggedUser);
+    applyInitialViewForUser(loggedUser);
   };
 
-  const handleLogout = () => {
-    const activeToken = token;
-    wsRef.current?.close();
-    wsRef.current = null;
-    setAuthToken(null);
-    setToken(null);
+  const handleLogout = async () => {
+    const active = user;
+    initializedViewUidRef.current = null;
     setUser(null);
+    setBootstrapFbUser(null);
     setDashboard(null);
-    if (activeToken) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${activeToken}` },
-        keepalive: true,
-      }).catch(() => {
-        // ignore
-      });
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwFeedback(null);
-    try {
-      const res = await apiFetch<{ user: PortalUser }>('/api/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({ current_password: currentPw, new_password: newPw }),
-      });
-      setUser(res.user);
-      setCurrentPw('');
-      setNewPw('');
-      setPwModalOpen(false);
-    } catch (err) {
-      setPwFeedback(err instanceof Error ? err.message : 'Şifre değiştirilemedi.');
-    }
+    await signOutPortal(active);
   };
 
   const visibleCouncils = useMemo(() => {
     if (!user) return [];
-    if (user.scope === 'top_executive' || user.scope === 'high_council') return councils;
+    if (isFullViewerUser(user)) return councils;
     if (user.council_id) return councils.filter((c) => c.id === user.council_id);
     return [];
   }, [user, councils]);
 
   const visibleUnits = useMemo(() => {
     if (!user) return [];
-    if (user.scope === 'top_executive' || user.scope === 'high_council') return units;
+    if (isFullViewerUser(user)) return units;
     if (user.scope === 'council_chair' && user.council_id) {
       return units.filter((u) => u.council_id === user.council_id);
     }
@@ -267,16 +238,29 @@ export default function App() {
     if (view.type === 'correspondence') return 'Kurullar Arası Yazışma';
     if (view.type === 'tasks') return 'Görev Takibi';
     if (view.type === 'archive') return 'Dijital Arşiv';
-    if (view.type === 'high_council') return 'Yüksek Konsey Kayıtları';
+    if (view.type === 'high_council') return 'Yüksek Konsey Arşivi';
+    if (view.type === 'system_movements') return 'Sistem Hareketleri';
+    if (view.type === 'management_roster') return 'Yönetim Kadrosu';
+    if (view.type === 'exam_results') return 'Sınav Sonuçları';
     if (view.type === 'admin') return 'Yönetici Paneli';
     return 'Portal';
   }, [view, units, councils]);
 
-  if (!user || !token) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+  if (!user) {
+    return (
+      <LoginScreen
+        onAuthenticated={handleAuthenticated}
+        bootstrapFbUser={bootstrapFbUser}
+        onBootstrapComplete={handleAuthenticated}
+        authNotice={authNotice}
+        checkingAuth={checkingAuth}
+      />
+    );
   }
 
-  const isFullViewer = user.scope === 'top_executive' || user.scope === 'high_council';
+  const isTopExecutive = user.scope === 'top_executive';
+  const isFullViewer = isFullViewerUser(user);
+  const canViewExams = isHighAdminUser(user);
   const myUnit = user.unit_id ? units.find((u) => u.id === user.unit_id) : undefined;
 
   const navigate = (next: NavView) => {
@@ -497,6 +481,43 @@ export default function App() {
             </div>
           )}
 
+          {/* Executive Roster & Exam Results (Strictly Role-Scoped) */}
+          {(isTopExecutive || canViewExams) && (
+            <div className="space-y-1 pt-2 border-t border-[#1E1820]">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#8E847C]">
+                ÜST YÖNETİM & SINAVLAR
+              </div>
+              {isTopExecutive && (
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'management_roster' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'management_roster'
+                      ? 'bg-[#7C1D30] text-[#F8F3EA]'
+                      : 'text-[#E2C483] hover:bg-[#17131A]'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>Yönetim Kadrosu</span>
+                </button>
+              )}
+              {canViewExams && (
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'exam_results' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'exam_results'
+                      ? 'bg-[#7C1D30] text-[#F8F3EA]'
+                      : 'text-[#E2C483] hover:bg-[#17131A]'
+                  }`}
+                >
+                  <Award className="w-4 h-4 shrink-0" />
+                  <span>Sınav Sonuçları</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* High Council & Admin */}
           {isFullViewer && (
             <div className="space-y-1 pt-2 border-t border-[#1E1820]">
@@ -517,6 +538,18 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => navigate({ type: 'system_movements' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'system_movements'
+                    ? 'bg-[#7C1D30] text-[#F8F3EA]'
+                    : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                }`}
+              >
+                <Activity className="w-4 h-4 shrink-0" />
+                <span>Sistem Hareketleri</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate({ type: 'admin' })}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                   view.type === 'admin'
@@ -532,19 +565,11 @@ export default function App() {
         </nav>
 
         {/* Bottom Actions */}
-        <div className="p-3 border-t border-[#241D25] flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setPwModalOpen(true)}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#141117] text-[#BFB5AC] hover:text-[#F3EFE8] cursor-pointer"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>Şifre Değiştir</span>
-          </button>
+        <div className="p-3 border-t border-[#241D25]">
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg border border-rose-500/30 bg-[#1B0E13] text-rose-200 hover:bg-rose-950/60 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg border border-rose-500/30 bg-[#1B0E13] text-rose-200 hover:bg-rose-950/60 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Çıkış</span>
@@ -587,7 +612,7 @@ export default function App() {
             <EmergencyBanner
               emergencies={dashboard.activeEmergencies}
               currentUser={user}
-              onUpdated={loadStructureAndDashboard}
+              onUpdated={() => loadStructureAndDashboard(user)}
             />
           )}
 
@@ -601,7 +626,7 @@ export default function App() {
                   Hoş Geldiniz, {user.full_name}
                 </h1>
                 <p className="text-sm text-[#A89F97] mt-1">
-                  The Witches Community kurumsal çalışma merkeziniz.
+                  The Witches Community kalıcı kurumsal çalışma merkeziniz.
                 </p>
               </div>
 
@@ -709,7 +734,7 @@ export default function App() {
                 councils={councils}
                 units={units}
                 currentUser={user}
-                onDataChanged={loadStructureAndDashboard}
+                onDataChanged={() => loadStructureAndDashboard(user)}
               />
             );
           })()}
@@ -723,7 +748,7 @@ export default function App() {
                 councils={councils}
                 allUnits={units}
                 currentUser={user}
-                onDataChanged={loadStructureAndDashboard}
+                onDataChanged={() => loadStructureAndDashboard(user)}
               />
             );
           })()}
@@ -736,7 +761,7 @@ export default function App() {
               councils={councils}
               units={units}
               currentUser={user}
-              onDataChanged={loadStructureAndDashboard}
+              onDataChanged={() => loadStructureAndDashboard(user)}
             />
           )}
 
@@ -747,11 +772,37 @@ export default function App() {
               units={units}
               directory={directory}
               currentUser={user}
-              onDataChanged={loadStructureAndDashboard}
+              onDataChanged={() => loadStructureAndDashboard(user)}
             />
           )}
 
-          {view.type === 'high_council' && isFullViewer && <HighCouncilCenter />}
+          {view.type === 'management_roster' && isTopExecutive && (
+            <ManagementRosterView
+              currentUser={user}
+              councils={councils}
+              units={units}
+            />
+          )}
+
+          {view.type === 'exam_results' && canViewExams && (
+            <ExamResultsView
+              currentUser={user}
+              councils={councils}
+              units={units}
+            />
+          )}
+
+          {view.type === 'high_council' && isFullViewer && (
+            <HighCouncilCenter
+              currentUser={user}
+              onOpenCouncil={(councilId) => navigate({ type: 'council', councilId })}
+              onOpenUnit={(unitId) => navigate({ type: 'unit', unitId })}
+            />
+          )}
+
+          {view.type === 'system_movements' && isFullViewer && (
+            <SystemMovementsView currentUser={user} />
+          )}
 
           {view.type === 'admin' && isFullViewer && (
             <AdminPanel
@@ -759,66 +810,19 @@ export default function App() {
               units={units}
               roles={roles}
               currentUser={user}
-              onStructureChanged={loadStructureAndDashboard}
+              onStructureChanged={() => loadStructureAndDashboard(user)}
             />
           )}
         </main>
       </div>
-
-      {/* Change Password Modal */}
-      {pwModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-          onClick={() => !user.must_change_password && setPwModalOpen(false)}
-        >
-          <form
-            onSubmit={handleChangePassword}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-md w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-4"
-          >
-            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
-              {user.must_change_password
-                ? 'Güvenlik Gereği Geçici Şifrenizi Güncelleyin'
-                : 'Hesap Şifresini Değiştir'}
-            </h3>
-            <input
-              type="password"
-              required
-              placeholder="Mevcut şifre"
-              value={currentPw}
-              onChange={(e) => setCurrentPw(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Yeni şifre (en az 6 karakter)"
-              value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
-            />
-            {pwFeedback && <p className="text-xs text-rose-400">{pwFeedback}</p>}
-            <div className="flex justify-end gap-2">
-              {!user.must_change_password && (
-                <button
-                  type="button"
-                  onClick={() => setPwModalOpen(false)}
-                  className="px-4 py-2 text-xs rounded-lg border border-[#342931] text-[#BFB5AC]"
-                >
-                  İptal
-                </button>
-              )}
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA]"
-              >
-                Şifreyi Güncelle
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <PortalErrorBoundary>
+      <PortalShell />
+    </PortalErrorBoundary>
   );
 }

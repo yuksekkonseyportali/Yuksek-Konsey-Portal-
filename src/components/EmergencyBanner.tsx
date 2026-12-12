@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
-import { apiFetch, formatDateTime } from '../lib/api';
+import {
+  ackEmergencyBroadcast,
+  closeEmergencyBroadcast,
+  formatDateTime,
+} from '../lib/portalStore';
 import type { EmergencyBroadcast, PortalUser } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
 
@@ -15,27 +19,27 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
   currentUser,
   onUpdated,
 }) => {
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const activeList = emergencies.filter((e) => e.status === 'aktif');
   if (activeList.length === 0) return null;
 
   const canClose =
     currentUser.scope === 'top_executive' || currentUser.unit_slug === 'guvenlik-ve-kriz';
 
-  const handleAck = async (id: number) => {
+  const handleAck = async (id: string) => {
     setBusyId(id);
     try {
-      await apiFetch(`/api/emergencies/${id}/ack`, { method: 'POST' });
+      await ackEmergencyBroadcast(currentUser, id);
       onUpdated();
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleClose = async (id: number) => {
+  const handleClose = async (id: string) => {
     setBusyId(id);
     try {
-      await apiFetch(`/api/emergencies/${id}/close`, { method: 'POST' });
+      await closeEmergencyBroadcast(currentUser, id);
       onUpdated();
     } finally {
       setBusyId(null);

@@ -1,65 +1,57 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
-import { apiFetch, setAuthToken } from '../lib/api';
+import React, { useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { LogIn, ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  BOOTSTRAPPED_OWNER_EMAIL,
+  completeFirstBootstrap,
+  resolveSignedInSession,
+  signInWithGooglePopup,
+} from '../lib/portalStore';
 import type { PortalUser } from '../types/portal';
 
 interface LoginScreenProps {
-  onAuthenticated: (user: PortalUser, token: string) => void;
+  onAuthenticated: (user: PortalUser) => void;
+  bootstrapFbUser?: FirebaseUser | null;
+  onBootstrapComplete?: (user: PortalUser) => void;
+  authNotice?: string | null;
+  checkingAuth?: boolean;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => {
-  const [needsBootstrap, setNeedsBootstrap] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const [mode, setMode] = useState<'login' | 'forgot' | 'bootstrap'>('login');
-
-  // Login fields
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-
-  // Bootstrap fields
-  const [fullName, setFullName] = useState('');
-
-  // Forgot password fields
-  const [forgotUsername, setForgotUsername] = useState('');
-  const [forgotNote, setForgotNote] = useState('');
-
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  onAuthenticated,
+  bootstrapFbUser,
+  onBootstrapComplete,
+  authNotice,
+  checkingAuth = false,
+}) => {
+  const [fullName, setFullName] = useState(bootstrapFbUser?.displayName || 'Cadıların Kraliçesi');
+  const [username, setUsername] = useState('kralice');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    apiFetch<{ needsBootstrap: boolean }>('/api/auth/bootstrap-status')
-      .then((res) => {
-        if (!active) return;
-        setNeedsBootstrap(res.needsBootstrap);
-        setMode(res.needsBootstrap ? 'bootstrap' : 'login');
-      })
-      .catch(() => {
-        if (active) setMode('login');
-      })
-      .finally(() => {
-        if (active) setChecking(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
+  const handleGoogleLogin = async () => {
+    setLocalError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ token: string; user: PortalUser }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password }),
-      });
-      setAuthToken(res.token);
-      onAuthenticated(res.user, res.token);
+      const fbUser = await signInWithGooglePopup();
+      const resolution = await resolveSignedInSession(fbUser);
+      if (resolution.status === 'authenticated') {
+        onAuthenticated(resolution.user);
+      } else if (resolution.status === 'uninvited') {
+        setLocalError(
+          `"${resolution.email}" hesabı henüz yetkili listesinde tanımlı değil. Yönetici Panelinden bu Google e-postası için davet oluşturulmalıdır.`
+        );
+      } else if (resolution.status === 'disabled') {
+        setLocalError(resolution.reason);
+      }
+      // If needs_bootstrap, onAuthStateChanged in App.tsx sets bootstrapFbUser automatically
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Giriş yapılamadı.');
+      const msg = err instanceof Error ? err.message : 'Google ile giriş yapılamadı.';
+      if (msg.includes('popup-closed-by-user')) {
+        setLocalError('Giriş penceresi kapatıldı. Lütfen tekrar deneyin.');
+      } else {
+        setLocalError(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -67,44 +59,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    if (!bootstrapFbUser) return;
+    setLocalError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ token: string; user: PortalUser }>('/api/auth/bootstrap', {
-        method: 'POST',
-        body: JSON.stringify({
-          username,
-          full_name: fullName,
-          password,
-        }),
-      });
-      setAuthToken(res.token);
-      onAuthenticated(res.user, res.token);
+      const portalUser = await completeFirstBootstrap(bootstrapFbUser, fullName, username);
+      if (onBootstrapComplete) {
+        onBootstrapComplete(portalUser);
+      } else {
+        onAuthenticated(portalUser);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'İlk kurulum tamamlanamadı.');
+      setLocalError(err instanceof Error ? err.message : 'İlk kurulum tamamlanamadı.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleForgot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-    setSubmitting(true);
-    try {
-      const res = await apiFetch<{ message: string }>('/api/auth/forgot-password', {
-        method: 'POST',
-        body: JSON.stringify({ username: forgotUsername, note: forgotNote }),
-      });
-      setSuccessMsg(res.message);
-      setForgotNote('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Talep gönderilemedi.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const activeError = localError || authNotice;
 
   return (
     <div className="min-h-screen bg-[#09080A] text-[#F3EFE8] flex items-center justify-center p-6 relative overflow-hidden">
@@ -136,20 +108,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
         <div className="h-px bg-gradient-to-r from-transparent via-[#C8A45D]/40 to-transparent mb-6" />
 
-        {checking ? (
+        {checkingAuth ? (
           <div className="py-10 text-center text-sm text-[#A89F97]">
-            Sistem durumu kontrol ediliyor...
+            Kalıcı oturum durumu kontrol ediliyor...
           </div>
-        ) : mode === 'bootstrap' && needsBootstrap ? (
+        ) : bootstrapFbUser ? (
           <form onSubmit={handleBootstrap} className="space-y-4">
             <div className="p-3.5 rounded-lg border border-[#C8A45D]/30 bg-[#17131A] text-xs text-[#E8DFD3] leading-relaxed">
               <div className="flex items-center gap-2 font-semibold text-[#E2C483] mb-1">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>İlk Yönetici Kurulumu</span>
+                <span>İlk Kalıcı Yönetici Kurulumu</span>
               </div>
-              Sistemde henüz kayıtlı yetkili bulunmamaktadır. İlk kurulum olarak{' '}
+              Google hesabınız doğrulandı (
+              <span className="text-[#F8F3EA] font-medium">{bootstrapFbUser.email}</span>).{' '}
               <span className="text-[#F8F3EA] font-medium">Cadıların Kraliçesi</span> ana yönetici
-              hesabını oluşturun.
+              profilini oluşturun. Tüm kayıtlar ve yüklenen dosyalar kalıcı olarak buluta kaydedilecektir.
             </div>
 
             <div>
@@ -159,7 +132,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Örn: Selene Valerius"
+                placeholder="Örn: Cadıların Kraliçesi"
                 className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
               />
             </div>
@@ -173,29 +146,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Örn: krealice"
+                placeholder="Örn: kralice"
                 className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
-                Yönetici Şifresi (en az 6 karakter)
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-              />
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200">
-                {error}
+            {activeError && (
+              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed">
+                {activeError}
               </div>
             )}
 
@@ -207,137 +165,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               {submitting ? 'Kurulum Tamamlanıyor...' : 'Yönetici Hesabını Oluştur ve Gir'}
             </button>
           </form>
-        ) : mode === 'forgot' ? (
-          <form onSubmit={handleForgot} className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#E2C483]">Şifre Sıfırlama Talebi</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                  setSuccessMsg(null);
-                }}
-                className="inline-flex items-center gap-1 text-xs text-[#A89F97] hover:text-[#F3EFE8]"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Girişe Dön</span>
-              </button>
-            </div>
-            <p className="text-xs text-[#A89F97] leading-relaxed">
-              Güvenlik gereği şifreler yalnızca üst yönetim tarafından sıfırlanır. Kullanıcı adınızı
-              girerek yönetici paneline talep iletebilirsiniz.
-            </p>
-            <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
-                Kullanıcı Adı
-              </label>
-              <input
-                type="text"
-                required
-                value={forgotUsername}
-                onChange={(e) => setForgotUsername(e.target.value)}
-                placeholder="yetkili_kullanici"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
-                Açıklama / Kurul Bilgisi (Opsiyonel)
-              </label>
-              <textarea
-                rows={2}
-                value={forgotNote}
-                onChange={(e) => setForgotNote(e.target.value)}
-                placeholder="İletişim veya doğrulama notunuz..."
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-              />
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200">
-                {error}
-              </div>
-            )}
-            {successMsg && (
-              <div className="p-3 rounded-lg border border-emerald-500/40 bg-emerald-950/30 text-xs text-emerald-200">
-                {successMsg}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {submitting ? 'Gönderiliyor...' : 'Sıfırlama Talebi Gönder'}
-            </button>
-          </form>
         ) : (
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
-                Kullanıcı Adı
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-[#8E847C] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Kullanıcı adınız"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-                />
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-lg border border-[#2D232A] bg-[#16121A] text-xs text-[#D6CEC5] leading-relaxed">
+              <div className="flex items-center gap-2 font-semibold text-[#E2C483] mb-1">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Kalıcı Bulut Yetkili Girişi</span>
               </div>
+              Tüm kullanıcılar, kurul kayıtları, dosyalar ve arşivler kalıcı veritabanında korunur. Site güncellemelerinde hiçbir kayıt silinmez; aynı hesapla dilediğiniz cihazdan giriş yapabilirsiniz.
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">Şifre</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#8E847C] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-                />
-              </div>
-            </div>
-
-            {error && (
+            {activeError && (
               <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed">
-                {error}
+                {activeError}
               </div>
             )}
 
             <button
-              type="submit"
+              type="button"
+              onClick={handleGoogleLogin}
               disabled={submitting}
-              className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-2.5 py-3 px-4 text-sm font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/50 transition-colors cursor-pointer disabled:opacity-60"
             >
-              {submitting ? 'Doğrulanıyor...' : 'Giriş Yap'}
+              <LogIn className="w-4 h-4" />
+              <span>{submitting ? 'Google Doğrulanıyor...' : 'Google Hesabı ile Giriş Yap'}</span>
             </button>
 
-            <div className="flex items-center justify-between pt-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('forgot');
-                  setError(null);
-                }}
-                className="inline-flex items-center gap-1.5 text-[#C8A45D] hover:text-[#E2C483] transition-colors"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Şifremi unuttum</span>
-              </button>
-              <span className="text-[#786F68]">Yalnızca yetkili hesaplar</span>
-            </div>
-          </form>
+            <p className="text-[11px] text-center text-[#8E847C] leading-relaxed">
+              Ana yönetici hesabı ({BOOTSTRAPPED_OWNER_EMAIL}) veya Yönetici Panelinden davet edilen yetkili Google hesapları giriş yapabilir.
+            </p>
+          </div>
         )}
       </div>
     </div>

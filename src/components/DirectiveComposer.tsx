@@ -1,22 +1,24 @@
 import React, { useState } from 'react';
 import { Send } from 'lucide-react';
-import { apiFetch } from '../lib/api';
-import type { Council, FileAttachment, Unit } from '../types/portal';
+import { sendDirectives } from '../lib/portalStore';
+import type { Council, FileAttachment, PortalUser, Unit } from '../types/portal';
 import { AttachmentUploader } from './AttachmentField';
 
 interface DirectiveComposerProps {
+  currentUser: PortalUser;
   councils: Council[];
   units: Unit[];
   onSent?: () => void;
 }
 
 export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
+  currentUser,
   councils,
   units,
   onSent,
 }) => {
   const [targetType, setTargetType] = useState<'council' | 'unit'>('council');
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [multiMode, setMultiMode] = useState(false);
   const [title, setTitle] = useState('');
   const [bodyText, setBodyText] = useState('');
@@ -24,7 +26,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const toggleTarget = (id: number) => {
+  const toggleTarget = (id: string) => {
     if (!multiMode) {
       setSelectedIds([id]);
       return;
@@ -43,15 +45,12 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
     }
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ count: number }>('/api/directives', {
-        method: 'POST',
-        body: JSON.stringify({
-          target_type: targetType,
-          target_ids: selectedIds,
-          title,
-          body_text: bodyText,
-          attachment_ids: attachments.map((a) => a.id),
-        }),
+      const count = await sendDirectives(currentUser, councils, units, {
+        target_type: targetType,
+        target_ids: selectedIds,
+        title,
+        body_text: bodyText,
+        attachment_ids: attachments.map((a) => a.id),
       });
       setTitle('');
       setBodyText('');
@@ -59,7 +58,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
       setSelectedIds([]);
       setFeedback({
         type: 'ok',
-        text: `${res.count} hedefe talimat başarıyla iletildi ve Yüksek Konsey kayıtlarına işlendi.`,
+        text: `${count} hedefe talimat başarıyla iletildi ve Yüksek Konsey kayıtlarına işlendi.`,
       });
       onSent?.();
     } catch (err) {
@@ -194,6 +193,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
         <AttachmentUploader
           attachments={attachments}
           onChange={setAttachments}
+          currentUser={currentUser}
           category="talimat"
           visibility="all"
           label="Talimat Eki (Fotoğraf veya Belge)"

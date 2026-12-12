@@ -18,11 +18,11 @@ export const CouncilOverview: React.FC<CouncilOverviewProps> = ({
   onDataChanged,
 }) => {
   const councilUnits = allUnits.filter((u) => u.council_id === council.id);
-  const [selectedUnitId, setSelectedUnitId] = useState<number>(councilUnits[0]?.id || 0);
+  const [selectedUnitId, setSelectedUnitId] = useState<string>(councilUnits[0]?.id || '');
 
   useEffect(() => {
     const first = allUnits.find((u) => u.council_id === council.id);
-    setSelectedUnitId(first?.id || 0);
+    setSelectedUnitId(first?.id || '');
   }, [council.id, allUnits]);
 
   const activeUnit = councilUnits.find((u) => u.id === selectedUnitId) || councilUnits[0];

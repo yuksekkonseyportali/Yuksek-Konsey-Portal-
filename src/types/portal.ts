@@ -6,7 +6,7 @@ export type RoleScope =
   | 'custom';
 
 export interface Council {
-  id: number;
+  id: string;
   slug: string;
   name: string;
   chair_role_title: string;
@@ -16,8 +16,8 @@ export interface Council {
 }
 
 export interface Unit {
-  id: number;
-  council_id: number;
+  id: string;
+  council_id: string;
   council_name?: string;
   slug: string;
   name: string;
@@ -29,85 +29,138 @@ export interface Unit {
 }
 
 export interface RoleDefinition {
-  id: number;
+  id: string;
   role_key: string;
   title: string;
   scope: RoleScope;
-  council_id: number | null;
-  unit_id: number | null;
+  council_id: string;
+  unit_id: string;
   permissions: string[];
   is_system: number;
 }
 
 export interface PortalUser {
-  id: number;
+  id: string;
+  uid: string;
+  email: string;
   username: string;
   full_name: string;
   role_key: string;
   role_title: string;
   scope: RoleScope;
-  council_id: number | null;
-  council_name?: string | null;
-  unit_id: number | null;
-  unit_name?: string | null;
-  unit_slug?: string | null;
+  council_id: string;
+  council_name?: string;
+  unit_id: string;
+  unit_name?: string;
+  unit_slug?: string;
   custom_title: string;
   permissions: string[];
   is_active: number;
   is_archived: number;
-  must_change_password: number;
-  has_active_session?: number;
-  last_login_at: string | null;
+  last_login_at: string;
+  created_at: string;
+}
+
+export interface DirectoryUser {
+  id: string;
+  uid: string;
+  username: string;
+  full_name: string;
+  role_title: string;
+  scope: RoleScope;
+  council_id: string;
+  unit_id: string;
+  custom_title: string;
+  is_active: number;
+  is_archived: number;
+}
+
+export interface UserInvite {
+  id: string;
+  email: string;
+  username: string;
+  full_name: string;
+  role_key: string;
+  role_title: string;
+  scope: RoleScope;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
+  unit_slug: string;
+  custom_title: string;
+  permissions: string[];
+  seniority: '' | 'kidemli' | 'kidemsiz';
+  is_active: number;
+  consumed_uid: string;
+  created_by_uid: string;
   created_at: string;
 }
 
 export interface FileAttachment {
-  id: number;
+  id: string;
   original_name: string;
   mime_type: string;
   size_bytes: number;
+  chunk_count?: number;
   category: string;
+  council_id?: string;
+  council_name?: string;
+  unit_id?: string;
+  unit_name?: string;
+  visibility?: string;
+  uploader_uid?: string;
+  is_archived?: number;
   created_at: string;
 }
 
 export interface DevelopmentRecord {
-  id: number;
-  council_id: number;
+  id: string;
+  council_id: string;
   council_name: string;
-  unit_id: number;
+  unit_id: string;
   unit_name: string;
   title: string;
   description: string;
   body_text: string;
   event_date: string;
-  author_id: number;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface InventoryItem {
-  id: number;
-  unit_id: number;
+  id: string;
+  council_id: string;
+  council_name?: string;
+  unit_id: string;
+  unit_name?: string;
   product_name: string;
   category: string;
   stock_quantity: number;
   unit_price: number;
   entry_date: string;
   description: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
+  created_by_uid: string;
   created_by_name: string;
   created_at: string;
 }
 
 export interface InventoryHistoryEntry {
-  id: number;
-  inventory_id: number;
+  id: string;
+  council_id: string;
+  unit_id: string;
+  inventory_id: string;
   product_name: string;
   change_amount: number;
   previous_qty: number;
   new_qty: number;
   reason: string;
+  actor_uid: string;
   actor_name: string;
   created_at: string;
 }
@@ -120,12 +173,12 @@ export type ShippingStatus =
   | 'Tamamlandı';
 
 export interface SaleRecord {
-  id: number;
-  council_id: number;
+  id: string;
+  council_id: string;
   council_name: string;
-  unit_id: number;
+  unit_id: string;
   unit_name: string;
-  inventory_id: number | null;
+  inventory_id: string;
   item_name: string;
   quantity: number;
   customer_name: string;
@@ -133,23 +186,26 @@ export interface SaleRecord {
   listed_price: number;
   amount_received: number;
   sale_date: string;
-  appointment_date: string | null;
+  appointment_date: string;
   description: string;
   product_type: 'fiziki' | 'dijital' | 'hizmet';
-  ship_due_date: string | null;
-  shipping_status: ShippingStatus | null;
+  ship_due_date: string;
+  shipping_status: ShippingStatus;
   is_shipped: number;
-  shipped_at: string | null;
-  tracking_number: string | null;
-  author_id: number;
+  shipped_at: string;
+  tracking_number: string;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface AuditReportReply {
-  id: number;
-  report_id: number;
+  id: string;
+  council_id: string;
+  report_id: string;
+  author_uid: string;
   author_name: string;
   author_title: string;
   reply_text: string;
@@ -157,28 +213,34 @@ export interface AuditReportReply {
 }
 
 export interface AuditMinute {
-  id: number;
-  report_id: number;
+  id: string;
+  council_id: string;
+  unit_id: string;
+  report_id: string;
   report_title?: string;
   title: string;
   minute_date: string;
   body_text: string;
-  author_id: number;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface AuditReport {
-  id: number;
-  council_id: number;
-  unit_id: number;
+  id: string;
+  council_id: string;
+  council_name?: string;
+  unit_id: string;
+  unit_name?: string;
   title: string;
   report_date: string;
   description: string;
   body_text: string;
-  author_id: number;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   replies: AuditReportReply[];
   minutes: AuditMinute[];
@@ -186,44 +248,58 @@ export interface AuditReport {
 }
 
 export interface MarketingGoal {
-  id: number;
-  unit_id: number;
+  id: string;
+  council_id: string;
+  unit_id: string;
+  unit_name?: string;
+  council_name?: string;
   period_month: string;
   title: string;
   description: string;
   target_date: string;
   status: string;
   completion_rate: number;
+  author_uid: string;
   author_name: string;
   created_at: string;
 }
 
 export interface MarketingStrategy {
-  id: number;
-  unit_id: number;
+  id: string;
+  council_id: string;
+  unit_id: string;
+  unit_name?: string;
+  council_name?: string;
   title: string;
   description: string;
   campaign_date: string;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface FinancialRevision {
-  id: number;
-  entry_id: number;
+  id: string;
+  entry_id: string;
+  council_id: string;
+  unit_id: string;
   previous_source_or_place: string;
   previous_category: string;
   previous_description: string;
   previous_amount: number;
   previous_date: string;
+  editor_uid: string;
   editor_name: string;
   reason: string;
   created_at: string;
 }
 
 export interface FinancialEntry {
-  id: number;
+  id: string;
+  council_id: string;
+  unit_id: string;
   period_month: string;
   entry_type: 'gelir' | 'gider';
   source_or_place: string;
@@ -231,12 +307,13 @@ export interface FinancialEntry {
   description: string;
   amount: number;
   entry_date: string;
-  related_council_id: number | null;
-  related_council_name: string | null;
-  related_unit_id: number | null;
-  related_unit_name: string | null;
-  author_id: number;
+  related_council_id: string;
+  related_council_name: string;
+  related_unit_id: string;
+  related_unit_name: string;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   revisions: FinancialRevision[];
   created_at: string;
@@ -244,8 +321,9 @@ export interface FinancialEntry {
 }
 
 export interface IntelligenceReport {
-  id: number;
-  source_unit_id: number;
+  id: string;
+  council_id: string;
+  source_unit_id: string;
   source_unit_name: string;
   title: string;
   report_date: string;
@@ -253,69 +331,75 @@ export interface IntelligenceReport {
   sent_to_crisis_unit: number;
   sent_to_council_chair: number;
   is_private_to_crisis: number;
-  author_id: number;
+  author_uid: string;
   author_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface EmergencyBroadcast {
-  id: number;
+  id: string;
   title: string;
   body_text: string;
-  sender_id: number;
+  sender_uid: string;
   sender_name: string;
   sender_title: string;
   status: 'aktif' | 'sona_erdi';
+  attachment_ids?: string[];
   attachments: FileAttachment[];
+  read_by_uids: string[];
   read_count?: number;
   is_read_by_me?: number;
   published_at: string;
-  closed_at: string | null;
+  closed_at: string;
 }
 
 export interface DirectiveRecord {
-  id: number;
-  sender_id: number;
+  id: string;
+  sender_uid: string;
   sender_name: string;
   sender_title: string;
-  sender_unit_name: string | null;
+  sender_unit_id?: string;
+  sender_unit_name: string;
   target_type: 'council' | 'unit';
-  target_council_id: number | null;
-  target_council_name: string | null;
-  target_unit_id: number | null;
-  target_unit_name: string | null;
+  target_council_id: string;
+  target_council_name: string;
+  target_unit_id: string;
+  target_unit_name: string;
   title: string;
   body_text: string;
   is_read: number;
-  read_at: string | null;
-  read_by_name: string | null;
+  read_at: string;
+  read_by_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface CorrespondenceRecord {
-  id: number;
-  sender_id: number;
+  id: string;
+  sender_uid: string;
   sender_name: string;
   sender_title: string;
-  sender_council_id: number | null;
-  sender_council_name: string | null;
-  sender_unit_id: number | null;
-  sender_unit_name: string | null;
-  recipient_council_id: number;
+  sender_council_id: string;
+  sender_council_name: string;
+  sender_unit_id: string;
+  sender_unit_name: string;
+  recipient_council_id: string;
   recipient_council_name: string;
   title: string;
   body_text: string;
   is_read: number;
-  read_at: string | null;
+  read_at: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface PortalNotification {
-  id: number;
-  user_id: number;
+  id: string;
+  user_uid: string;
   category:
     | 'talimat'
     | 'mesaj'
@@ -332,46 +416,51 @@ export interface PortalNotification {
 }
 
 export interface TaskRecord {
-  id: number;
+  id: string;
   title: string;
   description: string;
-  assignee_user_id: number;
+  assignee_uid: string;
   assignee_name: string;
   assignee_title: string;
-  council_id: number | null;
-  council_name: string | null;
-  unit_id: number | null;
-  unit_name: string | null;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
   start_date: string;
   due_date: string;
   status: 'Yeni' | 'Devam ediyor' | 'Tamamlandı' | 'Gecikti';
-  created_by_id: number;
+  created_by_uid: string;
   created_by_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface ArchiveDocument {
-  id: number;
+  id: string;
   title: string;
   category: string;
   description: string;
   doc_date: string;
-  council_id: number | null;
-  council_name: string | null;
-  unit_id: number | null;
-  unit_name: string | null;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
   visibility: 'all' | 'council' | 'unit' | 'executive';
   is_archived: number;
-  uploader_id: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
+  uploader_uid: string;
   uploader_name: string;
+  attachment_ids?: string[];
   attachments: FileAttachment[];
   created_at: string;
 }
 
 export interface HighCouncilLog {
-  id: number;
-  actor_id: number | null;
+  id: string;
+  actor_uid: string;
   actor_name: string;
   actor_username: string;
   actor_title: string;
@@ -381,19 +470,82 @@ export interface HighCouncilLog {
   event_date: string;
   event_time: string;
   description: string;
-  related_entity_type: string | null;
-  related_entity_id: number | null;
-  attachment_ids_json: string;
+  related_entity_type: string;
+  related_entity_id: string;
+  attachment_ids?: string[];
   attachments?: FileAttachment[];
   created_at: string;
 }
 
-export interface PasswordResetRequest {
-  id: number;
+export interface SecurityEventRecord {
+  id: string;
+  user_uid: string;
   username: string;
-  note: string;
-  status: 'bekliyor' | 'tamamlandi' | 'reddedildi';
-  resolved_by_name: string | null;
+  event_type: string;
+  detail: string;
   created_at: string;
-  resolved_at: string | null;
+}
+
+export type RosterCategory =
+  | 'top_executive'
+  | 'high_council'
+  | 'council_chair'
+  | 'unit_head'
+  | 'unit_member';
+
+export interface RosterMember {
+  id: string;
+  linked_uid: string;
+  role_category: RosterCategory;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
+  full_name: string;
+  title: string;
+  seniority: '' | 'kidemli' | 'kidemsiz';
+  birth_date: string;
+  phone: string;
+  email: string;
+  photo_file_id: string;
+  notes: string;
+  is_archived: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
+  created_by_uid: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ExamName =
+  | 'Birim Başkanlığı Sınavı'
+  | 'Birim Üyeliği Sınavı'
+  | 'Kurul Başkanlığı Sınavı';
+
+export interface ExamResult {
+  id: string;
+  exam_name: ExamName;
+  candidate_first_name: string;
+  candidate_last_name: string;
+  candidate_phone: string;
+  candidate_birth_date: string;
+  target_council_id: string;
+  target_council_name: string;
+  target_unit_id: string;
+  target_unit_name: string;
+  session1_correct: number;
+  session1_wrong: number;
+  session2_correct: number;
+  session2_wrong: number;
+  notes: string;
+  attachment_ids?: string[];
+  attachments: FileAttachment[];
+  author_uid: string;
+  author_name: string;
+  is_archived: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
+  created_at: string;
 }

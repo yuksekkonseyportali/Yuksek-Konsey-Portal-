@@ -1,110 +1,385 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, Crown, Download, FileText, Search } from 'lucide-react';
-import { apiFetch, downloadAuthorizedBlob } from '../lib/api';
-import type { HighCouncilLog } from '../types/portal';
+import {
+  Archive,
+  Building2,
+  Crown,
+  ExternalLink,
+  FileText,
+  Layers,
+  Search,
+} from 'lucide-react';
+import {
+  collectClientArchiveData,
+  exportArchiveBundle,
+  formatCurrency,
+  type ArchiveCouncilStatSummary,
+  type CollectedArchiveData,
+} from '../lib/portalStore';
+import type { FileAttachment, PortalUser } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
 
-interface MonthlySummaryResponse {
-  summary: {
-    periodMonth: string;
-    title: string;
-    developments: unknown[];
-    auditReports: unknown[];
-    auditMinutes: unknown[];
-    directives: unknown[];
-    correspondence: unknown[];
-    sales: unknown[];
-    financialEntries: unknown[];
-    intelligenceReports: unknown[];
-    emergencies: unknown[];
-    logs: unknown[];
-    files: unknown[];
-  };
-  availableMonths: string[];
+interface ArchiveItem {
+  id?: string;
+  title?: string;
+  item_name?: string;
+  product_name?: string;
+  source_or_place?: string;
+  original_name?: string;
+  category?: string;
+  description?: string;
+  body_text?: string;
+  council_name?: string;
+  unit_name?: string;
+  source_unit_name?: string;
+  related_council_name?: string;
+  related_unit_name?: string;
+  report_title?: string;
+  author_name?: string;
+  uploader_name?: string;
+  sender_name?: string;
+  customer_name?: string;
+  event_date?: string;
+  sale_date?: string;
+  report_date?: string;
+  minute_date?: string;
+  entry_date?: string;
+  doc_date?: string;
+  published_at?: string;
+  created_at?: string;
+  entry_type?: string;
+  amount?: number;
+  amount_received?: number;
+  quantity?: number;
+  stock_quantity?: number;
+  unit_price?: number;
+  status?: string;
+  is_archived?: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
+  size_bytes?: number;
+  attachments?: FileAttachment[];
 }
 
-export const HighCouncilCenter: React.FC = () => {
+interface HighCouncilCenterProps {
+  currentUser: PortalUser;
+  onOpenCouncil?: (councilId: string) => void;
+  onOpenUnit?: (unitId: string) => void;
+}
+
+type RecordTab =
+  | 'all'
+  | 'developments'
+  | 'sales'
+  | 'reports'
+  | 'finance_stock'
+  | 'intel'
+  | 'docs_files';
+
+export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
+  currentUser,
+  onOpenCouncil,
+  onOpenUnit,
+}) => {
   const currentMonth = new Date().toISOString().slice(0, 7);
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [selectedCouncilId, setSelectedCouncilId] = useState<string | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [availableMonths, setAvailableMonths] = useState<string[]>([currentMonth]);
-  const [summary, setSummary] = useState<MonthlySummaryResponse['summary'] | null>(null);
-  const [logs, setLogs] = useState<HighCouncilLog[]>([]);
+  const [archive, setArchive] = useState<CollectedArchiveData | null>(null);
+  const [councilStats, setCouncilStats] = useState<ArchiveCouncilStatSummary[]>([]);
+  const [recordTab, setRecordTab] = useState<RecordTab>('all');
   const [searchText, setSearchText] = useState('');
-  const [monthFilterOnLogs, setMonthFilterOnLogs] = useState<string>('');
-  const [downloading, setDownloading] = useState<'pdf' | 'zip' | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadArchive = useCallback(async () => {
     setError(null);
     try {
-      const [sumRes, logRes] = await Promise.all([
-        apiFetch<MonthlySummaryResponse>(
-          `/api/high-council/monthly-summary?period_month=${encodeURIComponent(selectedMonth)}`
-        ),
-        apiFetch<{ logs: HighCouncilLog[] }>(
-          monthFilterOnLogs
-            ? `/api/high-council/logs?period_month=${encodeURIComponent(monthFilterOnLogs)}`
-            : '/api/high-council/logs'
-        ),
-      ]);
-      setSummary(sumRes.summary);
-      setAvailableMonths(sumRes.availableMonths);
-      setLogs(logRes.logs);
+      const res = await collectClientArchiveData({
+        periodMonth: selectedMonth,
+        councilId: selectedCouncilId,
+        unitId: selectedUnitId,
+        includeSystemLogs: false,
+      });
+      setArchive(res);
+      setCouncilStats(res.councilStats);
+      setAvailableMonths(res.availableMonths);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Yüksek Konsey kayıtları yüklenemedi.');
+      setError(err instanceof Error ? err.message : 'Yüksek Konsey arşivi yüklenemedi.');
     }
-  }, [selectedMonth, monthFilterOnLogs]);
+  }, [selectedMonth, selectedCouncilId, selectedUnitId]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    void loadArchive();
+  }, [loadArchive]);
 
-  const filteredLogs = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    if (!q) return logs;
-    return logs.filter(
-      (l) =>
-        l.actor_name.toLowerCase().includes(q) ||
-        l.actor_username.toLowerCase().includes(q) ||
-        l.council_name.toLowerCase().includes(q) ||
-        l.unit_name.toLowerCase().includes(q) ||
-        l.action_type.toLowerCase().includes(q) ||
-        l.description.toLowerCase().includes(q)
-    );
-  }, [logs, searchText]);
+  const activeCouncil = useMemo(
+    () => councilStats.find((c) => c.id === selectedCouncilId) || null,
+    [councilStats, selectedCouncilId]
+  );
 
-  const handleExport = async (format: 'pdf' | 'zip') => {
-    setDownloading(format);
+  const availableUnitsForDropdown = useMemo(() => {
+    if (activeCouncil) return activeCouncil.units;
+    return councilStats.flatMap((c) => c.units);
+  }, [councilStats, activeCouncil]);
+
+  const handleDownload = async (
+    format: 'pdf' | 'zip',
+    opts: { councilId?: string | null; unitId?: string | null; label: string; key: string }
+  ) => {
+    setDownloadingKey(opts.key);
     setError(null);
     try {
-      const ext = format === 'pdf' ? 'pdf' : 'zip';
-      await downloadAuthorizedBlob(
-        `/api/high-council/export/${format}?period_month=${encodeURIComponent(selectedMonth)}`,
-        `Yuksek_Konsey_Kayitlari_${selectedMonth}.${ext}`
-      );
-      await loadData();
+      await exportArchiveBundle(currentUser, format, {
+        periodMonth: selectedMonth,
+        councilId: opts.councilId,
+        unitId: opts.unitId,
+        includeSystemLogs: false,
+        label: opts.label,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Dışa aktarma başarısız oldu.');
+      setError(err instanceof Error ? err.message : 'İndirme başarısız oldu.');
     } finally {
-      setDownloading(null);
+      setDownloadingKey(null);
     }
   };
+
+  const unifiedRecords = useMemo(() => {
+    if (!archive) return [];
+    const items: Array<{
+      uid: string;
+      group: RecordTab;
+      badge: string;
+      date: string;
+      source: string;
+      author: string;
+      title: string;
+      detail: string;
+      isDeleted?: boolean;
+      deleteNote?: string;
+      attachments?: FileAttachment[];
+    }> = [];
+
+    for (const d of archive.developments as ArchiveItem[]) {
+      items.push({
+        uid: `dev-${d.id}`,
+        group: 'developments',
+        badge: 'Gelişme',
+        date: d.event_date || String(d.created_at || '').slice(0, 10),
+        source: `${d.council_name || ''} / ${d.unit_name || ''}`,
+        author: d.author_name || '-',
+        title: d.title || 'Gelişme Kaydı',
+        detail: d.description || d.body_text || '',
+        attachments: d.attachments,
+      });
+    }
+
+    for (const s of archive.sales as ArchiveItem[]) {
+      items.push({
+        uid: `sale-${s.id}`,
+        group: 'sales',
+        badge: 'Satış',
+        date: s.sale_date || String(s.created_at || '').slice(0, 10),
+        source: `${s.council_name || ''} / ${s.unit_name || ''}`,
+        author: s.author_name || '-',
+        title: `${s.item_name || 'Satış'} (${s.quantity || 1} adet) — ${formatCurrency(Number(s.amount_received || 0))}`,
+        detail: `Müşteri: ${s.customer_name || '-'}${s.description ? ` · ${s.description}` : ''}`,
+        attachments: s.attachments,
+      });
+    }
+
+    for (const r of archive.auditReports as ArchiveItem[]) {
+      items.push({
+        uid: `audit-${r.id}`,
+        group: 'reports',
+        badge: 'Denetim Raporu',
+        date: r.report_date || String(r.created_at || '').slice(0, 10),
+        source: `${r.council_name || ''} / ${r.unit_name || ''}`,
+        author: r.author_name || '-',
+        title: r.title || 'Denetim Raporu',
+        detail: r.description || r.body_text || '',
+        attachments: r.attachments,
+      });
+    }
+
+    for (const m of archive.auditMinutes as ArchiveItem[]) {
+      items.push({
+        uid: `min-${m.id}`,
+        group: 'reports',
+        badge: 'İcra Tutanağı',
+        date: m.minute_date || String(m.created_at || '').slice(0, 10),
+        source: `İlgili Rapor: ${m.report_title || '-'}`,
+        author: m.author_name || '-',
+        title: m.title || 'Tutanak',
+        detail: m.body_text || '',
+        attachments: m.attachments,
+      });
+    }
+
+    for (const ir of archive.intelligenceReports as ArchiveItem[]) {
+      items.push({
+        uid: `intel-${ir.id}`,
+        group: 'intel',
+        badge: 'İstihbarat Raporu',
+        date: ir.report_date || String(ir.created_at || '').slice(0, 10),
+        source: ir.source_unit_name || 'İstihbarat',
+        author: ir.author_name || '-',
+        title: ir.title || 'İstihbarat Raporu',
+        detail: ir.body_text || '',
+        attachments: ir.attachments,
+      });
+    }
+
+    for (const em of archive.emergencies as ArchiveItem[]) {
+      items.push({
+        uid: `em-${em.id}`,
+        group: 'intel',
+        badge: 'Acil Durum Bildirisi',
+        date: String(em.published_at || '').slice(0, 10),
+        source: 'Güvenlik ve Kriz Yönetimi',
+        author: em.sender_name || '-',
+        title: `${em.title || 'Acil Bildiri'} (${em.status || ''})`,
+        detail: em.body_text || '',
+        attachments: em.attachments,
+      });
+    }
+
+    for (const f of archive.financialEntries as ArchiveItem[]) {
+      items.push({
+        uid: `fin-${f.id}`,
+        group: 'finance_stock',
+        badge: f.entry_type === 'gelir' ? 'Mali Gelir' : 'Mali Gider',
+        date: f.entry_date || String(f.created_at || '').slice(0, 10),
+        source: `${f.related_council_name || 'Bütçe Yönetimi'}${f.related_unit_name ? ` / ${f.related_unit_name}` : ''}`,
+        author: f.author_name || '-',
+        title: `${f.source_or_place || ''} — ${formatCurrency(Number(f.amount || 0))}`,
+        detail: `${f.category || ''} ${f.description ? `· ${f.description}` : ''}`,
+        attachments: f.attachments,
+      });
+    }
+
+    for (const inv of archive.inventoryItems as ArchiveItem[]) {
+      items.push({
+        uid: `inv-${inv.id}`,
+        group: 'finance_stock',
+        badge: 'Ürün Stoğu',
+        date: inv.entry_date || String(inv.created_at || '').slice(0, 10),
+        source: `${inv.council_name || ''} / ${inv.unit_name || ''}`,
+        author: '-',
+        title: `${inv.product_name || ''} (${inv.stock_quantity ?? 0} adet)`,
+        detail: `Kategori: ${inv.category || '-'} · Birim Fiyat: ${formatCurrency(Number(inv.unit_price || 0))}`,
+        attachments: inv.attachments,
+      });
+    }
+
+    for (const ad of archive.archiveDocuments as ArchiveItem[]) {
+      items.push({
+        uid: `arch-${ad.id}`,
+        group: 'docs_files',
+        badge: ad.is_archived ? 'Silindi (Arşivde)' : 'Arşiv Belgesi',
+        date: ad.doc_date || String(ad.created_at || '').slice(0, 10),
+        source: `${ad.council_name || 'Merkez'}${ad.unit_name ? ` / ${ad.unit_name}` : ''}`,
+        author: ad.uploader_name || '-',
+        title: ad.title || 'Arşiv Belgesi',
+        detail: ad.description || '',
+        isDeleted: Boolean(ad.is_archived),
+        deleteNote: ad.is_archived
+          ? `${ad.archived_by_name || 'Yetkili'} tarafından silindi işaretlendi (${ad.archived_at || '-'}). Sebep: ${ad.archive_reason || '-'}`
+          : undefined,
+        attachments: ad.attachments,
+      });
+    }
+
+    for (const file of archive.files as ArchiveItem[]) {
+      items.push({
+        uid: `file-${file.id}`,
+        group: 'docs_files',
+        badge: 'Yüklenen Dosya',
+        date: String(file.created_at || '').slice(0, 10),
+        source: `${file.council_name || 'Merkez'}${file.unit_name ? ` / ${file.unit_name}` : ''}`,
+        author: '-',
+        title: file.original_name || `Dosya #${file.id}`,
+        detail: `Kategori: ${file.category || '-'} · Boyut: ${Math.max(1, Math.round(Number(file.size_bytes || 0) / 1024))} KB`,
+        attachments: [file as unknown as FileAttachment],
+      });
+    }
+
+    const q = searchText.trim().toLowerCase();
+    return items
+      .filter((it) => (recordTab === 'all' ? true : it.group === recordTab))
+      .filter((it) =>
+        !q
+          ? true
+          : it.title.toLowerCase().includes(q) ||
+            it.detail.toLowerCase().includes(q) ||
+            it.source.toLowerCase().includes(q) ||
+            it.author.toLowerCase().includes(q) ||
+            it.badge.toLowerCase().includes(q)
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [archive, recordTab, searchText]);
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="border-b border-[#261F27] pb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#C8A45D] mb-1">
             <Crown className="w-4 h-4" />
-            <span>DEĞİŞTİRİLEMEZ MERKEZİ KAYIT ARŞİVİ</span>
+            <span>KURUL VE BİRİM KAYIT ARŞİVİ</span>
           </div>
           <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">
-            YÜKSEK KONSEY&apos;E AKTARILACAK KAYITLAR
+            Yüksek Konsey Arşivi
           </h2>
           <p className="text-sm text-[#A89F97] mt-1">
-            Sistemdeki tüm kurul ve birim işlemleri kalıcı olarak tarih ve kullanıcı kimliğiyle burada
-            saklanır.
+            Yalnızca kurulların ve birimlerin yüklediği raporlar, satışlar, gelişmeler, mali
+            kayıtlar ve belgeler burada toplanır; birim, kurul veya tümünü toplu olarak
+            indirebilirsiniz.
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] font-mono"
+          >
+            <option value="all">Tüm Dönemler</option>
+            {availableMonths.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={downloadingKey !== null}
+            onClick={() =>
+              handleDownload('pdf', { label: 'Tum_Kurullar_Toplu', key: 'bulk-pdf' })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>
+              {downloadingKey === 'bulk-pdf' ? 'Hazırlanıyor...' : 'Tümünü Toplu PDF İndir'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={downloadingKey !== null}
+            onClick={() =>
+              handleDownload('zip', { label: 'Tum_Kurullar_Toplu', key: 'bulk-zip' })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1A151C] hover:bg-[#231B26] text-[#E2C483] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>
+              {downloadingKey === 'bulk-zip' ? 'Hazırlanıyor...' : 'Tümünü Ekli ZIP İndir'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -114,180 +389,401 @@ export const HighCouncilCenter: React.FC = () => {
         </div>
       )}
 
-      {/* Aylık Yüksek Konsey Arşivi */}
-      <div className="border border-[#C8A45D]/35 bg-[#120F15] rounded-xl p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Scope Selector & Custom Download Bar */}
+      <div className="border border-[#C8A45D]/30 bg-[#120F15] rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-serif text-2xl font-semibold text-[#E2C483]">
-              {summary?.title || 'Aylık Yüksek Konsey Arşivi'}
-            </h3>
-            <p className="text-xs text-[#A89F97] mt-0.5">
-              Seçili aya ait tüm faaliyetler, raporlar, tutanaklar, satışlar, mali kayıtlar ve ekli
-              belgeler.
-            </p>
+            <div className="text-xs text-[#C8A45D] font-semibold">
+              KAPSAM SEÇİMİ VE ÖZEL İNDİRME
+            </div>
+            <div className="font-serif text-xl font-semibold text-[#F8F3EA] mt-0.5">
+              {archive?.scopeLabel || 'Tüm Kurullar ve Birimler'}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] font-mono"
+              value={selectedCouncilId ?? ''}
+              onChange={(e) => {
+                const cid = e.target.value || null;
+                setSelectedCouncilId(cid);
+                setSelectedUnitId(null);
+              }}
+              className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8]"
             >
-              {availableMonths.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+              <option value="">Tüm Kurullar</option>
+              {councilStats.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.counts.total})
                 </option>
               ))}
             </select>
 
-            <button
-              type="button"
-              disabled={downloading !== null}
-              onClick={() => handleExport('pdf')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            <select
+              value={selectedUnitId ?? ''}
+              onChange={(e) => {
+                const uid = e.target.value || null;
+                setSelectedUnitId(uid);
+                if (uid) {
+                  const found = councilStats.find((c) => c.units.some((u) => u.id === uid));
+                  if (found) setSelectedCouncilId(found.id);
+                }
+              }}
+              className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8]"
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>{downloading === 'pdf' ? 'Hazırlanıyor...' : 'PDF İndir'}</span>
-            </button>
+              <option value="">Tüm Birimler</option>
+              {availableUnitsForDropdown.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.counts.total})
+                </option>
+              ))}
+            </select>
 
-            <button
-              type="button"
-              disabled={downloading !== null}
-              onClick={() => handleExport('zip')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1A151C] hover:bg-[#231B26] text-[#E2C483] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
-            >
-              <Archive className="w-3.5 h-3.5" />
-              <span>{downloading === 'zip' ? 'Hazırlanıyor...' : 'Ekli ZIP İndir'}</span>
-            </button>
+            {(selectedCouncilId || selectedUnitId) && (
+              <>
+                <button
+                  type="button"
+                  disabled={downloadingKey !== null}
+                  onClick={() =>
+                    handleDownload('pdf', {
+                      councilId: selectedCouncilId,
+                      unitId: selectedUnitId,
+                      label: archive?.scopeLabel || 'Secili_Kapsam',
+                      key: 'scoped-pdf',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedUnitId ? 'Bu Birimi PDF İndir' : 'Bu Kurulu PDF İndir'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingKey !== null}
+                  onClick={() =>
+                    handleDownload('zip', {
+                      councilId: selectedCouncilId,
+                      unitId: selectedUnitId,
+                      label: archive?.scopeLabel || 'Secili_Kapsam',
+                      key: 'scoped-zip',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#1A151C] text-[#E2C483] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedUnitId ? 'Bu Birimi ZIP İndir' : 'Bu Kurulu ZIP İndir'}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {summary && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
+        {/* Summary Counters */}
+        {archive && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
             <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
               <div className="text-[#8E847C]">Gelişmeler</div>
               <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.developments.length}
-              </div>
-            </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Denetim & Tutanak</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.auditReports.length + summary.auditMinutes.length}
-              </div>
-            </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Talimat & Yazışma</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.directives.length + summary.correspondence.length}
+                {archive.developments.length}
               </div>
             </div>
             <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
               <div className="text-[#8E847C]">Satışlar</div>
               <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.sales.length}
+                {archive.sales.length}
               </div>
             </div>
             <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Mali Kayıtlar</div>
+              <div className="text-[#8E847C]">Denetim &amp; Tutanak</div>
               <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.financialEntries.length}
+                {archive.auditReports.length + archive.auditMinutes.length}
               </div>
             </div>
             <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Ekli Dosyalar</div>
+              <div className="text-[#8E847C]">İstihbarat &amp; Acil</div>
               <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
-                {summary.files.length}
+                {archive.intelligenceReports.length + archive.emergencies.length}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
+              <div className="text-[#8E847C]">Mali &amp; Stok</div>
+              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+                {archive.financialEntries.length + archive.inventoryItems.length}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
+              <div className="text-[#8E847C]">Arşiv &amp; Ek Dosyalar</div>
+              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+                {archive.archiveDocuments.length + archive.files.length}
               </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Immutable Audit Log Stream */}
+      {/* Councils Direct Access & Per-Council / Per-Unit Download Directory */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center justify-between">
           <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
-            Merkezi İşlem Kayıtları ({filteredLogs.length})
+            Kurullar ve Birimler — Doğrudan Giriş ve Ayrı İndirme
           </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#8E847C] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Kişi, kurul, birim veya işlem ara..."
-                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#110F14] text-[#F3EFE8] w-64"
-              />
-            </div>
-            <select
-              value={monthFilterOnLogs}
-              onChange={(e) => setMonthFilterOnLogs(e.target.value)}
-              className="px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#110F14] text-[#F3EFE8] font-mono"
-            >
-              <option value="">Tüm Aylar</option>
-              {availableMonths.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+          {(selectedCouncilId || selectedUnitId) && (
             <button
               type="button"
-              onClick={() => handleExport('pdf')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded-lg border border-[#342931] bg-[#110F14] text-[#C8A45D] cursor-pointer"
+              onClick={() => {
+                setSelectedCouncilId(null);
+                setSelectedUnitId(null);
+              }}
+              className="text-xs text-[#C8A45D] hover:underline cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Dönem PDF</span>
+              Tüm Kurulları Göster
             </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {councilStats
+            .filter((c) => (!selectedCouncilId ? true : c.id === selectedCouncilId))
+            .map((c) => (
+              <div
+                key={c.id}
+                className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs text-[#C8A45D]">
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>{c.chair_role_title}</span>
+                    </div>
+                    <h4 className="font-serif text-xl font-semibold text-[#F8F3EA] mt-0.5">
+                      {c.name}
+                    </h4>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCouncilId(c.id);
+                        setSelectedUnitId(null);
+                      }}
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] hover:border-[#C8A45D] cursor-pointer"
+                    >
+                      Arşivde Filtrele
+                    </button>
+                    {onOpenCouncil && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCouncil(c.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                        title="Kurul Paneline Doğrudan Gir"
+                      >
+                        <span>Kurula Gir</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={downloadingKey !== null}
+                      onClick={() =>
+                        handleDownload('pdf', {
+                          councilId: c.id,
+                          label: c.name,
+                          key: `c-pdf-${c.id}`,
+                        })
+                      }
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#C8A45D]/40 text-[#E2C483] cursor-pointer"
+                    >
+                      Kurul PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingKey !== null}
+                      onClick={() =>
+                        handleDownload('zip', {
+                          councilId: c.id,
+                          label: c.name,
+                          key: `c-zip-${c.id}`,
+                        })
+                      }
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#342931] text-[#BFB5AC] cursor-pointer"
+                    >
+                      Kurul ZIP
+                    </button>
+                  </div>
+                </div>
+
+                {/* Units inside this council */}
+                <div className="divide-y divide-[#1E1920] border border-[#221B23] rounded-lg bg-[#0B090D]">
+                  {c.units.map((u) => (
+                    <div
+                      key={u.id}
+                      className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        selectedUnitId === u.id ? 'bg-[#1D1318]' : ''
+                      }`}
+                    >
+                      <div>
+                        <div className="font-medium text-[#F3EFE8]">{u.name}</div>
+                        <div className="text-[11px] text-[#8E847C] font-mono tabular-nums">
+                          Toplam {u.counts.total} kayıt · {u.counts.sales} satış ·{' '}
+                          {u.counts.reports} rapor · {u.counts.files} dosya
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCouncilId(c.id);
+                            setSelectedUnitId(u.id);
+                          }}
+                          className="px-2 py-1 rounded border border-[#342931] text-[#E2C483] hover:border-[#C8A45D] cursor-pointer"
+                        >
+                          Göster
+                        </button>
+                        {onOpenUnit && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenUnit(u.id)}
+                            className="px-2 py-1 rounded border border-[#342931] text-[#BFB5AC] hover:text-[#F8F3EA] cursor-pointer"
+                            title="Birim Paneline Gir"
+                          >
+                            Gir
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={downloadingKey !== null}
+                          onClick={() =>
+                            handleDownload('pdf', {
+                              councilId: c.id,
+                              unitId: u.id,
+                              label: u.name,
+                              key: `u-pdf-${u.id}`,
+                            })
+                          }
+                          className="px-2 py-1 rounded bg-[#7C1D30]/80 hover:bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                        >
+                          PDF
+                        </button>
+                        <button
+                          type="button"
+                          disabled={downloadingKey !== null}
+                          onClick={() =>
+                            handleDownload('zip', {
+                              councilId: c.id,
+                              unitId: u.id,
+                              label: u.name,
+                              key: `u-zip-${u.id}`,
+                            })
+                          }
+                          className="px-2 py-1 rounded border border-[#C8A45D]/35 text-[#C8A45D] cursor-pointer"
+                        >
+                          ZIP
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+        </div>
+      </div>
+
+      {/* Operational Records Inspector */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['all', 'Tüm Kayıtlar'],
+                ['developments', 'Gelişmeler'],
+                ['sales', 'Satışlar'],
+                ['reports', 'Denetim & Tutanak'],
+                ['finance_stock', 'Mali & Stok'],
+                ['intel', 'İstihbarat & Acil'],
+                ['docs_files', 'Belgeler & Dosyalar'],
+              ] as Array<[RecordTab, string]>
+            ).map(([tabKey, label]) => (
+              <button
+                key={tabKey}
+                type="button"
+                onClick={() => setRecordTab(tabKey)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                  recordTab === tabKey
+                    ? 'bg-[#7C1D30] border-[#C8A45D]/40 text-[#F8F3EA]'
+                    : 'bg-[#110F14] border-[#261F27] text-[#A89F97]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8E847C] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Rapor, satış, ürün veya dosya ara..."
+              className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#110F14] text-[#F3EFE8] w-64"
+            />
           </div>
         </div>
 
-        <div className="border border-[#261F27] bg-[#110F14] rounded-xl overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#261F27] text-[#A89F97]">
-              <tr>
-                <th className="px-4 py-3 font-medium">Tarih / Saat</th>
-                <th className="px-4 py-3 font-medium">Yetkili</th>
-                <th className="px-4 py-3 font-medium">Kurul / Birim</th>
-                <th className="px-4 py-3 font-medium">İşlem Türü</th>
-                <th className="px-4 py-3 font-medium">Açıklama ve Ekler</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1E1920]">
-              {filteredLogs.map((log) => (
-                <tr key={log.id} className="hover:bg-[#16121A] align-top">
-                  <td className="px-4 py-3 font-mono tabular-nums text-[#C8A45D] whitespace-nowrap">
-                    {log.event_date} {log.event_time}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-[#F3EFE8]">{log.actor_name}</div>
-                    <div className="text-[11px] text-[#8E847C]">
-                      @{log.actor_username} · {log.actor_title}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-[#BFB5AC]">
-                    <div>{log.council_name}</div>
-                    <div className="text-[11px] text-[#8E847C]">{log.unit_name}</div>
-                  </td>
-                  <td className="px-4 py-3 font-medium text-[#E2C483] whitespace-nowrap">
-                    {log.action_type}
-                  </td>
-                  <td className="px-4 py-3 text-[#D8CFC4] max-w-md">
-                    <div>{log.description}</div>
-                    {log.related_entity_type && (
-                      <div className="text-[11px] text-[#786F68] font-mono mt-0.5">
-                        İlişki: {log.related_entity_type} #{log.related_entity_id}
-                      </div>
-                    )}
-                    <AttachmentList attachments={log.attachments} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {unifiedRecords.length === 0 ? (
+          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+            <Layers className="w-6 h-6 mx-auto mb-2 opacity-50" />
+            Seçili kapsama ve filtrelere uygun birim veya kurul kaydı bulunamadı.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {unifiedRecords.map((item) => (
+              <div
+                key={item.uid}
+                className={`border rounded-xl p-4 space-y-1.5 ${
+                  item.isDeleted
+                    ? 'border-rose-500/40 bg-rose-950/15'
+                    : 'border-[#261F27] bg-[#110F14]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A89F97]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                        item.isDeleted
+                          ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
+                          : 'bg-[#1D151B] border border-[#342931] text-[#E2C483]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                    <span className="text-[#C8A45D]">{item.source}</span>
+                  </div>
+                  <div className="font-mono tabular-nums">
+                    {item.date} · {item.author}
+                  </div>
+                </div>
+                <div className="font-serif text-lg font-semibold text-[#F8F3EA]">
+                  {item.title}
+                </div>
+                {item.deleteNote && (
+                  <div className="text-[11px] text-rose-200 bg-rose-950/30 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                    {item.deleteNote}
+                  </div>
+                )}
+                {item.detail && <p className="text-xs text-[#BFB5AC]">{item.detail}</p>}
+                {item.attachments && item.attachments.length > 0 && (
+                  <AttachmentList attachments={item.attachments} />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

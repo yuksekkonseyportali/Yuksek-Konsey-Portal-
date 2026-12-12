@@ -1,0 +1,4201 @@
+import { signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
+import {
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type {
+  ArchiveDocument,
+  AuditMinute,
+  AuditReport,
+  AuditReportReply,
+  CorrespondenceRecord,
+  Council,
+  DevelopmentRecord,
+  DirectiveRecord,
+  DirectoryUser,
+  EmergencyBroadcast,
+  ExamName,
+  ExamResult,
+  FileAttachment,
+  FinancialEntry,
+  FinancialRevision,
+  HighCouncilLog,
+  IntelligenceReport,
+  InventoryHistoryEntry,
+  InventoryItem,
+  MarketingGoal,
+  MarketingStrategy,
+  PortalNotification,
+  PortalUser,
+  RoleDefinition,
+  RoleScope,
+  RosterCategory,
+  RosterMember,
+  SaleRecord,
+  SecurityEventRecord,
+  ShippingStatus,
+  TaskRecord,
+  Unit,
+  UserInvite,
+} from '../types/portal';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+
+export const BOOTSTRAPPED_OWNER_EMAIL = 'z.pantheas@gmail.com';
+const CHUNK_CHAR_SIZE = 350_000;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+// =========================================================================
+// UTILITIES
+// =========================================================================
+
+export function formatCurrency(val: number): string {
+  return new Intl.NumberFormat('tr-TR', {
+    style: 'currency',
+    currency: 'TRY',
+    minimumFractionDigits: 2,
+  }).format(Number(val || 0));
+}
+
+export function formatDateTime(str: string | null | undefined): string {
+  if (!str) return '-';
+  return str.replace('T', ' ').slice(0, 16);
+}
+
+export function tsToIso(val: unknown): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return String(val);
+}
+
+export function emailToInviteKey(email: string): string {
+  return email.trim().toLowerCase().replace(/[^a-z0-9_\-]/g, '_');
+}
+
+export function slugifyTr(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+export function generateDocId(prefix = ''): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '')
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return prefix ? `${prefix}_${rand}` : rand;
+}
+
+export function isFullViewerUser(user: PortalUser): boolean {
+  return user.scope === 'top_executive' || user.scope === 'high_council';
+}
+
+export function isHighAdminUser(user: PortalUser): boolean {
+  return (
+    user.scope === 'top_executive' ||
+    user.council_id === 'yuksek-idare' ||
+    user.unit_slug === 'denetim-birimi' ||
+    user.unit_slug === 'icra-birimi'
+  );
+}
+
+export async function getFreshIdToken(): Promise<string> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('Aktif Google oturumu bulunamadı.');
+  }
+  return fbUser.getIdToken();
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, Array.from(sub));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function compressImageToFile(file: File, maxDim = 512): Promise<File> {
+  if (!file.type.startsWith('image/')) return file;
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(url);
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const cleanBase = file.name.replace(/\.[^.]+$/, '');
+            resolve(new File([blob], `${cleanBase}.jpg`, { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          0.84
+        );
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}
+
+// =========================================================================
+// SEED DATA (100% COMPATIBLE WITH FIRESTORE SECURITY RULES)
+// =========================================================================
+
+const SEED_COUNCILS = [
+  {
+    id: 'danismanlik-ve-rehberlik',
+    slug: 'danismanlik-ve-rehberlik',
+    name: 'Danışmanlık ve Rehberlik Kurulu',
+    chair_role_title: 'Danışmanlık ve Rehberlik Kurulu Başkanı',
+    description: 'Topluluk içi danışmanlık, rehberlik, astroloji ve ezoterik hizmet birimleri.',
+  },
+  {
+    id: 'yuksek-idare',
+    slug: 'yuksek-idare',
+    name: 'Yüksek İdare Kurulu',
+    chair_role_title: 'Yüksek İdare Kurulu Başkanı',
+    description: 'Topluluk içi denetim, icra, tutanak ve idari uygunluk süreçleri.',
+  },
+  {
+    id: 'bilgi-ve-egitim',
+    slug: 'bilgi-ve-egitim',
+    name: 'Bilgi ve Eğitim Kurulu',
+    chair_role_title: 'Bilgi ve Eğitim Kurulu Başkanı',
+    description: 'Akademi eğitimleri, kütüphane yayınları ve deste/yayın çalışmaları.',
+  },
+  {
+    id: 'ticari-faaliyetler-ve-uretim',
+    slug: 'ticari-faaliyetler-ve-uretim',
+    name: 'Ticari Faaliyetler ve Üretim Kurulu',
+    chair_role_title: 'Ticari Faaliyetler ve Üretim Kurulu Başkanı',
+    description: 'Mağaza stoğu, satış operasyonları, reklam stratejileri ve bütçe yönetimi.',
+  },
+  {
+    id: 'koruma-ve-istihbarat',
+    slug: 'koruma-ve-istihbarat',
+    name: 'Koruma ve İstihbarat Kurulu',
+    chair_role_title: 'Koruma ve İstihbarat Kurulu Başkanı',
+    description: 'İç istihbarat, dış istihbarat, kriz yönetimi ve acil durum bildirileri.',
+  },
+];
+
+const SEED_UNITS = [
+  {
+    id: 'the-witches-guides',
+    council_id: 'danismanlik-ve-rehberlik',
+    council_name: 'Danışmanlık ve Rehberlik Kurulu',
+    slug: 'the-witches-guides',
+    name: 'The Witches Guides',
+    head_role_title: 'The Witches Guides Birim Başkanı',
+    panel_type: 'advisory',
+    description: 'Rehberlik danışmanlık hizmetleri, randevu ve gelişme yönetimi.',
+  },
+  {
+    id: 'the-witches-magic',
+    council_id: 'danismanlik-ve-rehberlik',
+    council_name: 'Danışmanlık ve Rehberlik Kurulu',
+    slug: 'the-witches-magic',
+    name: 'The Witches Magic',
+    head_role_title: 'The Witches Magic Birim Başkanı',
+    panel_type: 'advisory',
+    description: 'Majikal çalışma danışmanlığı, hizmet satış ve randevu takibi.',
+  },
+  {
+    id: 'the-witches-esotericism',
+    council_id: 'danismanlik-ve-rehberlik',
+    council_name: 'Danışmanlık ve Rehberlik Kurulu',
+    slug: 'the-witches-esotericism',
+    name: 'The Witches Esotericism',
+    head_role_title: 'The Witches Esotericism Birim Başkanı',
+    panel_type: 'advisory',
+    description: 'Ezoterik danışmanlık ve özel çalışma kayıtları.',
+  },
+  {
+    id: 'the-witches-astrology',
+    council_id: 'danismanlik-ve-rehberlik',
+    council_name: 'Danışmanlık ve Rehberlik Kurulu',
+    slug: 'the-witches-astrology',
+    name: 'The Witches Astrology',
+    head_role_title: 'The Witches Astrology Birim Başkanı',
+    panel_type: 'advisory',
+    description: 'Astrolojik analiz, harita yorumu ve randevu yönetimi.',
+  },
+  {
+    id: 'denetim-birimi',
+    council_id: 'yuksek-idare',
+    council_name: 'Yüksek İdare Kurulu',
+    slug: 'denetim-birimi',
+    name: 'Denetim Birimi',
+    head_role_title: 'Denetim Birimi Başkanı',
+    panel_type: 'audit',
+    description: 'Kurumsal denetim raporları ve tutanak inceleme merkezi.',
+  },
+  {
+    id: 'icra-birimi',
+    council_id: 'yuksek-idare',
+    council_name: 'Yüksek İdare Kurulu',
+    slug: 'icra-birimi',
+    name: 'İcra Birimi',
+    head_role_title: 'İcra Birimi Başkanı',
+    panel_type: 'executive_minutes',
+    description: 'Denetim raporlarını yanıtlama ve ilişkili tutanak oluşturma merkezi.',
+  },
+  {
+    id: 'the-witches-academy',
+    council_id: 'bilgi-ve-egitim',
+    council_name: 'Bilgi ve Eğitim Kurulu',
+    slug: 'the-witches-academy',
+    name: 'The Witches Academy',
+    head_role_title: 'The Witches Academy Birim Başkanı',
+    panel_type: 'academy',
+    description: 'Eğitim programları, müfredat gelişmeleri ve kayıt satışları.',
+  },
+  {
+    id: 'the-witches-library',
+    council_id: 'bilgi-ve-egitim',
+    council_name: 'Bilgi ve Eğitim Kurulu',
+    slug: 'the-witches-library',
+    name: 'The Witches Library',
+    head_role_title: 'The Witches Library Birim Başkanı',
+    panel_type: 'library',
+    description: 'Kütüphane yayınları, arşiv gelişmeleri ve eser satışları.',
+  },
+  {
+    id: 'the-witches-deck',
+    council_id: 'bilgi-ve-egitim',
+    council_name: 'Bilgi ve Eğitim Kurulu',
+    slug: 'the-witches-deck',
+    name: 'The Witches Deck',
+    head_role_title: 'The Witches Deck Birim Başkanı',
+    panel_type: 'deck',
+    description: 'Özel deste üretimi, gelişmeler ve satış yönetimi.',
+  },
+  {
+    id: 'the-witches-store',
+    council_id: 'ticari-faaliyetler-ve-uretim',
+    council_name: 'Ticari Faaliyetler ve Üretim Kurulu',
+    slug: 'the-witches-store',
+    name: 'The Witches Store',
+    head_role_title: 'The Witches Store Birim Başkanı',
+    panel_type: 'store',
+    description: 'Ürün stoğu, fiziki/dijital satışlar ve kargo operasyon takibi.',
+  },
+  {
+    id: 'reklam-ve-kampanya',
+    council_id: 'ticari-faaliyetler-ve-uretim',
+    council_name: 'Ticari Faaliyetler ve Üretim Kurulu',
+    slug: 'reklam-ve-kampanya',
+    name: 'Reklam ve Kampanya Yönetim Birimi',
+    head_role_title: 'Reklam ve Kampanya Yönetim Birimi Başkanı',
+    panel_type: 'marketing',
+    description: 'Aylık hedefler, kampanya stratejileri ve kurul/birim talimat gönderimi.',
+  },
+  {
+    id: 'butce-ve-kaynak',
+    council_id: 'ticari-faaliyetler-ve-uretim',
+    council_name: 'Ticari Faaliyetler ve Üretim Kurulu',
+    slug: 'butce-ve-kaynak',
+    name: 'Bütçe ve Kaynak Yönetim Birimi',
+    head_role_title: 'Bütçe ve Kaynak Yönetim Birimi Başkanı',
+    panel_type: 'budget',
+    description: 'Aylık gelir/gider defteri, net bakiye ve denetimli revizyon kayıtları.',
+  },
+  {
+    id: 'ic-istihbarat',
+    council_id: 'koruma-ve-istihbarat',
+    council_name: 'Koruma ve İstihbarat Kurulu',
+    slug: 'ic-istihbarat',
+    name: 'İç İstihbarat Birimi',
+    head_role_title: 'İç İstihbarat Birimi Başkanı',
+    panel_type: 'intel_internal',
+    description: 'İç istihbarat raporlaması, kriz birimine aktarım ve talimat gönderimi.',
+  },
+  {
+    id: 'dis-istihbarat',
+    council_id: 'koruma-ve-istihbarat',
+    council_name: 'Koruma ve İstihbarat Kurulu',
+    slug: 'dis-istihbarat',
+    name: 'Dış İstihbarat Birimi',
+    head_role_title: 'Dış İstihbarat Birimi Başkanı',
+    panel_type: 'intel_external',
+    description: 'Dış istihbarat raporlaması, kriz birimine aktarım ve talimat gönderimi.',
+  },
+  {
+    id: 'guvenlik-ve-kriz',
+    council_id: 'koruma-ve-istihbarat',
+    council_name: 'Koruma ve İstihbarat Kurulu',
+    slug: 'guvenlik-ve-kriz',
+    name: 'Güvenlik ve Kriz Yönetim Birimi',
+    head_role_title: 'Güvenlik ve Kriz Yönetim Birimi Başkanı',
+    panel_type: 'crisis',
+    description: 'Gelen istihbarat raporları, gizli kriz raporları ve acil durum bildirisi yayını.',
+  },
+];
+
+async function ensureSeedStructure(user: PortalUser): Promise<void> {
+  if (user.scope !== 'top_executive') return;
+  try {
+    const seedRef = doc(db, 'portal_meta', 'seed_v1');
+    const seedSnap = await getDoc(seedRef);
+    if (seedSnap.exists()) return;
+
+    const batch = writeBatch(db);
+    for (const c of SEED_COUNCILS) {
+      batch.set(doc(db, 'councils', c.id), {
+        id: c.id,
+        slug: c.slug,
+        name: c.name,
+        chair_role_title: c.chair_role_title,
+        description: c.description,
+        is_active: 1,
+        created_at: serverTimestamp(),
+      });
+    }
+
+    for (const u of SEED_UNITS) {
+      batch.set(doc(db, 'units', u.id), {
+        id: u.id,
+        council_id: u.council_id,
+        council_name: u.council_name,
+        slug: u.slug,
+        name: u.name,
+        head_role_title: u.head_role_title,
+        panel_type: u.panel_type,
+        description: u.description,
+        is_active: 1,
+        created_at: serverTimestamp(),
+      });
+    }
+
+    const baseRoles: RoleDefinition[] = [
+      {
+        id: 'queen',
+        role_key: 'queen',
+        title: 'Cadıların Kraliçesi',
+        scope: 'top_executive',
+        council_id: '',
+        unit_id: '',
+        permissions: ['*'],
+        is_system: 1,
+      },
+      {
+        id: 'prince',
+        role_key: 'prince',
+        title: 'Prens',
+        scope: 'top_executive',
+        council_id: '',
+        unit_id: '',
+        permissions: ['*'],
+        is_system: 1,
+      },
+      {
+        id: 'princess',
+        role_key: 'princess',
+        title: 'Prenses',
+        scope: 'top_executive',
+        council_id: '',
+        unit_id: '',
+        permissions: ['*'],
+        is_system: 1,
+      },
+      {
+        id: 'high_council',
+        role_key: 'high_council',
+        title: 'Yüksek Konsey',
+        scope: 'high_council',
+        council_id: '',
+        unit_id: '',
+        permissions: ['view_all', 'high_council_archive', 'export_reports'],
+        is_system: 1,
+      },
+      ...SEED_COUNCILS.map((c) => ({
+        id: `chair_${c.id}`,
+        role_key: `chair:${c.slug}`,
+        title: c.chair_role_title,
+        scope: 'council_chair' as RoleScope,
+        council_id: c.id,
+        unit_id: '',
+        permissions: ['council_manage', 'correspondence', 'directives', 'tasks'],
+        is_system: 1,
+      })),
+      ...SEED_UNITS.map((u) => ({
+        id: `unit_${u.id}`,
+        role_key: `unit:${u.slug}`,
+        title: u.head_role_title,
+        scope: 'unit_head' as RoleScope,
+        council_id: u.council_id,
+        unit_id: u.id,
+        permissions: ['unit_manage', 'correspondence_to_chair'],
+        is_system: 1,
+      })),
+    ];
+
+    for (const r of baseRoles) {
+      batch.set(doc(db, 'role_definitions', r.id), r);
+    }
+
+    batch.set(seedRef, {
+      seeded: true,
+      owner_uid: user.uid,
+      created_at: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'portal_meta/seed_v1');
+  }
+}
+
+// =========================================================================
+// LOGGING & NOTIFICATIONS
+// =========================================================================
+
+export async function recordHighCouncilLog(params: {
+  actor: PortalUser;
+  actionType: string;
+  description: string;
+  councilName?: string;
+  unitName?: string;
+  relatedEntityType?: string;
+  relatedEntityId?: string;
+  attachmentIds?: string[];
+}): Promise<void> {
+  try {
+    const id = generateDocId('log');
+    const now = new Date().toISOString();
+    await setDoc(doc(db, 'high_council_logs', id), {
+      id,
+      actor_uid: params.actor.uid,
+      actor_name: params.actor.full_name,
+      actor_username: params.actor.username,
+      actor_title: params.actor.custom_title || params.actor.role_title,
+      council_name: params.councilName ?? (params.actor.council_name || 'Üst Yönetim'),
+      unit_name: params.unitName ?? (params.actor.unit_name || 'Merkez'),
+      action_type: params.actionType,
+      event_date: now.slice(0, 10),
+      event_time: now.slice(11, 19),
+      description: params.description.slice(0, 2900),
+      related_entity_type: params.relatedEntityType || '',
+      related_entity_id: params.relatedEntityId || '',
+      attachment_ids: params.attachmentIds || [],
+      created_at: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('High council log skipped:', err);
+  }
+}
+
+export async function recordSecurityEvent(params: {
+  userUid: string;
+  username: string;
+  eventType: string;
+  detail: string;
+}): Promise<void> {
+  try {
+    const id = generateDocId('sec');
+    await setDoc(doc(db, 'security_events', id), {
+      id,
+      user_uid: params.userUid,
+      username: params.username,
+      event_type: params.eventType,
+      detail: params.detail.slice(0, 1900),
+      created_at: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Security event log skipped:', err);
+  }
+}
+
+async function sendNotifications(
+  recipientUids: string[],
+  category: PortalNotification['category'],
+  title: string,
+  body: string,
+  linkSection: string
+): Promise<void> {
+  const unique = [...new Set(recipientUids)].filter((u) => Boolean(u));
+  if (unique.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const uid of unique.slice(0, 100)) {
+      const id = generateDocId('ntf');
+      batch.set(doc(db, 'notifications', id), {
+        id,
+        user_uid: uid,
+        category,
+        title: title.slice(0, 190),
+        body: body.slice(0, 1900),
+        link_section: linkSection,
+        is_read: 0,
+        created_at: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('Notification dispatch warning:', err);
+  }
+}
+
+async function getActiveDirectory(): Promise<DirectoryUser[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'directory'), where('is_active', '==', 1)));
+    return snap.docs
+      .map((d) => d.data() as DirectoryUser)
+      .filter((u) => Number(u.is_archived) === 0);
+  } catch {
+    return [];
+  }
+}
+
+// =========================================================================
+// FILE STORAGE (CHUNKED FIRESTORE /files + /file_chunks)
+// =========================================================================
+
+const fileMetaCache = new Map<string, FileAttachment>();
+
+function mapFileAttachment(raw: Record<string, unknown>): FileAttachment {
+  const item: FileAttachment = {
+    id: String(raw.id || ''),
+    original_name: String(raw.original_name || 'dosya'),
+    mime_type: String(raw.mime_type || 'application/octet-stream'),
+    size_bytes: Number(raw.size_bytes || 0),
+    chunk_count: Number(raw.chunk_count || 1),
+    category: String(raw.category || 'belge'),
+    council_id: String(raw.council_id || ''),
+    council_name: raw.council_name ? String(raw.council_name) : undefined,
+    unit_id: String(raw.unit_id || ''),
+    unit_name: raw.unit_name ? String(raw.unit_name) : undefined,
+    visibility: String(raw.visibility || 'unit'),
+    uploader_uid: String(raw.uploader_uid || ''),
+    is_archived: Number(raw.is_archived || 0),
+    created_at: tsToIso(raw.created_at),
+  };
+  if (item.id) fileMetaCache.set(item.id, item);
+  return item;
+}
+
+export async function hydrateAttachments(attachmentIds: unknown): Promise<FileAttachment[]> {
+  if (!Array.isArray(attachmentIds) || attachmentIds.length === 0) return [];
+  const ids = attachmentIds.map(String).filter((id) => Boolean(id));
+  const results: FileAttachment[] = [];
+  await Promise.all(
+    ids.map(async (fid) => {
+      const cached = fileMetaCache.get(fid);
+      if (cached) {
+        results.push(cached);
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'files', fid));
+        if (snap.exists()) {
+          results.push(mapFileAttachment(snap.data() as Record<string, unknown>));
+        }
+      } catch {
+        // Skip unreadable attachment gracefully
+      }
+    })
+  );
+  return results.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+}
+
+export async function uploadFilesToFirestore(
+  fileList: FileList | File[],
+  meta: {
+    category?: string;
+    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam';
+    council_id?: string | null;
+    unit_id?: string | null;
+  },
+  actor: PortalUser
+): Promise<FileAttachment[]> {
+  const arr = Array.from(fileList);
+  if (arr.length === 0) return [];
+
+  const uploaded: FileAttachment[] = [];
+  const visibility = meta.visibility || 'unit';
+  const councilId = meta.council_id ?? actor.council_id ?? '';
+  const unitId = meta.unit_id ?? actor.unit_id ?? '';
+
+  for (const file of arr) {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`"${file.name}" 20 MB sınırını aşıyor.`);
+    }
+    const buffer = await file.arrayBuffer();
+    const b64 = arrayBufferToBase64(buffer) || 'AA==';
+    const chunks: string[] = [];
+    for (let i = 0; i < b64.length; i += CHUNK_CHAR_SIZE) {
+      chunks.push(b64.slice(i, i + CHUNK_CHAR_SIZE));
+    }
+    if (chunks.length === 0) chunks.push('AA==');
+
+    const fileId = generateDocId('file');
+    try {
+      const metaPayload = {
+        id: fileId,
+        original_name: file.name.slice(0, 250) || 'dosya',
+        mime_type: (file.type || 'application/octet-stream').slice(0, 115),
+        size_bytes: file.size,
+        chunk_count: chunks.length,
+        category: (meta.category || 'belge').slice(0, 75),
+        council_id: councilId,
+        unit_id: unitId,
+        visibility,
+        uploader_uid: actor.uid,
+        is_archived: 0,
+        created_at: serverTimestamp(),
+      };
+
+      // Commit in batches of up to 200 writes so large files stay under Firestore 500-op limit
+      let batch = writeBatch(db);
+      let ops = 0;
+      batch.set(doc(db, 'files', fileId), metaPayload);
+      ops++;
+
+      for (let idx = 0; idx < chunks.length; idx++) {
+        const chunkId = `${fileId}_c${idx}`;
+        batch.set(doc(db, 'file_chunks', chunkId), {
+          id: chunkId,
+          file_id: fileId,
+          chunk_index: idx,
+          data_b64: chunks[idx],
+          uploader_uid: actor.uid,
+          council_id: councilId,
+          unit_id: unitId,
+          visibility,
+          created_at: serverTimestamp(),
+        });
+        ops++;
+        if (ops >= 200) {
+          await batch.commit();
+          batch = writeBatch(db);
+          ops = 0;
+        }
+      }
+      if (ops > 0) {
+        await batch.commit();
+      }
+
+      const item = mapFileAttachment({
+        ...metaPayload,
+        created_at: new Date().toISOString(),
+      });
+      uploaded.push(item);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `files/${fileId}`);
+    }
+  }
+
+  await recordHighCouncilLog({
+    actor,
+    actionType: 'Dosya Yükleme',
+    description: `${uploaded.length} dosya yüklendi: ${uploaded.map((f) => f.original_name).join(', ')}`,
+    attachmentIds: uploaded.map((f) => f.id),
+  });
+
+  return uploaded;
+}
+
+export async function fetchFileBase64(fileId: string): Promise<{ meta: FileAttachment; base64: string }> {
+  try {
+    const fileSnap = await getDoc(doc(db, 'files', fileId));
+    if (!fileSnap.exists()) {
+      throw new Error('Dosya kaydı bulunamadı.');
+    }
+    const meta = mapFileAttachment(fileSnap.data() as Record<string, unknown>);
+    const count = Math.max(1, meta.chunk_count || 1);
+    const chunkSnaps = await Promise.all(
+      Array.from({ length: count }, (_, idx) => getDoc(doc(db, 'file_chunks', `${fileId}_c${idx}`)))
+    );
+    const parts: string[] = [];
+    for (const cs of chunkSnaps) {
+      if (!cs.exists()) throw new Error('Dosya parçası eksik.');
+      parts.push(String(cs.data().data_b64 || ''));
+    }
+    return { meta, base64: parts.join('') };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `files/${fileId}`);
+  }
+}
+
+export async function fetchFileBlob(fileId: string): Promise<{ meta: FileAttachment; blob: Blob }> {
+  const { meta, base64 } = await fetchFileBase64(fileId);
+  const bytes = base64ToUint8Array(base64);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: meta.mime_type || 'application/octet-stream' });
+  return { meta, blob };
+}
+
+export async function fetchFileObjectUrl(fileId: string): Promise<string> {
+  const { blob } = await fetchFileBlob(fileId);
+  return URL.createObjectURL(blob);
+}
+
+export async function downloadFirestoreFile(file: FileAttachment): Promise<void> {
+  const { blob } = await fetchFileBlob(file.id);
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = file.original_name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+}
+
+// =========================================================================
+// AUTHENTICATION, BOOTSTRAP & INVITE ONBOARDING
+// =========================================================================
+
+export type SessionResolution =
+  | { status: 'authenticated'; user: PortalUser }
+  | { status: 'needs_bootstrap'; fbUser: FirebaseUser }
+  | { status: 'uninvited'; email: string }
+  | { status: 'disabled'; reason: string };
+
+function mapPortalUser(raw: Record<string, unknown>): PortalUser {
+  return {
+    id: String(raw.uid || ''),
+    uid: String(raw.uid || ''),
+    email: String(raw.email || ''),
+    username: String(raw.username || ''),
+    full_name: String(raw.full_name || ''),
+    role_key: String(raw.role_key || ''),
+    role_title: String(raw.role_title || ''),
+    scope: (raw.scope as RoleScope) || 'custom',
+    council_id: String(raw.council_id || ''),
+    council_name: raw.council_name ? String(raw.council_name) : '',
+    unit_id: String(raw.unit_id || ''),
+    unit_name: raw.unit_name ? String(raw.unit_name) : '',
+    unit_slug: raw.unit_slug ? String(raw.unit_slug) : '',
+    custom_title: String(raw.custom_title || raw.role_title || ''),
+    permissions: Array.isArray(raw.permissions) ? raw.permissions.map(String) : [],
+    is_active: Number(raw.is_active ?? 1),
+    is_archived: Number(raw.is_archived ?? 0),
+    last_login_at: String(raw.last_login_at || ''),
+    created_at: tsToIso(raw.created_at),
+  };
+}
+
+export async function signInWithGooglePopup(): Promise<FirebaseUser> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  return cred.user;
+}
+
+let lastLoggedSessionUid: string | null = null;
+
+export async function resolveSignedInSession(fbUser: FirebaseUser): Promise<SessionResolution> {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  if (!email) {
+    await signOut(auth);
+    return { status: 'disabled', reason: 'Google hesabınızda doğrulanmış e-posta bulunamadı.' };
+  }
+
+  // 1. Existing user doc?
+  try {
+    const userRef = doc(db, 'users', fbUser.uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const portalUser = mapPortalUser(userSnap.data() as Record<string, unknown>);
+      if (!portalUser.is_active || portalUser.is_archived) {
+        await recordSecurityEvent({
+          userUid: fbUser.uid,
+          username: portalUser.username,
+          eventType: 'PASIF_HESAP_GIRIS_DENEMESI',
+          detail: `Pasif veya arşivlenmiş Google hesabıyla giriş denemesi: ${email}`,
+        });
+        await signOut(auth);
+        return {
+          status: 'disabled',
+          reason: 'Hesabınız pasif veya arşivlenmiş durumda. Üst Yönetim ile iletişime geçin.',
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      await updateDoc(userRef, { last_login_at: nowIso });
+      portalUser.last_login_at = nowIso;
+
+      if (portalUser.scope === 'top_executive') {
+        await ensureSeedStructure(portalUser);
+      }
+
+      if (lastLoggedSessionUid !== portalUser.uid) {
+        lastLoggedSessionUid = portalUser.uid;
+        await recordHighCouncilLog({
+          actor: portalUser,
+          actionType: 'Oturum Açma',
+          description: `${portalUser.full_name} (@${portalUser.username}) Google hesabı (${email}) ile giriş yaptı.`,
+        });
+      }
+
+      return { status: 'authenticated', user: portalUser };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${fbUser.uid}`);
+  }
+
+  // 2. Check portal_meta/bootstrap
+  let bootstrapExists = false;
+  try {
+    const bootSnap = await getDoc(doc(db, 'portal_meta', 'bootstrap'));
+    bootstrapExists = bootSnap.exists();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'portal_meta/bootstrap');
+  }
+
+  if (!bootstrapExists) {
+    return { status: 'needs_bootstrap', fbUser };
+  }
+
+  // 3. Bootstrapped owner email auto-recovery
+  if (email === BOOTSTRAPPED_OWNER_EMAIL) {
+    const username = slugifyTr(fbUser.displayName || 'kralice').replace(/-/g, '_') || 'kralice';
+    const fullName = fbUser.displayName || 'Cadıların Kraliçesi';
+    const userPayload = {
+      uid: fbUser.uid,
+      email,
+      username: username.slice(0, 40),
+      full_name: fullName.slice(0, 100),
+      role_key: 'queen',
+      role_title: 'Cadıların Kraliçesi',
+      scope: 'top_executive' as RoleScope,
+      council_id: '',
+      council_name: '',
+      unit_id: '',
+      unit_name: '',
+      unit_slug: '',
+      custom_title: 'Cadıların Kraliçesi',
+      permissions: ['*'],
+      is_active: 1,
+      is_archived: 0,
+      last_login_at: new Date().toISOString(),
+      created_at: serverTimestamp(),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', fbUser.uid), userPayload);
+      batch.set(doc(db, 'directory', fbUser.uid), {
+        uid: fbUser.uid,
+        username: userPayload.username,
+        full_name: userPayload.full_name,
+        role_title: userPayload.role_title,
+        scope: userPayload.scope,
+        council_id: '',
+        unit_id: '',
+        custom_title: userPayload.custom_title,
+        is_active: 1,
+        is_archived: 0,
+      });
+      await batch.commit();
+
+      const portalUser = mapPortalUser({ ...userPayload, created_at: new Date().toISOString() });
+      await ensureSeedStructure(portalUser);
+      lastLoggedSessionUid = portalUser.uid;
+      await recordHighCouncilLog({
+        actor: portalUser,
+        actionType: 'Ana Yönetici Doğrulandı',
+        description: `${portalUser.full_name} (${email}) ana sahip hesabı ile bağlandı.`,
+      });
+      return { status: 'authenticated', user: portalUser };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+  }
+
+  // 4. Check invite by emailKey
+  const invKey = emailToInviteKey(email);
+  try {
+    const invRef = doc(db, 'invites', invKey);
+    const invSnap = await getDoc(invRef);
+    if (invSnap.exists()) {
+      const inv = invSnap.data() as Record<string, unknown>;
+      if (Number(inv.is_active) !== 1) {
+        await signOut(auth);
+        return { status: 'disabled', reason: 'Bu e-posta adresine ait yetkili daveti pasifleştirilmiş.' };
+      }
+
+      const nowIso = new Date().toISOString();
+      const userPayload = {
+        uid: fbUser.uid,
+        email,
+        username: String(inv.username || email.split('@')[0]).slice(0, 60),
+        full_name: String(inv.full_name || fbUser.displayName || email),
+        role_key: String(inv.role_key || 'custom'),
+        role_title: String(inv.role_title || 'Yetkili'),
+        scope: (inv.scope as RoleScope) || 'custom',
+        council_id: String(inv.council_id || ''),
+        council_name: String(inv.council_name || ''),
+        unit_id: String(inv.unit_id || ''),
+        unit_name: String(inv.unit_name || ''),
+        unit_slug: String(inv.unit_slug || ''),
+        custom_title: String(inv.custom_title || inv.role_title || 'Yetkili'),
+        permissions: Array.isArray(inv.permissions) ? inv.permissions.map(String) : [],
+        is_active: 1,
+        is_archived: 0,
+        last_login_at: nowIso,
+        created_at: serverTimestamp(),
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', fbUser.uid), userPayload);
+      batch.set(doc(db, 'directory', fbUser.uid), {
+        uid: fbUser.uid,
+        username: userPayload.username,
+        full_name: userPayload.full_name,
+        role_title: userPayload.role_title,
+        scope: userPayload.scope,
+        council_id: userPayload.council_id,
+        unit_id: userPayload.unit_id,
+        custom_title: userPayload.custom_title,
+        is_active: 1,
+        is_archived: 0,
+      });
+      batch.update(invRef, { consumed_uid: fbUser.uid });
+      await batch.commit();
+
+      const portalUser = mapPortalUser({ ...userPayload, created_at: nowIso });
+      if (portalUser.scope === 'top_executive') {
+        await ensureSeedStructure(portalUser);
+      }
+
+      lastLoggedSessionUid = portalUser.uid;
+      await recordHighCouncilLog({
+        actor: portalUser,
+        actionType: 'İlk Giriş / Davet Kabulü',
+        description: `${portalUser.full_name} (@${portalUser.username}, ${email}) davetli Google hesabıyla ilk girişini yaptı.`,
+      });
+      return { status: 'authenticated', user: portalUser };
+    }
+  } catch (err) {
+    // Permission denied means no invite exists for this user or email mismatch
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg.toLowerCase().includes('permission') && !msg.toLowerCase().includes('yetki')) {
+      handleFirestoreError(err, OperationType.GET, `invites/${invKey}`);
+    }
+  }
+
+  // 5. Uninvited Google sign-in attempt
+  await recordSecurityEvent({
+    userUid: fbUser.uid,
+    username: email,
+    eventType: 'YETKISIZ_GOOGLE_GIRIS_DENEMESI',
+    detail: `Davetli olmayan Google hesabıyla giriş denemesi: ${email}`,
+  });
+  await signOut(auth);
+  return { status: 'uninvited', email };
+}
+
+export async function completeFirstBootstrap(
+  fbUser: FirebaseUser,
+  fullName: string,
+  username: string
+): Promise<PortalUser> {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const cleanName = fullName.trim();
+  const cleanUser = username.trim().toLowerCase().replace(/[^a-z0-9_\-.]/g, '_');
+  if (cleanName.length < 2 || cleanUser.length < 2) {
+    throw new Error('Ad Soyad en az 2, kullanıcı adı en az 2 karakter olmalıdır.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const userPayload = {
+    uid: fbUser.uid,
+    email,
+    username: cleanUser,
+    full_name: cleanName,
+    role_key: 'queen',
+    role_title: 'Cadıların Kraliçesi',
+    scope: 'top_executive' as RoleScope,
+    council_id: '',
+    council_name: '',
+    unit_id: '',
+    unit_name: '',
+    unit_slug: '',
+    custom_title: 'Cadıların Kraliçesi',
+    permissions: ['*'],
+    is_active: 1,
+    is_archived: 0,
+    last_login_at: nowIso,
+    created_at: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'portal_meta', 'bootstrap'), {
+      initialized: true,
+      seeded: false,
+      owner_uid: fbUser.uid,
+      created_at: serverTimestamp(),
+    });
+    batch.set(doc(db, 'users', fbUser.uid), userPayload);
+    batch.set(doc(db, 'directory', fbUser.uid), {
+      uid: fbUser.uid,
+      username: cleanUser,
+      full_name: cleanName,
+      role_title: 'Cadıların Kraliçesi',
+      scope: 'top_executive',
+      council_id: '',
+      unit_id: '',
+      custom_title: 'Cadıların Kraliçesi',
+      is_active: 1,
+      is_archived: 0,
+    });
+    await batch.commit();
+
+    const portalUser = mapPortalUser({ ...userPayload, created_at: nowIso });
+    await ensureSeedStructure(portalUser);
+    lastLoggedSessionUid = portalUser.uid;
+    await recordHighCouncilLog({
+      actor: portalUser,
+      actionType: 'Sistem İlk Kurulumu',
+      description: `${portalUser.full_name} (@${portalUser.username}) Cadıların Kraliçesi olarak ana yönetici hesabını oluşturdu.`,
+    });
+    return portalUser;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'portal_meta/bootstrap');
+  }
+}
+
+export async function signOutPortal(currentUser: PortalUser | null): Promise<void> {
+  if (currentUser) {
+    await recordHighCouncilLog({
+      actor: currentUser,
+      actionType: 'Oturum Kapatma',
+      description: `${currentUser.full_name} (@${currentUser.username}) portaldaki oturumunu kapattı.`,
+    });
+  }
+  lastLoggedSessionUid = null;
+  await signOut(auth);
+}
+
+// =========================================================================
+// STRUCTURE, DASHBOARD & REALTIME LISTENERS
+// =========================================================================
+
+export async function fetchStructure(): Promise<{
+  councils: Council[];
+  units: Unit[];
+  roles: RoleDefinition[];
+  directory: DirectoryUser[];
+}> {
+  try {
+    const [cSnap, uSnap, rSnap, dSnap] = await Promise.all([
+      getDocs(collection(db, 'councils')),
+      getDocs(collection(db, 'units')),
+      getDocs(collection(db, 'role_definitions')),
+      getDocs(collection(db, 'directory')),
+    ]);
+
+    const councils = cSnap.docs
+      .map((d) => ({ ...(d.data() as Council), created_at: tsToIso(d.data().created_at) }))
+      .filter((c) => Number(c.is_active) === 1);
+
+    const councilMap = new Map(councils.map((c) => [c.id, c.name]));
+
+    const units = uSnap.docs
+      .map((d) => {
+        const raw = d.data() as Unit;
+        return {
+          ...raw,
+          council_name: raw.council_name || councilMap.get(raw.council_id) || '',
+          created_at: tsToIso(d.data().created_at),
+        };
+      })
+      .filter((u) => Number(u.is_active) === 1);
+
+    const roles = rSnap.docs.map((d) => d.data() as RoleDefinition);
+    const directory = dSnap.docs
+      .map((d) => d.data() as DirectoryUser)
+      .filter((u) => Number(u.is_active) === 1 && Number(u.is_archived) === 0);
+
+    // Order councils consistently so seeded councils appear in natural hierarchy
+    const orderIdx = new Map(SEED_COUNCILS.map((c, i) => [c.id, i]));
+    councils.sort((a, b) => (orderIdx.get(a.id) ?? 999) - (orderIdx.get(b.id) ?? 999));
+
+    const unitOrderIdx = new Map(SEED_UNITS.map((u, i) => [u.id, i]));
+    units.sort((a, b) => (unitOrderIdx.get(a.id) ?? 999) - (unitOrderIdx.get(b.id) ?? 999));
+
+    return { councils, units, roles, directory };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'councils/units/roles/directory');
+  }
+}
+
+export interface DashboardPayload {
+  unreadNotifications: number;
+  activeEmergencies: EmergencyBroadcast[];
+  myOpenTasks: number;
+  unitMonthlyDevelopments: number;
+  unitMonthlySalesCount: number;
+  unitMonthlyRevenue: number;
+  recentDevelopments: DevelopmentRecord[];
+}
+
+export async function fetchDashboard(user: PortalUser): Promise<DashboardPayload> {
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  try {
+    const [ntfSnap, emSnap, taskList, devList, saleList] = await Promise.all([
+      getDocs(query(collection(db, 'notifications'), where('user_uid', '==', user.uid))),
+      getDocs(query(collection(db, 'emergency_broadcasts'), where('status', '==', 'aktif'))),
+      listTasks(user),
+      listDevelopments(user, { unitId: user.unit_id || undefined, councilId: !user.unit_id ? user.council_id || undefined : undefined }),
+      user.unit_id ? listSales(user, user.unit_id) : Promise.resolve([]),
+    ]);
+
+    const unreadNotifications = ntfSnap.docs.filter((d) => Number(d.data().is_read) === 0).length;
+    const activeEmergencies: EmergencyBroadcast[] = await Promise.all(
+      emSnap.docs.map(async (d) => {
+        const raw = d.data();
+        const readBy = Array.isArray(raw.read_by_uids) ? raw.read_by_uids.map(String) : [];
+        return {
+          id: String(raw.id || d.id),
+          title: String(raw.title || ''),
+          body_text: String(raw.body_text || ''),
+          sender_uid: String(raw.sender_uid || ''),
+          sender_name: String(raw.sender_name || ''),
+          sender_title: String(raw.sender_title || ''),
+          status: (raw.status as 'aktif' | 'sona_erdi') || 'aktif',
+          attachment_ids: Array.isArray(raw.attachment_ids) ? raw.attachment_ids.map(String) : [],
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          read_by_uids: readBy,
+          read_count: readBy.length,
+          is_read_by_me: readBy.includes(user.uid) ? 1 : 0,
+          published_at: tsToIso(raw.published_at),
+          closed_at: String(raw.closed_at || ''),
+        };
+      })
+    );
+    activeEmergencies.sort((a, b) => b.published_at.localeCompare(a.published_at));
+
+    const myOpenTasks = taskList.filter(
+      (t) => t.assignee_uid === user.uid && t.status !== 'Tamamlandı'
+    ).length;
+
+    const unitMonthlyDevelopments = user.unit_id
+      ? devList.filter((d) => d.event_date.startsWith(currentMonth)).length
+      : 0;
+    const monthlySales = user.unit_id
+      ? saleList.filter((s) => s.sale_date.startsWith(currentMonth))
+      : [];
+
+    return {
+      unreadNotifications,
+      activeEmergencies,
+      myOpenTasks,
+      unitMonthlyDevelopments,
+      unitMonthlySalesCount: monthlySales.length,
+      unitMonthlyRevenue: monthlySales.reduce((sum, s) => sum + Number(s.amount_received || 0), 0),
+      recentDevelopments: devList.slice(0, 8),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'dashboard');
+  }
+}
+
+export function subscribeEmergencies(
+  user: PortalUser,
+  onChange: () => void
+): Unsubscribe {
+  const q = query(collection(db, 'emergency_broadcasts'), where('status', '==', 'aktif'));
+  return onSnapshot(
+    q,
+    () => onChange(),
+    (err) => {
+      console.warn('Emergency listener error:', err.message);
+    }
+  );
+}
+
+export function subscribeMyNotifications(
+  user: PortalUser,
+  onChange: () => void
+): Unsubscribe {
+  const q = query(collection(db, 'notifications'), where('user_uid', '==', user.uid));
+  return onSnapshot(
+    q,
+    () => onChange(),
+    (err) => {
+      console.warn('Notification listener error:', err.message);
+    }
+  );
+}
+
+// =========================================================================
+// DEVELOPMENTS, INVENTORY & SALES
+// =========================================================================
+
+export async function listDevelopments(
+  user: PortalUser,
+  filter?: { unitId?: string; councilId?: string }
+): Promise<DevelopmentRecord[]> {
+  try {
+    let q;
+    if (filter?.unitId) {
+      q = query(collection(db, 'developments'), where('unit_id', '==', filter.unitId), limit(500));
+    } else if (filter?.councilId) {
+      q = query(collection(db, 'developments'), where('council_id', '==', filter.councilId), limit(500));
+    } else if (isFullViewerUser(user)) {
+      q = query(collection(db, 'developments'), limit(500));
+    } else if (user.scope === 'council_chair' && user.council_id) {
+      q = query(collection(db, 'developments'), where('council_id', '==', user.council_id), limit(500));
+    } else if (user.unit_id) {
+      q = query(collection(db, 'developments'), where('unit_id', '==', user.unit_id), limit(500));
+    } else {
+      return [];
+    }
+
+    const snap = await getDocs(q);
+    const items = await Promise.all(
+      snap.docs.map(async (d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<DevelopmentRecord, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    return items.sort((a, b) => b.event_date.localeCompare(a.event_date) || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'developments');
+  }
+}
+
+export async function createDevelopment(
+  user: PortalUser,
+  unit: Unit,
+  data: {
+    title: string;
+    description: string;
+    body_text: string;
+    event_date: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('dev');
+  try {
+    await setDoc(doc(db, 'developments', id), {
+      id,
+      council_id: unit.council_id,
+      council_name: unit.council_name || '',
+      unit_id: unit.id,
+      unit_name: unit.name,
+      title: data.title.trim(),
+      description: data.description.trim(),
+      body_text: data.body_text.trim(),
+      event_date: data.event_date,
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Gelişme Kaydedildi',
+      description: `${unit.name} — ${data.title}: ${(data.description || data.body_text).slice(0, 160)}`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'development',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `developments/${id}`);
+  }
+}
+
+export async function listInventory(
+  user: PortalUser,
+  unitId?: string
+): Promise<{ items: InventoryItem[]; history: InventoryHistoryEntry[] }> {
+  try {
+    const qItems = unitId
+      ? query(collection(db, 'inventory_items'), where('unit_id', '==', unitId), limit(500))
+      : isFullViewerUser(user)
+        ? query(collection(db, 'inventory_items'), limit(500))
+        : user.scope === 'council_chair' && user.council_id
+          ? query(collection(db, 'inventory_items'), where('council_id', '==', user.council_id), limit(500))
+          : user.unit_id
+            ? query(collection(db, 'inventory_items'), where('unit_id', '==', user.unit_id), limit(500))
+            : null;
+
+    const qHist = unitId
+      ? query(collection(db, 'inventory_history'), where('unit_id', '==', unitId), limit(500))
+      : isFullViewerUser(user)
+        ? query(collection(db, 'inventory_history'), limit(500))
+        : user.scope === 'council_chair' && user.council_id
+          ? query(collection(db, 'inventory_history'), where('council_id', '==', user.council_id), limit(500))
+          : user.unit_id
+            ? query(collection(db, 'inventory_history'), where('unit_id', '==', user.unit_id), limit(500))
+            : null;
+
+    if (!qItems || !qHist) return { items: [], history: [] };
+
+    const [iSnap, hSnap] = await Promise.all([getDocs(qItems), getDocs(qHist)]);
+    const items = await Promise.all(
+      iSnap.docs.map(async (d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<InventoryItem, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    const history = hSnap.docs.map((d) => ({
+      ...(d.data() as Omit<InventoryHistoryEntry, 'created_at'>),
+      created_at: tsToIso(d.data().created_at),
+    }));
+
+    items.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    history.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { items, history };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'inventory_items');
+  }
+}
+
+export async function createInventoryItem(
+  user: PortalUser,
+  unit: Unit,
+  data: {
+    product_name: string;
+    category: string;
+    stock_quantity: number;
+    unit_price: number;
+    entry_date: string;
+    description: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('inv');
+  const histId = generateDocId('invh');
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'inventory_items', id), {
+      id,
+      council_id: unit.council_id,
+      unit_id: unit.id,
+      unit_name: unit.name,
+      product_name: data.product_name.trim(),
+      category: data.category.trim(),
+      stock_quantity: Math.max(0, Number(data.stock_quantity || 0)),
+      unit_price: Math.max(0, Number(data.unit_price || 0)),
+      entry_date: data.entry_date,
+      description: data.description.trim(),
+      attachment_ids: data.attachment_ids,
+      created_by_uid: user.uid,
+      created_by_name: user.full_name,
+      created_at: serverTimestamp(),
+    });
+    batch.set(doc(db, 'inventory_history', histId), {
+      id: histId,
+      council_id: unit.council_id,
+      unit_id: unit.id,
+      inventory_id: id,
+      product_name: data.product_name.trim(),
+      change_amount: Math.max(0, Number(data.stock_quantity || 0)),
+      previous_qty: 0,
+      new_qty: Math.max(0, Number(data.stock_quantity || 0)),
+      reason: 'İlk stok girişi',
+      actor_uid: user.uid,
+      actor_name: user.full_name,
+      created_at: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Ürün Stoğu Eklendi',
+      description: `${data.product_name} (${data.stock_quantity} adet · ${formatCurrency(data.unit_price)}) stoğa eklendi.`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'inventory',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `inventory_items/${id}`);
+  }
+}
+
+export async function adjustInventoryItem(
+  user: PortalUser,
+  item: InventoryItem,
+  delta: number,
+  reason: string
+): Promise<void> {
+  const newQty = Math.max(0, Number(item.stock_quantity) + delta);
+  const histId = generateDocId('invh');
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'inventory_items', item.id), {
+      stock_quantity: newQty,
+    });
+    batch.set(doc(db, 'inventory_history', histId), {
+      id: histId,
+      council_id: item.council_id,
+      unit_id: item.unit_id,
+      inventory_id: item.id,
+      product_name: item.product_name,
+      change_amount: newQty - item.stock_quantity,
+      previous_qty: item.stock_quantity,
+      new_qty: newQty,
+      reason: reason || 'Manuel stok güncellemesi',
+      actor_uid: user.uid,
+      actor_name: user.full_name,
+      created_at: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Stok Güncellendi',
+      description: `${item.product_name}: ${item.stock_quantity} -> ${newQty} (${reason})`,
+      relatedEntityType: 'inventory',
+      relatedEntityId: item.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `inventory_items/${item.id}`);
+  }
+}
+
+export async function listSales(user: PortalUser, unitId?: string): Promise<SaleRecord[]> {
+  try {
+    let q;
+    if (unitId) {
+      q = query(collection(db, 'sales'), where('unit_id', '==', unitId), limit(500));
+    } else if (isFullViewerUser(user)) {
+      q = query(collection(db, 'sales'), limit(500));
+    } else if (user.scope === 'council_chair' && user.council_id) {
+      q = query(collection(db, 'sales'), where('council_id', '==', user.council_id), limit(500));
+    } else if (user.unit_id) {
+      q = query(collection(db, 'sales'), where('unit_id', '==', user.unit_id), limit(500));
+    } else {
+      return [];
+    }
+
+    const snap = await getDocs(q);
+    const list = await Promise.all(
+      snap.docs.map(async (d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<SaleRecord, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    return list.sort((a, b) => b.sale_date.localeCompare(a.sale_date) || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'sales');
+  }
+}
+
+export async function createSale(
+  user: PortalUser,
+  unit: Unit,
+  data: {
+    inventory_item?: InventoryItem | null;
+    item_name: string;
+    quantity: number;
+    customer_name: string;
+    customer_info: string;
+    listed_price: number;
+    amount_received: number;
+    sale_date: string;
+    appointment_date: string;
+    description: string;
+    product_type: 'fiziki' | 'dijital' | 'hizmet';
+    ship_due_date: string;
+    shipping_status: ShippingStatus;
+    is_shipped: boolean;
+    shipped_at: string;
+    tracking_number: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('sale');
+  const qty = Math.max(1, Number(data.quantity || 1));
+  try {
+    const batch = writeBatch(db);
+    if (data.inventory_item) {
+      const prevQty = Number(data.inventory_item.stock_quantity);
+      const nextQty = Math.max(0, prevQty - qty);
+      batch.update(doc(db, 'inventory_items', data.inventory_item.id), {
+        stock_quantity: nextQty,
+      });
+      const histId = generateDocId('invh');
+      batch.set(doc(db, 'inventory_history', histId), {
+        id: histId,
+        council_id: unit.council_id,
+        unit_id: unit.id,
+        inventory_id: data.inventory_item.id,
+        product_name: data.inventory_item.product_name,
+        change_amount: -qty,
+        previous_qty: prevQty,
+        new_qty: nextQty,
+        reason: `Satış çıkışı (${data.customer_name || 'Müşteri'})`,
+        actor_uid: user.uid,
+        actor_name: user.full_name,
+        created_at: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'sales', id), {
+      id,
+      council_id: unit.council_id,
+      council_name: unit.council_name || '',
+      unit_id: unit.id,
+      unit_name: unit.name,
+      inventory_id: data.inventory_item?.id || '',
+      item_name: data.item_name.trim(),
+      quantity: qty,
+      customer_name: data.customer_name.trim(),
+      customer_info: data.customer_info.trim(),
+      listed_price: Math.max(0, Number(data.listed_price || 0)),
+      amount_received: Math.max(0, Number(data.amount_received || 0)),
+      sale_date: data.sale_date,
+      appointment_date: data.appointment_date || '',
+      description: data.description.trim(),
+      product_type: data.product_type,
+      ship_due_date: data.ship_due_date || '',
+      shipping_status: data.shipping_status || 'Yeni sipariş',
+      is_shipped: data.is_shipped ? 1 : 0,
+      shipped_at: data.shipped_at || '',
+      tracking_number: data.tracking_number || '',
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Satış Kaydedildi',
+      description: `${unit.name} — ${data.item_name} (${qty} adet) · ${formatCurrency(data.amount_received)} | Müşteri: ${data.customer_name}`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'sale',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `sales/${id}`);
+  }
+}
+
+export async function updateSaleShipping(
+  user: PortalUser,
+  sale: SaleRecord,
+  patch: { shipping_status: ShippingStatus; is_shipped: boolean; tracking_number?: string }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'sales', sale.id), {
+      shipping_status: patch.shipping_status,
+      is_shipped: patch.is_shipped ? 1 : 0,
+      shipped_at: patch.is_shipped ? new Date().toISOString().slice(0, 10) : '',
+      tracking_number: patch.tracking_number || sale.tracking_number || '',
+    });
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Kargo Durumu Güncellendi',
+      description: `${sale.item_name} (${sale.customer_name}) -> ${patch.shipping_status}`,
+      relatedEntityType: 'sale',
+      relatedEntityId: sale.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
+  }
+}
+
+// =========================================================================
+// AUDIT REPORTS, REPLIES & MINUTES
+// =========================================================================
+
+export async function listAuditReports(user: PortalUser): Promise<AuditReport[]> {
+  try {
+    const canSeeAll =
+      isFullViewerUser(user) ||
+      user.unit_slug === 'denetim-birimi' ||
+      user.unit_slug === 'icra-birimi';
+
+    const qReports = canSeeAll
+      ? query(collection(db, 'audit_reports'), limit(500))
+      : user.scope === 'council_chair' && user.council_id
+        ? query(collection(db, 'audit_reports'), where('council_id', '==', user.council_id), limit(500))
+        : null;
+    if (!qReports) return [];
+
+    const qReplies = canSeeAll
+      ? query(collection(db, 'audit_report_replies'), limit(1000))
+      : query(collection(db, 'audit_report_replies'), where('council_id', '==', user.council_id), limit(1000));
+
+    const qMinutes = canSeeAll
+      ? query(collection(db, 'audit_minutes'), limit(500))
+      : query(collection(db, 'audit_minutes'), where('council_id', '==', user.council_id), limit(500));
+
+    const [repSnap, replySnap, minSnap] = await Promise.all([
+      getDocs(qReports),
+      getDocs(qReplies),
+      getDocs(qMinutes),
+    ]);
+
+    const repliesByReport = new Map<string, AuditReportReply[]>();
+    for (const d of replySnap.docs) {
+      const raw = d.data();
+      const repId = String(raw.report_id || '');
+      const list = repliesByReport.get(repId) || [];
+      list.push({
+        ...(raw as Omit<AuditReportReply, 'created_at'>),
+        created_at: tsToIso(raw.created_at),
+      });
+      repliesByReport.set(repId, list);
+    }
+
+    const minutesByReport = new Map<string, AuditMinute[]>();
+    for (const d of minSnap.docs) {
+      const raw = d.data();
+      const repId = String(raw.report_id || '');
+      const list = minutesByReport.get(repId) || [];
+      list.push({
+        ...(raw as Omit<AuditMinute, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      });
+      minutesByReport.set(repId, list);
+    }
+
+    const reports = await Promise.all(
+      repSnap.docs.map(async (d) => {
+        const raw = d.data();
+        const id = String(raw.id || d.id);
+        const reps = repliesByReport.get(id) || [];
+        reps.sort((a, b) => a.created_at.localeCompare(b.created_at));
+        const mins = minutesByReport.get(id) || [];
+        mins.sort((a, b) => b.minute_date.localeCompare(a.minute_date));
+        return {
+          ...(raw as Omit<AuditReport, 'attachments' | 'replies' | 'minutes' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          replies: reps,
+          minutes: mins,
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    return reports.sort((a, b) => b.report_date.localeCompare(a.report_date) || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'audit_reports');
+  }
+}
+
+export async function createAuditReport(
+  user: PortalUser,
+  unit: Unit,
+  data: { title: string; report_date: string; description: string; body_text: string; attachment_ids: string[] }
+): Promise<void> {
+  const id = generateDocId('audit');
+  try {
+    await setDoc(doc(db, 'audit_reports', id), {
+      id,
+      council_id: unit.council_id,
+      council_name: unit.council_name || 'Yüksek İdare Kurulu',
+      unit_id: unit.id,
+      unit_name: unit.name,
+      title: data.title.trim(),
+      report_date: data.report_date,
+      description: data.description.trim(),
+      body_text: data.body_text.trim(),
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    const dir = await getActiveDirectory();
+    const targets = dir
+      .filter(
+        (u) =>
+          u.scope === 'top_executive' ||
+          u.scope === 'high_council' ||
+          u.council_id === unit.council_id ||
+          u.unit_id === 'icra-birimi'
+      )
+      .map((u) => u.uid);
+    await sendNotifications(
+      targets,
+      'rapor_yanit',
+      `Yeni Denetim Raporu: ${data.title}`,
+      `${user.full_name} tarafından yeni bir denetim raporu gönderildi.`,
+      'unit'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Denetim Raporu Gönderildi',
+      description: `${data.title}: ${data.description || data.body_text.slice(0, 140)}`,
+      councilName: unit.council_name || 'Yüksek İdare Kurulu',
+      unitName: unit.name,
+      relatedEntityType: 'audit_report',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `audit_reports/${id}`);
+  }
+}
+
+export async function replyAuditReport(
+  user: PortalUser,
+  report: AuditReport,
+  replyText: string
+): Promise<void> {
+  const id = generateDocId('arply');
+  try {
+    await setDoc(doc(db, 'audit_report_replies', id), {
+      id,
+      council_id: report.council_id,
+      report_id: report.id,
+      author_uid: user.uid,
+      author_name: user.full_name,
+      author_title: user.custom_title || user.role_title,
+      reply_text: replyText.trim(),
+      created_at: serverTimestamp(),
+    });
+
+    const dir = await getActiveDirectory();
+    const targets = dir
+      .filter(
+        (u) =>
+          u.scope === 'top_executive' ||
+          u.unit_id === 'denetim-birimi' ||
+          u.council_id === report.council_id
+      )
+      .map((u) => u.uid);
+    await sendNotifications(
+      targets,
+      'rapor_yanit',
+      `Denetim Raporu Yanıtlandı: ${report.title}`,
+      `${user.full_name} rapora yanıt yazdı.`,
+      'unit'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Denetim Raporu Yanıtlandı',
+      description: `${report.title} raporuna yanıt: ${replyText.slice(0, 160)}`,
+      relatedEntityType: 'audit_report',
+      relatedEntityId: report.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `audit_report_replies/${id}`);
+  }
+}
+
+export async function createAuditMinute(
+  user: PortalUser,
+  unit: Unit,
+  report: AuditReport,
+  data: { title: string; minute_date: string; body_text: string; attachment_ids: string[] }
+): Promise<void> {
+  const id = generateDocId('min');
+  try {
+    await setDoc(doc(db, 'audit_minutes', id), {
+      id,
+      council_id: report.council_id,
+      unit_id: unit.id,
+      report_id: report.id,
+      report_title: report.title,
+      title: data.title.trim(),
+      minute_date: data.minute_date,
+      body_text: data.body_text.trim(),
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    const dir = await getActiveDirectory();
+    const targets = dir
+      .filter(
+        (u) =>
+          u.scope === 'top_executive' ||
+          u.scope === 'high_council' ||
+          u.unit_id === 'denetim-birimi' ||
+          (u.scope === 'council_chair' && u.council_id === report.council_id)
+      )
+      .map((u) => u.uid);
+    await sendNotifications(
+      targets,
+      'rapor_yanit',
+      `Yeni İcra Tutanağı: ${data.title}`,
+      `${report.title} raporu için İcra Birimi tutanak düzenledi.`,
+      'unit'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'İcra Tutanağı Oluşturuldu',
+      description: `${report.title} -> ${data.title}`,
+      councilName: unit.council_name || 'Yüksek İdare Kurulu',
+      unitName: unit.name,
+      relatedEntityType: 'audit_minute',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `audit_minutes/${id}`);
+  }
+}
+
+// =========================================================================
+// MARKETING GOALS & STRATEGIES
+// =========================================================================
+
+export async function listMarketingData(
+  user: PortalUser,
+  unitId: string,
+  councilId: string
+): Promise<{ goals: MarketingGoal[]; strategies: MarketingStrategy[] }> {
+  try {
+    const qG = isFullViewerUser(user)
+      ? query(collection(db, 'marketing_goals'), limit(500))
+      : user.scope === 'council_chair'
+        ? query(collection(db, 'marketing_goals'), where('council_id', '==', councilId), limit(500))
+        : query(collection(db, 'marketing_goals'), where('unit_id', '==', unitId), limit(500));
+
+    const qS = isFullViewerUser(user)
+      ? query(collection(db, 'marketing_strategies'), limit(500))
+      : user.scope === 'council_chair'
+        ? query(collection(db, 'marketing_strategies'), where('council_id', '==', councilId), limit(500))
+        : query(collection(db, 'marketing_strategies'), where('unit_id', '==', unitId), limit(500));
+
+    const [gSnap, sSnap] = await Promise.all([getDocs(qG), getDocs(qS)]);
+    const goals = gSnap.docs.map((d) => ({
+      ...(d.data() as Omit<MarketingGoal, 'created_at'>),
+      created_at: tsToIso(d.data().created_at),
+    }));
+    const strategies = await Promise.all(
+      sSnap.docs.map(async (d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<MarketingStrategy, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    goals.sort((a, b) => b.target_date.localeCompare(a.target_date));
+    strategies.sort((a, b) => b.campaign_date.localeCompare(a.campaign_date));
+    return { goals, strategies };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'marketing_goals');
+  }
+}
+
+export async function createMarketingGoal(
+  user: PortalUser,
+  unit: Unit,
+  data: { title: string; description: string; target_date: string; status: string; completion_rate: number }
+): Promise<void> {
+  const id = generateDocId('goal');
+  try {
+    await setDoc(doc(db, 'marketing_goals', id), {
+      id,
+      council_id: unit.council_id,
+      unit_id: unit.id,
+      period_month: data.target_date.slice(0, 7) || new Date().toISOString().slice(0, 7),
+      title: data.title.trim(),
+      description: data.description.trim(),
+      target_date: data.target_date,
+      status: data.status,
+      completion_rate: Math.min(100, Math.max(0, Number(data.completion_rate || 0))),
+      author_uid: user.uid,
+      author_name: user.full_name,
+      created_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Kampanya Hedefi Eklendi',
+      description: `${data.title} (${data.status})`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'marketing_goal',
+      relatedEntityId: id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `marketing_goals/${id}`);
+  }
+}
+
+export async function updateMarketingGoal(
+  user: PortalUser,
+  goalId: string,
+  patch: { status: string; completion_rate: number; description?: string }
+): Promise<void> {
+  try {
+    const payload: Record<string, unknown> = {
+      status: patch.status,
+      completion_rate: Math.min(100, Math.max(0, Number(patch.completion_rate))),
+    };
+    if (patch.description !== undefined) payload.description = patch.description;
+    await updateDoc(doc(db, 'marketing_goals', goalId), payload);
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Hedef Güncellendi',
+      description: `Hedef #${goalId} -> ${patch.status} (%${patch.completion_rate})`,
+      relatedEntityType: 'marketing_goal',
+      relatedEntityId: goalId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `marketing_goals/${goalId}`);
+  }
+}
+
+export async function createMarketingStrategy(
+  user: PortalUser,
+  unit: Unit,
+  data: { title: string; description: string; campaign_date: string; attachment_ids: string[] }
+): Promise<void> {
+  const id = generateDocId('strat');
+  try {
+    await setDoc(doc(db, 'marketing_strategies', id), {
+      id,
+      council_id: unit.council_id,
+      unit_id: unit.id,
+      title: data.title.trim(),
+      description: data.description.trim(),
+      campaign_date: data.campaign_date,
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Reklam Stratejisi Kaydedildi',
+      description: `${data.title}`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'marketing_strategy',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `marketing_strategies/${id}`);
+  }
+}
+
+// =========================================================================
+// BUDGET & FINANCIAL ENTRIES WITH IMMUTABLE REVISIONS
+// =========================================================================
+
+export async function listFinancialEntries(
+  user: PortalUser,
+  unitId: string,
+  councilId: string,
+  periodMonth: string
+): Promise<{ entries: FinancialEntry[]; periods: string[] }> {
+  try {
+    const qEntries = isFullViewerUser(user)
+      ? query(collection(db, 'financial_entries'), limit(1000))
+      : user.scope === 'council_chair'
+        ? query(collection(db, 'financial_entries'), where('council_id', '==', councilId), limit(1000))
+        : query(collection(db, 'financial_entries'), where('unit_id', '==', unitId), limit(1000));
+
+    const qRevs = isFullViewerUser(user)
+      ? query(collection(db, 'financial_revisions'), limit(1000))
+      : user.scope === 'council_chair'
+        ? query(collection(db, 'financial_revisions'), where('council_id', '==', councilId), limit(1000))
+        : query(collection(db, 'financial_revisions'), where('unit_id', '==', unitId), limit(1000));
+
+    const [eSnap, rSnap] = await Promise.all([getDocs(qEntries), getDocs(qRevs)]);
+
+    const revMap = new Map<string, FinancialRevision[]>();
+    for (const d of rSnap.docs) {
+      const raw = d.data();
+      const eid = String(raw.entry_id || '');
+      const arr = revMap.get(eid) || [];
+      arr.push({
+        ...(raw as Omit<FinancialRevision, 'created_at'>),
+        created_at: tsToIso(raw.created_at),
+      });
+      revMap.set(eid, arr);
+    }
+
+    const periodSet = new Set<string>();
+    const allEntries: FinancialEntry[] = await Promise.all(
+      eSnap.docs.map(async (d) => {
+        const raw = d.data();
+        const pm = String(raw.period_month || '');
+        if (pm) periodSet.add(pm);
+        const eid = String(raw.id || d.id);
+        const revs = revMap.get(eid) || [];
+        revs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return {
+          ...(raw as Omit<FinancialEntry, 'attachments' | 'revisions' | 'created_at' | 'updated_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          revisions: revs,
+          created_at: tsToIso(raw.created_at),
+          updated_at: tsToIso(raw.updated_at),
+        };
+      })
+    );
+
+    const filtered = allEntries
+      .filter((e) => !periodMonth || periodMonth === 'all' || e.period_month === periodMonth)
+      .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at));
+
+    return { entries: filtered, periods: [...periodSet].sort((a, b) => b.localeCompare(a)) };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'financial_entries');
+  }
+}
+
+export async function createFinancialEntry(
+  user: PortalUser,
+  unit: Unit,
+  councils: Council[],
+  units: Unit[],
+  data: {
+    entry_type: 'gelir' | 'gider';
+    source_or_place: string;
+    category: string;
+    description: string;
+    amount: number;
+    entry_date: string;
+    related_council_id: string;
+    related_unit_id: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('fin');
+  const relCouncil = councils.find((c) => c.id === data.related_council_id);
+  const relUnit = units.find((u) => u.id === data.related_unit_id);
+  try {
+    await setDoc(doc(db, 'financial_entries', id), {
+      id,
+      council_id: unit.council_id,
+      unit_id: unit.id,
+      period_month: data.entry_date.slice(0, 7) || new Date().toISOString().slice(0, 7),
+      entry_type: data.entry_type,
+      source_or_place: data.source_or_place.trim(),
+      category: data.category.trim() || (data.entry_type === 'gelir' ? 'Gelir' : 'Gider'),
+      description: data.description.trim(),
+      amount: Math.max(0, Number(data.amount || 0)),
+      entry_date: data.entry_date,
+      related_council_id: relCouncil?.id || relUnit?.council_id || '',
+      related_council_name: relCouncil?.name || relUnit?.council_name || '',
+      related_unit_id: relUnit?.id || '',
+      related_unit_name: relUnit?.name || '',
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: data.entry_type === 'gelir' ? 'Gelir Kaydı Eklendi' : 'Gider Kaydı Eklendi',
+      description: `${data.source_or_place} (${formatCurrency(data.amount)}) — ${data.description}`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'financial_entry',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `financial_entries/${id}`);
+  }
+}
+
+export async function reviseFinancialEntry(
+  user: PortalUser,
+  entry: FinancialEntry,
+  data: { source_or_place: string; category: string; description: string; amount: number; reason: string }
+): Promise<void> {
+  const revId = generateDocId('finrev');
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'financial_revisions', revId), {
+      id: revId,
+      entry_id: entry.id,
+      council_id: entry.council_id,
+      unit_id: entry.unit_id,
+      previous_source_or_place: entry.source_or_place,
+      previous_category: entry.category,
+      previous_description: entry.description,
+      previous_amount: Number(entry.amount),
+      previous_date: entry.entry_date,
+      editor_uid: user.uid,
+      editor_name: user.full_name,
+      reason: data.reason.trim(),
+      created_at: serverTimestamp(),
+    });
+    batch.update(doc(db, 'financial_entries', entry.id), {
+      source_or_place: data.source_or_place.trim(),
+      category: data.category.trim(),
+      description: data.description.trim(),
+      amount: Math.max(0, Number(data.amount)),
+      updated_at: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Mali Kayıt Revize Edildi',
+      description: `${entry.source_or_place}: ${formatCurrency(entry.amount)} -> ${formatCurrency(data.amount)} | Sebep: ${data.reason}`,
+      relatedEntityType: 'financial_entry',
+      relatedEntityId: entry.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `financial_entries/${entry.id}`);
+  }
+}
+
+// =========================================================================
+// INTELLIGENCE REPORTS & CRISIS INBOX
+// =========================================================================
+
+export async function listIntelligenceReports(
+  user: PortalUser,
+  options: { unitId?: string; inbox?: 'crisis' }
+): Promise<IntelligenceReport[]> {
+  try {
+    const full = isFullViewerUser(user);
+    let docsMap = new Map<string, Record<string, unknown>>();
+
+    if (options.inbox === 'crisis') {
+      const q = full || user.unit_slug === 'guvenlik-ve-kriz'
+        ? query(collection(db, 'intelligence_reports'), where('sent_to_crisis_unit', '==', 1), limit(500))
+        : null;
+      if (!q) return [];
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else if (full) {
+      const q = options.unitId
+        ? query(collection(db, 'intelligence_reports'), where('source_unit_id', '==', options.unitId), limit(500))
+        : query(collection(db, 'intelligence_reports'), limit(500));
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else if (user.scope === 'council_chair' && user.council_id) {
+      const q = query(
+        collection(db, 'intelligence_reports'),
+        where('council_id', '==', user.council_id),
+        where('sent_to_council_chair', '==', 1),
+        where('is_private_to_crisis', '==', 0),
+        limit(500)
+      );
+      const snap = await getDocs(q);
+      snap.docs
+        .filter((d) => !options.unitId || d.data().source_unit_id === options.unitId)
+        .forEach((d) => docsMap.set(d.id, d.data()));
+    } else if (user.unit_id) {
+      const q = query(
+        collection(db, 'intelligence_reports'),
+        where('source_unit_id', '==', options.unitId || user.unit_id),
+        limit(500)
+      );
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => ({
+        ...(raw as Omit<IntelligenceReport, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      }))
+    );
+    return list.sort((a, b) => b.report_date.localeCompare(a.report_date) || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'intelligence_reports');
+  }
+}
+
+export async function createIntelligenceReport(
+  user: PortalUser,
+  unit: Unit,
+  data: {
+    title: string;
+    report_date: string;
+    body_text: string;
+    sent_to_crisis_unit: boolean;
+    sent_to_council_chair: boolean;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('intel');
+  try {
+    await setDoc(doc(db, 'intelligence_reports', id), {
+      id,
+      council_id: unit.council_id,
+      source_unit_id: unit.id,
+      source_unit_name: unit.name,
+      title: data.title.trim(),
+      report_date: data.report_date,
+      body_text: data.body_text.trim(),
+      sent_to_crisis_unit: data.sent_to_crisis_unit ? 1 : 0,
+      sent_to_council_chair: data.sent_to_council_chair ? 1 : 0,
+      is_private_to_crisis: data.sent_to_crisis_unit && !data.sent_to_council_chair ? 1 : 0,
+      author_uid: user.uid,
+      author_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    const dir = await getActiveDirectory();
+    const notifyUids: string[] = [];
+    if (data.sent_to_crisis_unit) {
+      dir.filter((u) => u.unit_id === 'guvenlik-ve-kriz').forEach((u) => notifyUids.push(u.uid));
+    }
+    if (data.sent_to_council_chair) {
+      dir
+        .filter((u) => u.scope === 'council_chair' && u.council_id === unit.council_id)
+        .forEach((u) => notifyUids.push(u.uid));
+    }
+    await sendNotifications(
+      notifyUids,
+      'acil',
+      `Yeni İstihbarat Raporu: ${data.title}`,
+      `${unit.name} tarafından istihbarat raporu iletildi.`,
+      'unit'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'İstihbarat Raporu Kaydedildi',
+      description: `${unit.name} — ${data.title}`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'intelligence_report',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `intelligence_reports/${id}`);
+  }
+}
+
+// =========================================================================
+// EMERGENCY BROADCASTS, DIRECTIVES, CORRESPONDENCE & NOTIFICATIONS
+// =========================================================================
+
+export async function publishEmergencyBroadcast(
+  user: PortalUser,
+  data: { title: string; body_text: string; attachment_ids: string[] }
+): Promise<void> {
+  const id = generateDocId('emg');
+  try {
+    await setDoc(doc(db, 'emergency_broadcasts', id), {
+      id,
+      title: data.title.trim(),
+      body_text: data.body_text.trim(),
+      sender_uid: user.uid,
+      sender_name: user.full_name,
+      sender_title: user.custom_title || user.role_title,
+      status: 'aktif',
+      attachment_ids: data.attachment_ids,
+      read_by_uids: [],
+      published_at: serverTimestamp(),
+      closed_at: '',
+    });
+
+    const dir = await getActiveDirectory();
+    await sendNotifications(
+      dir.map((u) => u.uid),
+      'acil',
+      `ACİL DURUM: ${data.title}`,
+      data.body_text.slice(0, 300),
+      'dashboard'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Acil Durum Bildirisi Yayınlandı',
+      description: `${data.title}: ${data.body_text.slice(0, 160)}`,
+      relatedEntityType: 'emergency_broadcast',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `emergency_broadcasts/${id}`);
+  }
+}
+
+export async function ackEmergencyBroadcast(user: PortalUser, emergencyId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'emergency_broadcasts', emergencyId), {
+      read_by_uids: arrayUnion(user.uid),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `emergency_broadcasts/${emergencyId}`);
+  }
+}
+
+export async function closeEmergencyBroadcast(user: PortalUser, emergencyId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'emergency_broadcasts', emergencyId), {
+      status: 'sona_erdi',
+      closed_at: new Date().toISOString(),
+    });
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Acil Durum Sona Erdirildi',
+      description: `Acil Durum Bildirisi #${emergencyId} sona erdirildi.`,
+      relatedEntityType: 'emergency_broadcast',
+      relatedEntityId: emergencyId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `emergency_broadcasts/${emergencyId}`);
+  }
+}
+
+export async function listNotifications(user: PortalUser): Promise<PortalNotification[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'notifications'), where('user_uid', '==', user.uid), limit(500))
+    );
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as Omit<PortalNotification, 'created_at'>),
+        created_at: tsToIso(d.data().created_at),
+      }))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'notifications');
+  }
+}
+
+export async function markNotificationRead(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', id), { is_read: 1 });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notifications/${id}`);
+  }
+}
+
+export async function markAllNotificationsRead(user: PortalUser): Promise<void> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'notifications'), where('user_uid', '==', user.uid))
+    );
+    const unread = snap.docs.filter((d) => Number(d.data().is_read) === 0);
+    if (unread.length === 0) return;
+    const batch = writeBatch(db);
+    unread.slice(0, 400).forEach((d) => batch.update(d.ref, { is_read: 1 }));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'notifications');
+  }
+}
+
+export async function listDirectives(user: PortalUser): Promise<DirectiveRecord[]> {
+  try {
+    const docsMap = new Map<string, Record<string, unknown>>();
+    if (isFullViewerUser(user)) {
+      const snap = await getDocs(query(collection(db, 'directives'), limit(500)));
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else {
+      const queries = [query(collection(db, 'directives'), where('sender_uid', '==', user.uid), limit(250))];
+      if (user.council_id) {
+        queries.push(
+          query(
+            collection(db, 'directives'),
+            where('target_type', '==', 'council'),
+            where('target_council_id', '==', user.council_id),
+            limit(250)
+          )
+        );
+        if (user.scope === 'council_chair') {
+          queries.push(
+            query(collection(db, 'directives'), where('target_council_id', '==', user.council_id), limit(250))
+          );
+        }
+      }
+      if (user.unit_id) {
+        queries.push(
+          query(
+            collection(db, 'directives'),
+            where('target_type', '==', 'unit'),
+            where('target_unit_id', '==', user.unit_id),
+            limit(250)
+          )
+        );
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => ({
+        ...(raw as Omit<DirectiveRecord, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      }))
+    );
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'directives');
+  }
+}
+
+export async function sendDirectives(
+  user: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  data: {
+    target_type: 'council' | 'unit';
+    target_ids: string[];
+    title: string;
+    body_text: string;
+    attachment_ids: string[];
+  }
+): Promise<number> {
+  try {
+    const dir = await getActiveDirectory();
+    const notifyUids: string[] = [];
+    const batch = writeBatch(db);
+    const createdLabels: string[] = [];
+
+    for (const targetId of data.target_ids) {
+      const id = generateDocId('dir');
+      let targetCouncilId = '';
+      let targetCouncilName = '';
+      let targetUnitId = '';
+      let targetUnitName = '';
+
+      if (data.target_type === 'council') {
+        const c = councils.find((x) => x.id === targetId);
+        targetCouncilId = targetId;
+        targetCouncilName = c?.name || targetId;
+        createdLabels.push(targetCouncilName);
+        dir
+          .filter((u) => u.council_id === targetCouncilId && (u.scope === 'council_chair' || u.scope === 'unit_head'))
+          .forEach((u) => notifyUids.push(u.uid));
+      } else {
+        const uObj = units.find((x) => x.id === targetId);
+        targetUnitId = targetId;
+        targetUnitName = uObj?.name || targetId;
+        targetCouncilId = uObj?.council_id || '';
+        targetCouncilName = uObj?.council_name || '';
+        createdLabels.push(targetUnitName);
+        dir.filter((u) => u.unit_id === targetUnitId).forEach((u) => notifyUids.push(u.uid));
+      }
+
+      batch.set(doc(db, 'directives', id), {
+        id,
+        sender_uid: user.uid,
+        sender_name: user.full_name,
+        sender_title: user.custom_title || user.role_title,
+        sender_unit_id: user.unit_id || '',
+        sender_unit_name: user.unit_name || '',
+        target_type: data.target_type,
+        target_council_id: targetCouncilId,
+        target_council_name: targetCouncilName,
+        target_unit_id: targetUnitId,
+        target_unit_name: targetUnitName,
+        title: data.title.trim(),
+        body_text: data.body_text.trim(),
+        is_read: 0,
+        read_at: '',
+        read_by_name: '',
+        attachment_ids: data.attachment_ids,
+        created_at: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    await sendNotifications(
+      notifyUids,
+      'talimat',
+      `Yeni Talimat: ${data.title}`,
+      `${user.full_name} (${user.custom_title || user.role_title}) tarafından talimat iletildi.`,
+      'directives'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Talimat Gönderildi',
+      description: `${createdLabels.join(', ')} -> ${data.title}`,
+      attachmentIds: data.attachment_ids,
+    });
+
+    return data.target_ids.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'directives');
+  }
+}
+
+export async function markDirectiveRead(user: PortalUser, directiveId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'directives', directiveId), {
+      is_read: 1,
+      read_at: new Date().toISOString(),
+      read_by_name: user.full_name,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `directives/${directiveId}`);
+  }
+}
+
+export async function listCorrespondence(user: PortalUser): Promise<CorrespondenceRecord[]> {
+  try {
+    const docsMap = new Map<string, Record<string, unknown>>();
+    if (isFullViewerUser(user)) {
+      const snap = await getDocs(query(collection(db, 'correspondence'), limit(500)));
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else {
+      const queries = [
+        query(collection(db, 'correspondence'), where('sender_uid', '==', user.uid), limit(250)),
+      ];
+      if (user.council_id) {
+        queries.push(
+          query(collection(db, 'correspondence'), where('recipient_council_id', '==', user.council_id), limit(250))
+        );
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => ({
+        ...(raw as Omit<CorrespondenceRecord, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      }))
+    );
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'correspondence');
+  }
+}
+
+export async function sendCorrespondence(
+  user: PortalUser,
+  councils: Council[],
+  data: { recipient_council_id: string; title: string; body_text: string; attachment_ids: string[] }
+): Promise<void> {
+  const id = generateDocId('cor');
+  const target = councils.find((c) => c.id === data.recipient_council_id);
+  try {
+    await setDoc(doc(db, 'correspondence', id), {
+      id,
+      sender_uid: user.uid,
+      sender_name: user.full_name,
+      sender_title: user.custom_title || user.role_title,
+      sender_council_id: user.council_id || '',
+      sender_council_name: user.council_name || '',
+      sender_unit_id: user.unit_id || '',
+      sender_unit_name: user.unit_name || '',
+      recipient_council_id: data.recipient_council_id,
+      recipient_council_name: target?.name || '',
+      title: data.title.trim(),
+      body_text: data.body_text.trim(),
+      is_read: 0,
+      read_at: '',
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    const dir = await getActiveDirectory();
+    const targets = dir
+      .filter((u) => u.council_id === data.recipient_council_id && u.scope === 'council_chair')
+      .map((u) => u.uid);
+    await sendNotifications(
+      targets,
+      'mesaj',
+      `Yeni Kurul Yazışması: ${data.title}`,
+      `${user.full_name} (${user.custom_title || user.role_title}) tarafından resmi yazı gönderildi.`,
+      'correspondence'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Kurul Yazışması Gönderildi',
+      description: `Alıcı: ${target?.name || data.recipient_council_id} — ${data.title}`,
+      relatedEntityType: 'correspondence',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `correspondence/${id}`);
+  }
+}
+
+export async function markCorrespondenceRead(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'correspondence', id), {
+      is_read: 1,
+      read_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `correspondence/${id}`);
+  }
+}
+
+// =========================================================================
+// TASKS & DIGITAL ARCHIVE (ZERO HARD-DELETES)
+// =========================================================================
+
+export async function listTasks(user: PortalUser): Promise<TaskRecord[]> {
+  try {
+    const docsMap = new Map<string, Record<string, unknown>>();
+    if (isFullViewerUser(user)) {
+      const snap = await getDocs(query(collection(db, 'tasks'), limit(500)));
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else {
+      const queries = [
+        query(collection(db, 'tasks'), where('assignee_uid', '==', user.uid), limit(250)),
+        query(collection(db, 'tasks'), where('created_by_uid', '==', user.uid), limit(250)),
+      ];
+      if (user.scope === 'council_chair' && user.council_id) {
+        queries.push(query(collection(db, 'tasks'), where('council_id', '==', user.council_id), limit(250)));
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => ({
+        ...(raw as Omit<TaskRecord, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      }))
+    );
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'tasks');
+  }
+}
+
+export async function createTask(
+  user: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  assignee: DirectoryUser,
+  data: {
+    title: string;
+    description: string;
+    start_date: string;
+    due_date: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('task');
+  const cObj = councils.find((c) => c.id === assignee.council_id);
+  const uObj = units.find((u) => u.id === assignee.unit_id);
+  try {
+    await setDoc(doc(db, 'tasks', id), {
+      id,
+      title: data.title.trim(),
+      description: data.description.trim(),
+      assignee_uid: assignee.uid,
+      assignee_name: assignee.full_name,
+      assignee_title: assignee.custom_title || assignee.role_title,
+      council_id: assignee.council_id || '',
+      council_name: cObj?.name || '',
+      unit_id: assignee.unit_id || '',
+      unit_name: uObj?.name || '',
+      start_date: data.start_date,
+      due_date: data.due_date,
+      status: 'Yeni',
+      created_by_uid: user.uid,
+      created_by_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    await sendNotifications(
+      [assignee.uid],
+      'gorev',
+      `Yeni Görev Atandı: ${data.title}`,
+      `Atayan: ${user.full_name} · Son Teslim: ${data.due_date}`,
+      'tasks'
+    );
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Görev Atandı',
+      description: `${assignee.full_name} -> ${data.title} (Son tarih: ${data.due_date})`,
+      relatedEntityType: 'task',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `tasks/${id}`);
+  }
+}
+
+export async function updateTaskStatus(
+  user: PortalUser,
+  taskId: string,
+  status: TaskRecord['status']
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'tasks', taskId), { status });
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Görev Durumu Güncellendi',
+      description: `Görev #${taskId} -> ${status}`,
+      relatedEntityType: 'task',
+      relatedEntityId: taskId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `tasks/${taskId}`);
+  }
+}
+
+export async function listArchiveDocuments(user: PortalUser): Promise<ArchiveDocument[]> {
+  try {
+    const docsMap = new Map<string, Record<string, unknown>>();
+    if (isFullViewerUser(user)) {
+      const snap = await getDocs(query(collection(db, 'archive_documents'), limit(500)));
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else {
+      const queries = [
+        query(collection(db, 'archive_documents'), where('visibility', '==', 'all'), limit(250)),
+        query(collection(db, 'archive_documents'), where('uploader_uid', '==', user.uid), limit(250)),
+      ];
+      if (user.council_id) {
+        queries.push(
+          query(
+            collection(db, 'archive_documents'),
+            where('visibility', '==', 'council'),
+            where('council_id', '==', user.council_id),
+            limit(250)
+          )
+        );
+      }
+      if (user.unit_id) {
+        queries.push(
+          query(
+            collection(db, 'archive_documents'),
+            where('visibility', '==', 'unit'),
+            where('unit_id', '==', user.unit_id),
+            limit(250)
+          )
+        );
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => ({
+        ...(raw as Omit<ArchiveDocument, 'attachments' | 'created_at'>),
+        attachments: await hydrateAttachments(raw.attachment_ids),
+        created_at: tsToIso(raw.created_at),
+      }))
+    );
+    return list.sort((a, b) => b.doc_date.localeCompare(a.doc_date) || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'archive_documents');
+  }
+}
+
+export async function createArchiveDocument(
+  user: PortalUser,
+  data: {
+    title: string;
+    category: string;
+    description: string;
+    doc_date: string;
+    visibility: 'all' | 'council' | 'unit' | 'executive';
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('arch');
+  try {
+    await setDoc(doc(db, 'archive_documents', id), {
+      id,
+      title: data.title.trim(),
+      category: data.category,
+      description: data.description.trim(),
+      doc_date: data.doc_date,
+      council_id: user.council_id || '',
+      council_name: user.council_name || '',
+      unit_id: user.unit_id || '',
+      unit_name: user.unit_name || '',
+      visibility: data.visibility,
+      is_archived: 0,
+      archived_by_name: '',
+      archived_at: '',
+      archive_reason: '',
+      uploader_uid: user.uid,
+      uploader_name: user.full_name,
+      attachment_ids: data.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Arşiv Belgesi Eklendi',
+      description: `${data.category} — ${data.title}`,
+      relatedEntityType: 'archive_document',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `archive_documents/${id}`);
+  }
+}
+
+export async function softDeleteArchiveDocument(
+  user: PortalUser,
+  docItem: ArchiveDocument,
+  reason: string
+): Promise<void> {
+  try {
+    const nowIso = new Date().toISOString();
+    await updateDoc(doc(db, 'archive_documents', docItem.id), {
+      is_archived: 1,
+      archived_by_name: user.full_name,
+      archived_at: nowIso,
+      archive_reason: reason.trim(),
+    });
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Arşiv Belgesi Silindi İşaretlendi',
+      description: `${docItem.title} (${docItem.category}) — ${user.full_name} tarafından silindi olarak işaretlendi. Sebep: ${reason || '-'}`,
+      relatedEntityType: 'archive_document',
+      relatedEntityId: docItem.id,
+      attachmentIds: docItem.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `archive_documents/${docItem.id}`);
+  }
+}
+
+// =========================================================================
+// ADMIN PANEL (INVITES, USERS, COUNCILS, UNITS, ROLES, JSON BACKUP)
+// =========================================================================
+
+export async function listUsers(): Promise<PortalUser[]> {
+  try {
+    const snap = await getDocs(collection(db, 'users'));
+    return snap.docs
+      .map((d) => mapPortalUser(d.data() as Record<string, unknown>))
+      .sort((a, b) => a.is_archived - b.is_archived || a.full_name.localeCompare(b.full_name, 'tr'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
+}
+
+export async function listInvites(): Promise<UserInvite[]> {
+  try {
+    const snap = await getDocs(collection(db, 'invites'));
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as Omit<UserInvite, 'created_at'>),
+        created_at: tsToIso(d.data().created_at),
+      }))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'invites');
+  }
+}
+
+export async function createUserInvite(
+  actor: PortalUser,
+  roles: RoleDefinition[],
+  councils: Council[],
+  units: Unit[],
+  data: {
+    email: string;
+    username: string;
+    full_name: string;
+    role_key: string;
+    council_id: string;
+    unit_id: string;
+    custom_title: string;
+    seniority?: '' | 'kidemli' | 'kidemsiz';
+  }
+): Promise<void> {
+  const cleanEmail = data.email.trim().toLowerCase();
+  const cleanUser = data.username.trim().toLowerCase().replace(/[^a-z0-9_\-.]/g, '_');
+  const cleanName = data.full_name.trim();
+  if (!cleanEmail.includes('@') || cleanUser.length < 2 || cleanName.length < 2) {
+    throw new Error('Geçerli bir Google e-postası, en az 2 karakterli kullanıcı adı ve ad soyad zorunludur.');
+  }
+
+  const roleDef = roles.find((r) => r.role_key === data.role_key);
+  if (!roleDef) {
+    throw new Error('Geçersiz rol seçimi.');
+  }
+
+  const unitId = data.unit_id || roleDef.unit_id || '';
+  const unitObj = units.find((u) => u.id === unitId);
+  const councilId = data.council_id || unitObj?.council_id || roleDef.council_id || '';
+  const councilObj = councils.find((c) => c.id === councilId);
+
+  const invKey = emailToInviteKey(cleanEmail);
+  try {
+    await setDoc(doc(db, 'invites', invKey), {
+      id: invKey,
+      email: cleanEmail,
+      username: cleanUser,
+      full_name: cleanName,
+      role_key: roleDef.role_key,
+      role_title: roleDef.title,
+      scope: roleDef.scope,
+      council_id: councilId,
+      council_name: councilObj?.name || unitObj?.council_name || '',
+      unit_id: unitId,
+      unit_name: unitObj?.name || '',
+      unit_slug: unitObj?.slug || '',
+      custom_title: data.custom_title.trim() || roleDef.title,
+      permissions: roleDef.permissions || [],
+      seniority: data.seniority || '',
+      is_active: 1,
+      consumed_uid: '',
+      created_by_uid: actor.uid,
+      created_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yeni Yetkili Daveti Oluşturuldu',
+      description: `${cleanName} (${cleanEmail}) — Rol: ${data.custom_title || roleDef.title}`,
+      councilName: councilObj?.name || 'Üst Yönetim',
+      unitName: unitObj?.name || 'Merkez',
+      relatedEntityType: 'invite',
+      relatedEntityId: invKey,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `invites/${invKey}`);
+  }
+}
+
+export async function toggleInviteActive(actor: PortalUser, invite: UserInvite): Promise<void> {
+  const nextActive = invite.is_active ? 0 : 1;
+  try {
+    await updateDoc(doc(db, 'invites', invite.id), { is_active: nextActive });
+    await recordHighCouncilLog({
+      actor,
+      actionType: nextActive ? 'Yetkili Daveti Aktifleştirildi' : 'Yetkili Daveti Pasifleştirildi',
+      description: `${invite.full_name} (${invite.email}) daveti ${nextActive ? 'aktifleştirildi' : 'pasifleştirildi'}.`,
+      relatedEntityType: 'invite',
+      relatedEntityId: invite.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `invites/${invite.id}`);
+  }
+}
+
+export async function updateUserAccount(
+  actor: PortalUser,
+  target: PortalUser,
+  roles: RoleDefinition[],
+  councils: Council[],
+  units: Unit[],
+  patch: {
+    role_key?: string;
+    council_id?: string;
+    unit_id?: string;
+    custom_title?: string;
+    is_active?: number;
+    is_archived?: number;
+  }
+): Promise<void> {
+  const nextRoleDef = patch.role_key ? roles.find((r) => r.role_key === patch.role_key) : undefined;
+  const nextUnitId = patch.unit_id !== undefined ? patch.unit_id : nextRoleDef ? nextRoleDef.unit_id : target.unit_id;
+  const unitObj = units.find((u) => u.id === nextUnitId);
+  const nextCouncilId =
+    patch.council_id !== undefined
+      ? patch.council_id
+      : unitObj?.council_id || (nextRoleDef ? nextRoleDef.council_id : target.council_id);
+  const councilObj = councils.find((c) => c.id === nextCouncilId);
+
+  const nextActive = patch.is_active !== undefined ? Number(Boolean(patch.is_active)) : target.is_active;
+  const nextArchived = patch.is_archived !== undefined ? Number(Boolean(patch.is_archived)) : target.is_archived;
+
+  if (target.uid === actor.uid && (!nextActive || nextArchived)) {
+    throw new Error('Kendi aktif yönetici hesabınızı pasifleştiremezsiniz.');
+  }
+
+  const nextTitle = nextRoleDef ? nextRoleDef.title : target.role_title;
+  const nextScope = nextRoleDef ? nextRoleDef.scope : target.scope;
+  const nextCustomTitle = patch.custom_title !== undefined ? patch.custom_title.trim() : target.custom_title;
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', target.uid), {
+      role_key: nextRoleDef ? nextRoleDef.role_key : target.role_key,
+      role_title: nextTitle,
+      scope: nextScope,
+      council_id: nextCouncilId || '',
+      council_name: councilObj?.name || unitObj?.council_name || '',
+      unit_id: nextUnitId || '',
+      unit_name: unitObj?.name || '',
+      unit_slug: unitObj?.slug || '',
+      custom_title: nextCustomTitle || nextTitle,
+      permissions: nextRoleDef ? nextRoleDef.permissions : target.permissions,
+      is_active: nextActive,
+      is_archived: nextArchived,
+    });
+    batch.update(doc(db, 'directory', target.uid), {
+      role_title: nextTitle,
+      scope: nextScope,
+      council_id: nextCouncilId || '',
+      unit_id: nextUnitId || '',
+      custom_title: nextCustomTitle || nextTitle,
+      is_active: nextActive,
+      is_archived: nextArchived,
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: nextArchived ? 'Kullanıcı Arşivlendi (Silindi İşareti)' : 'Kullanıcı Yetki/Durum Güncelleme',
+      description: `${target.full_name} (@${target.username}) güncellendi. Rol: ${nextCustomTitle || nextTitle} | Aktif: ${nextActive ? 'Evet' : 'Hayır'}, Arşiv: ${nextArchived ? 'Evet' : 'Hayır'}`,
+      relatedEntityType: 'user',
+      relatedEntityId: target.uid,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${target.uid}`);
+  }
+}
+
+export async function createCouncil(
+  actor: PortalUser,
+  data: { name: string; chair_role_title: string; description: string }
+): Promise<void> {
+  const cleanName = data.name.trim();
+  const slug = slugifyTr(cleanName);
+  if (!slug || cleanName.length < 3) throw new Error('Kurul adı en az 3 karakter olmalıdır.');
+  const chairTitle = data.chair_role_title.trim() || `${cleanName} Başkanı`;
+  const roleId = `chair_${slug}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'councils', slug), {
+      id: slug,
+      slug,
+      name: cleanName,
+      chair_role_title: chairTitle,
+      description: data.description.trim(),
+      is_active: 1,
+      created_at: serverTimestamp(),
+    });
+    batch.set(doc(db, 'role_definitions', roleId), {
+      id: roleId,
+      role_key: `chair:${slug}`,
+      title: chairTitle,
+      scope: 'council_chair',
+      council_id: slug,
+      unit_id: '',
+      permissions: ['council_manage', 'correspondence', 'directives', 'tasks'],
+      is_system: 0,
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yeni Kurul Eklendi',
+      description: `${cleanName} kurulu ve başkanlık rolü oluşturuldu.`,
+      relatedEntityType: 'council',
+      relatedEntityId: slug,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `councils/${slug}`);
+  }
+}
+
+export async function createUnit(
+  actor: PortalUser,
+  councils: Council[],
+  data: { council_id: string; name: string; head_role_title: string; panel_type: string; description: string }
+): Promise<void> {
+  const cleanName = data.name.trim();
+  const slug = slugifyTr(cleanName);
+  const cObj = councils.find((c) => c.id === data.council_id);
+  if (!cObj || !slug || cleanName.length < 3) {
+    throw new Error('Kurul seçimi ve en az 3 karakterlik birim adı zorunludur.');
+  }
+  const headTitle = data.head_role_title.trim() || `${cleanName} Birim Başkanı`;
+  const roleId = `unit_${slug}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'units', slug), {
+      id: slug,
+      council_id: cObj.id,
+      council_name: cObj.name,
+      slug,
+      name: cleanName,
+      head_role_title: headTitle,
+      panel_type: data.panel_type || 'advisory',
+      description: data.description.trim(),
+      is_active: 1,
+      created_at: serverTimestamp(),
+    });
+    batch.set(doc(db, 'role_definitions', roleId), {
+      id: roleId,
+      role_key: `unit:${slug}`,
+      title: headTitle,
+      scope: 'unit_head',
+      council_id: cObj.id,
+      unit_id: slug,
+      permissions: ['unit_manage', 'correspondence_to_chair'],
+      is_system: 0,
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yeni Birim Eklendi',
+      description: `${cleanName} birimi (${cObj.name}) oluşturuldu.`,
+      relatedEntityType: 'unit',
+      relatedEntityId: slug,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `units/${slug}`);
+  }
+}
+
+export async function createRoleDef(
+  actor: PortalUser,
+  data: { title: string; scope: RoleScope }
+): Promise<void> {
+  const cleanTitle = data.title.trim();
+  if (cleanTitle.length < 2) throw new Error('Rol unvanı zorunludur.');
+  const id = generateDocId('role');
+  try {
+    await setDoc(doc(db, 'role_definitions', id), {
+      id,
+      role_key: `custom_${id}`,
+      title: cleanTitle,
+      scope: data.scope || 'unit_head',
+      council_id: '',
+      unit_id: '',
+      permissions: [],
+      is_system: 0,
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yeni Rol Tanımlandı',
+      description: `Yeni rol eklendi: ${cleanTitle}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `role_definitions/${id}`);
+  }
+}
+
+export async function getAdminOverview(): Promise<{
+  stats: {
+    totalUsers: number;
+    activeUsers: number;
+    pendingInvites: number;
+    totalCouncils: number;
+    totalUnits: number;
+    totalDevelopments: number;
+    totalSales: number;
+    totalReports: number;
+    totalTasks: number;
+    totalArchiveDocs: number;
+  };
+  securityEvents: SecurityEventRecord[];
+}> {
+  try {
+    const [uSnap, invSnap, cSnap, unSnap, dSnap, sSnap, aSnap, tSnap, arSnap, secSnap] = await Promise.all([
+      getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'invites')),
+      getDocs(collection(db, 'councils')),
+      getDocs(collection(db, 'units')),
+      getDocs(collection(db, 'developments')),
+      getDocs(collection(db, 'sales')),
+      getDocs(collection(db, 'audit_reports')),
+      getDocs(collection(db, 'tasks')),
+      getDocs(collection(db, 'archive_documents')),
+      getDocs(query(collection(db, 'security_events'), limit(150))),
+    ]);
+
+    const usersList = uSnap.docs.map((d) => d.data());
+    const pendingInvites = invSnap.docs.filter(
+      (d) => Number(d.data().is_active) === 1 && !d.data().consumed_uid
+    ).length;
+
+    const securityEvents = secSnap.docs
+      .map((d) => ({
+        ...(d.data() as Omit<SecurityEventRecord, 'created_at'>),
+        created_at: tsToIso(d.data().created_at),
+      }))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    return {
+      stats: {
+        totalUsers: usersList.filter((u) => Number(u.is_archived) === 0).length,
+        activeUsers: usersList.filter((u) => Number(u.is_active) === 1 && Number(u.is_archived) === 0).length,
+        pendingInvites,
+        totalCouncils: cSnap.docs.filter((c) => Number(c.data().is_active) === 1).length,
+        totalUnits: unSnap.docs.filter((u) => Number(u.data().is_active) === 1).length,
+        totalDevelopments: dSnap.size,
+        totalSales: sSnap.size,
+        totalReports: aSnap.size,
+        totalTasks: tSnap.size,
+        totalArchiveDocs: arSnap.docs.filter((a) => Number(a.data().is_archived) === 0).length,
+      },
+      securityEvents,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'admin_overview');
+  }
+}
+
+export async function downloadFullJsonBackup(actor: PortalUser): Promise<void> {
+  const archive = await collectClientArchiveData({ periodMonth: 'all', includeSystemLogs: true });
+  const [usersSnap, invitesSnap, rosterSnap, examSnap] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(collection(db, 'invites')),
+    actor.scope === 'top_executive' ? getDocs(collection(db, 'roster_members')) : Promise.resolve(null),
+    isHighAdminUser(actor) ? getDocs(collection(db, 'exam_results')) : Promise.resolve(null),
+  ]);
+
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    exportedBy: `${actor.full_name} (${actor.email})`,
+    ...archive,
+    users: usersSnap.docs.map((d) => d.data()),
+    invites: invitesSnap.docs.map((d) => d.data()),
+    rosterMembers: rosterSnap ? rosterSnap.docs.map((d) => d.data()) : [],
+    examResults: examSnap ? examSnap.docs.map((d) => d.data()) : [],
+  };
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  link.href = url;
+  link.download = `TheWitchesPortal_Tam_Yedek_${stamp}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+  await recordHighCouncilLog({
+    actor,
+    actionType: 'Sistem Yedeği Alındı',
+    description: `${actor.full_name} tam veritabanı yedeğini JSON olarak indirdi.`,
+  });
+}
+
+// =========================================================================
+// SYSTEM MOVEMENTS & HIGH COUNCIL ARCHIVE + PDF / ZIP EXPORT
+// =========================================================================
+
+export async function listSystemMovements(periodMonth?: string): Promise<{
+  logs: HighCouncilLog[];
+  securityEvents: SecurityEventRecord[];
+  availableMonths: string[];
+}> {
+  try {
+    const [lSnap, sSnap] = await Promise.all([
+      getDocs(query(collection(db, 'high_council_logs'), limit(800))),
+      getDocs(query(collection(db, 'security_events'), limit(300))),
+    ]);
+
+    const monthSet = new Set<string>([new Date().toISOString().slice(0, 7)]);
+    const allLogs: HighCouncilLog[] = await Promise.all(
+      lSnap.docs.map(async (d) => {
+        const raw = d.data();
+        const evDate = String(raw.event_date || '');
+        if (evDate.length >= 7) monthSet.add(evDate.slice(0, 7));
+        return {
+          ...(raw as Omit<HighCouncilLog, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+
+    const securityEvents: SecurityEventRecord[] = sSnap.docs.map((d) => ({
+      ...(d.data() as Omit<SecurityEventRecord, 'created_at'>),
+      created_at: tsToIso(d.data().created_at),
+    }));
+
+    allLogs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    securityEvents.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    const filteredLogs = periodMonth
+      ? allLogs.filter((l) => l.event_date.startsWith(periodMonth))
+      : allLogs;
+    const filteredSec = periodMonth
+      ? securityEvents.filter((s) => s.created_at.startsWith(periodMonth))
+      : securityEvents;
+
+    return {
+      logs: filteredLogs,
+      securityEvents: filteredSec,
+      availableMonths: [...monthSet].sort((a, b) => b.localeCompare(a)),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'high_council_logs');
+  }
+}
+
+export interface ArchiveUnitStatSummary {
+  id: string;
+  council_id: string;
+  name: string;
+  slug: string;
+  head_role_title: string;
+  counts: { total: number; developments: number; sales: number; reports: number; files: number };
+}
+
+export interface ArchiveCouncilStatSummary {
+  id: string;
+  name: string;
+  slug: string;
+  chair_role_title: string;
+  description: string;
+  counts: { total: number; developments: number; sales: number; reports: number; files: number };
+  units: ArchiveUnitStatSummary[];
+}
+
+export interface CollectedArchiveData {
+  periodMonth: string;
+  scopeLabel: string;
+  councilId: string | null;
+  unitId: string | null;
+  title: string;
+  developments: Array<Record<string, unknown>>;
+  auditReports: Array<Record<string, unknown>>;
+  auditMinutes: Array<Record<string, unknown>>;
+  directives: Array<Record<string, unknown>>;
+  correspondence: Array<Record<string, unknown>>;
+  sales: Array<Record<string, unknown>>;
+  financialEntries: Array<Record<string, unknown>>;
+  inventoryItems: Array<Record<string, unknown>>;
+  marketingGoals: Array<Record<string, unknown>>;
+  marketingStrategies: Array<Record<string, unknown>>;
+  intelligenceReports: Array<Record<string, unknown>>;
+  emergencies: Array<Record<string, unknown>>;
+  tasks: Array<Record<string, unknown>>;
+  archiveDocuments: Array<Record<string, unknown>>;
+  logs: Array<Record<string, unknown>>;
+  files: Array<Record<string, unknown>>;
+}
+
+export async function collectClientArchiveData(options: {
+  periodMonth: string;
+  councilId?: string | null;
+  unitId?: string | null;
+  includeSystemLogs?: boolean;
+}): Promise<
+  CollectedArchiveData & {
+    councilStats: ArchiveCouncilStatSummary[];
+    availableMonths: string[];
+  }
+> {
+  try {
+    const periodMonth = options.periodMonth?.trim() || 'all';
+    const isAllMonths = periodMonth === 'all';
+    const [
+      { councils, units },
+      devSnap,
+      repSnap,
+      minSnap,
+      dirSnap,
+      corSnap,
+      saleSnap,
+      finSnap,
+      invSnap,
+      goalSnap,
+      stratSnap,
+      intelSnap,
+      emSnap,
+      taskSnap,
+      archSnap,
+      fileSnap,
+      logSnap,
+    ] = await Promise.all([
+      fetchStructure(),
+      getDocs(collection(db, 'developments')),
+      getDocs(collection(db, 'audit_reports')),
+      getDocs(collection(db, 'audit_minutes')),
+      getDocs(collection(db, 'directives')),
+      getDocs(collection(db, 'correspondence')),
+      getDocs(collection(db, 'sales')),
+      getDocs(collection(db, 'financial_entries')),
+      getDocs(collection(db, 'inventory_items')),
+      getDocs(collection(db, 'marketing_goals')),
+      getDocs(collection(db, 'marketing_strategies')),
+      getDocs(collection(db, 'intelligence_reports')),
+      getDocs(collection(db, 'emergency_broadcasts')),
+      getDocs(collection(db, 'tasks')),
+      getDocs(collection(db, 'archive_documents')),
+      getDocs(collection(db, 'files')),
+      options.includeSystemLogs ? getDocs(collection(db, 'high_council_logs')) : Promise.resolve(null),
+    ]);
+
+    const unitById = new Map(units.map((u) => [u.id, u]));
+    const councilById = new Map(councils.map((c) => [c.id, c]));
+
+    const monthSet = new Set<string>([new Date().toISOString().slice(0, 7)]);
+    const trackMonth = (dateStr: unknown) => {
+      const s = String(dateStr || '');
+      if (s.length >= 7 && /^\d{4}-\d{2}/.test(s)) monthSet.add(s.slice(0, 7));
+    };
+
+    const rawFileMap = new Map<string, FileAttachment>();
+    fileSnap.docs.forEach((d) => {
+      const f = mapFileAttachment(d.data() as Record<string, unknown>);
+      f.council_name = f.council_id ? councilById.get(f.council_id)?.name : undefined;
+      f.unit_name = f.unit_id ? unitById.get(f.unit_id)?.name : undefined;
+      rawFileMap.set(f.id, f);
+    });
+
+    const mapDocWithAttachments = (raw: Record<string, unknown>): Record<string, unknown> => {
+      const attIds = Array.isArray(raw.attachment_ids) ? raw.attachment_ids.map(String) : [];
+      const atts = attIds.map((id) => rawFileMap.get(id)).filter(Boolean) as FileAttachment[];
+      return {
+        ...raw,
+        created_at: tsToIso(raw.created_at),
+        updated_at: raw.updated_at ? tsToIso(raw.updated_at) : undefined,
+        published_at: raw.published_at ? tsToIso(raw.published_at) : undefined,
+        attachments: atts,
+      };
+    };
+
+    const allDevs = devSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allSales = saleSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allReports = repSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allMinutes = minSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allDirectives = dirSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allCorrespondence = corSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allFin = finSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allInv = invSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allGoals = goalSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allStrats = stratSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allIntel = intelSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allEmg = emSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allTasks = taskSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    const allArch = archSnap.docs.map((d) => mapDocWithAttachments(d.data()));
+    // Exclude roster/exam files from general HighCouncil operational archive
+    const allOperationalFiles = [...rawFileMap.values()].filter(
+      (f) => f.visibility !== 'roster' && f.visibility !== 'exam'
+    );
+
+    allDevs.forEach((x) => trackMonth((x as Record<string, unknown>).event_date));
+    allSales.forEach((x) => trackMonth((x as Record<string, unknown>).sale_date));
+    allReports.forEach((x) => trackMonth((x as Record<string, unknown>).report_date));
+    allFin.forEach((x) => trackMonth((x as Record<string, unknown>).period_month));
+    allArch.forEach((x) => trackMonth((x as Record<string, unknown>).doc_date));
+
+    const matchMonth = (rec: Record<string, unknown>, primaryField: string) => {
+      if (isAllMonths) return true;
+      const pv = String(rec[primaryField] || '');
+      const ca = String(rec.created_at || '');
+      return pv.startsWith(periodMonth) || ca.startsWith(periodMonth);
+    };
+
+    const councilStats: ArchiveCouncilStatSummary[] = councils.map((c) => {
+      const cUnits = units
+        .filter((u) => u.council_id === c.id)
+        .map((u) => {
+          const dCount = allDevs.filter((x) => x.unit_id === u.id && matchMonth(x, 'event_date')).length;
+          const sCount = allSales.filter((x) => x.unit_id === u.id && matchMonth(x, 'sale_date')).length;
+          const rCount =
+            allReports.filter((x) => x.unit_id === u.id && matchMonth(x, 'report_date')).length +
+            allMinutes.filter((x) => x.unit_id === u.id && matchMonth(x, 'minute_date')).length +
+            allIntel.filter((x) => x.source_unit_id === u.id && matchMonth(x, 'report_date')).length;
+          const fCount = allOperationalFiles.filter(
+            (f) => f.unit_id === u.id && (isAllMonths || f.created_at.startsWith(periodMonth))
+          ).length;
+          const extraCount =
+            allFin.filter((x) => (x.unit_id === u.id || x.related_unit_id === u.id) && matchMonth(x, 'period_month')).length +
+            allInv.filter((x) => x.unit_id === u.id && matchMonth(x, 'entry_date')).length +
+            allArch.filter((x) => x.unit_id === u.id && matchMonth(x, 'doc_date')).length;
+          return {
+            id: u.id,
+            council_id: c.id,
+            name: u.name,
+            slug: u.slug,
+            head_role_title: u.head_role_title,
+            counts: {
+              total: dCount + sCount + rCount + fCount + extraCount,
+              developments: dCount,
+              sales: sCount,
+              reports: rCount,
+              files: fCount,
+            },
+          };
+        });
+
+      const devC = cUnits.reduce((a, b) => a + b.counts.developments, 0);
+      const salC = cUnits.reduce((a, b) => a + b.counts.sales, 0);
+      const repC = cUnits.reduce((a, b) => a + b.counts.reports, 0);
+      const filC = cUnits.reduce((a, b) => a + b.counts.files, 0);
+      const totC = cUnits.reduce((a, b) => a + b.counts.total, 0);
+
+      return {
+        id: c.id,
+        name: c.name,
+        slug: c.slug,
+        chair_role_title: c.chair_role_title,
+        description: c.description,
+        counts: { total: totC, developments: devC, sales: salC, reports: repC, files: filC },
+        units: cUnits,
+      };
+    });
+
+    const selectedUnit = options.unitId ? unitById.get(options.unitId) || null : null;
+    const effectiveCouncilId = selectedUnit ? selectedUnit.council_id : options.councilId || null;
+    const selectedCouncil = effectiveCouncilId ? councilById.get(effectiveCouncilId) || null : null;
+
+    const scopeLabel = selectedUnit
+      ? `${selectedUnit.council_name || selectedCouncil?.name || ''} / ${selectedUnit.name}`
+      : selectedCouncil
+        ? selectedCouncil.name
+        : 'Tüm Kurullar ve Birimler (Toplu)';
+
+    const inScope = (rec: Record<string, unknown>, unitKey = 'unit_id', councilKey = 'council_id') => {
+      if (selectedUnit) return rec[unitKey] === selectedUnit.id;
+      if (effectiveCouncilId) return rec[councilKey] === effectiveCouncilId;
+      return true;
+    };
+
+    const developments = allDevs.filter((x) => matchMonth(x, 'event_date') && inScope(x));
+    const sales = allSales.filter((x) => matchMonth(x, 'sale_date') && inScope(x));
+    const auditReports = allReports.filter((x) => matchMonth(x, 'report_date') && inScope(x));
+    const auditMinutes = allMinutes.filter((x) => matchMonth(x, 'minute_date') && inScope(x));
+    const financialEntries = allFin.filter((x) => {
+      if (!matchMonth(x, 'period_month')) return false;
+      if (selectedUnit) {
+        if (selectedUnit.slug === 'butce-ve-kaynak') return true;
+        return x.related_unit_id === selectedUnit.id || x.unit_id === selectedUnit.id;
+      }
+      if (effectiveCouncilId) {
+        return x.related_council_id === effectiveCouncilId || x.council_id === effectiveCouncilId;
+      }
+      return true;
+    });
+    const inventoryItems = allInv.filter((x) => matchMonth(x, 'entry_date') && inScope(x));
+    const marketingGoals = allGoals.filter((x) => matchMonth(x, 'period_month') && inScope(x));
+    const marketingStrategies = allStrats.filter((x) => matchMonth(x, 'campaign_date') && inScope(x));
+    const intelligenceReports = allIntel.filter((x) =>
+      matchMonth(x, 'report_date') && inScope(x, 'source_unit_id', 'council_id')
+    );
+    const emergencies = allEmg.filter((x) => {
+      if (!matchMonth(x, 'published_at')) return false;
+      if (selectedUnit) return selectedUnit.slug === 'guvenlik-ve-kriz';
+      if (effectiveCouncilId) return effectiveCouncilId === 'koruma-ve-istihbarat';
+      return true;
+    });
+    const directives = allDirectives.filter((x) => {
+      if (!matchMonth(x, 'created_at')) return false;
+      if (selectedUnit) return x.target_unit_id === selectedUnit.id || x.sender_unit_id === selectedUnit.id;
+      if (effectiveCouncilId) return x.target_council_id === effectiveCouncilId;
+      return true;
+    });
+    const correspondence = allCorrespondence.filter((x) => {
+      if (!matchMonth(x, 'created_at')) return false;
+      if (selectedUnit) return x.sender_unit_id === selectedUnit.id;
+      if (effectiveCouncilId) {
+        return x.recipient_council_id === effectiveCouncilId || x.sender_council_id === effectiveCouncilId;
+      }
+      return true;
+    });
+    const tasks = allTasks.filter((x) => matchMonth(x, 'start_date') && inScope(x));
+    const archiveDocuments = allArch.filter((x) => matchMonth(x, 'doc_date') && inScope(x));
+
+    const referencedFileIds = new Set<string>();
+    const allSets = [
+      developments,
+      sales,
+      auditReports,
+      auditMinutes,
+      financialEntries,
+      inventoryItems,
+      marketingStrategies,
+      intelligenceReports,
+      emergencies,
+      directives,
+      correspondence,
+      tasks,
+      archiveDocuments,
+    ];
+    for (const group of allSets) {
+      for (const item of group) {
+        const ids = (item as Record<string, unknown>).attachment_ids;
+        if (Array.isArray(ids)) ids.forEach((fid) => referencedFileIds.add(String(fid)));
+      }
+    }
+
+    const files = allOperationalFiles
+      .filter((f) => {
+        if (referencedFileIds.has(f.id)) return true;
+        if (!isAllMonths && !f.created_at.startsWith(periodMonth)) return false;
+        if (selectedUnit) return f.unit_id === selectedUnit.id;
+        if (effectiveCouncilId) return f.council_id === effectiveCouncilId;
+        return true;
+      })
+      .map((f) => ({ ...f })) as Array<Record<string, unknown>>;
+
+    const logs = logSnap
+      ? logSnap.docs
+          .map((d) => ({ ...d.data(), created_at: tsToIso(d.data().created_at) }) as Record<string, unknown>)
+          .filter((l) => isAllMonths || String(l.event_date || '').startsWith(periodMonth))
+          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      : [];
+
+    const title = isAllMonths
+      ? `Tüm Dönemler Yüksek Konsey Arşivi — ${scopeLabel}`
+      : `${periodMonth} Yüksek Konsey Kayıtları — ${scopeLabel}`;
+
+    return {
+      periodMonth,
+      scopeLabel,
+      councilId: effectiveCouncilId,
+      unitId: selectedUnit?.id || null,
+      title,
+      developments,
+      auditReports,
+      auditMinutes,
+      directives,
+      correspondence,
+      sales,
+      financialEntries,
+      inventoryItems,
+      marketingGoals,
+      marketingStrategies,
+      intelligenceReports,
+      emergencies,
+      tasks,
+      archiveDocuments,
+      logs,
+      files,
+      councilStats,
+      availableMonths: [...monthSet].sort((a, b) => b.localeCompare(a)),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'high_council_archive');
+  }
+}
+
+export async function exportArchiveBundle(
+  actor: PortalUser,
+  format: 'pdf' | 'zip',
+  options: {
+    periodMonth: string;
+    councilId?: string | null;
+    unitId?: string | null;
+    includeSystemLogs?: boolean;
+    label: string;
+  }
+): Promise<void> {
+  const collected = await collectClientArchiveData({
+    periodMonth: options.periodMonth,
+    councilId: options.councilId,
+    unitId: options.unitId,
+    includeSystemLogs: options.includeSystemLogs,
+  });
+
+  const attachmentsB64: Record<string, { original_name: string; base64: string }> = {};
+  if (format === 'zip') {
+    const fileItems = collected.files.slice(0, 60);
+    await Promise.all(
+      fileItems.map(async (f) => {
+        const fid = String(f.id || '');
+        if (!fid) return;
+        try {
+          const { meta, base64 } = await fetchFileBase64(fid);
+          attachmentsB64[fid] = { original_name: meta.original_name, base64 };
+        } catch {
+          // Skip unavailable attachment in ZIP bundle
+        }
+      })
+    );
+  }
+
+  const idToken = await getFreshIdToken();
+  const safeLabel = options.label.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_-]+/g, '_');
+  const fileSlug = `${collected.periodMonth}_${safeLabel}`;
+
+  const res = await fetch(`/api/export/${format}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      archiveData: {
+        periodMonth: collected.periodMonth,
+        scopeLabel: collected.scopeLabel,
+        councilId: collected.councilId,
+        unitId: collected.unitId,
+        title: collected.title,
+        developments: collected.developments,
+        auditReports: collected.auditReports,
+        auditMinutes: collected.auditMinutes,
+        directives: collected.directives,
+        correspondence: collected.correspondence,
+        sales: collected.sales,
+        financialEntries: collected.financialEntries,
+        inventoryItems: collected.inventoryItems,
+        marketingGoals: collected.marketingGoals,
+        marketingStrategies: collected.marketingStrategies,
+        intelligenceReports: collected.intelligenceReports,
+        emergencies: collected.emergencies,
+        tasks: collected.tasks,
+        archiveDocuments: collected.archiveDocuments,
+        logs: collected.logs,
+        files: collected.files,
+      },
+      attachmentsB64,
+      fileSlug,
+    }),
+  });
+
+  if (!res.ok) {
+    let msg = 'Dışa aktarma başarısız oldu.';
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) msg = json.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `Yuksek_Konsey_${safeLabel}_${collected.periodMonth}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+  await recordHighCouncilLog({
+    actor,
+    actionType: format === 'pdf' ? 'Arşiv PDF İndirildi' : 'Arşiv ZIP İndirildi',
+    description: `${actor.full_name} "${collected.scopeLabel}" (${collected.periodMonth}) kayıtlarını ${format.toUpperCase()} olarak indirdi.`,
+  });
+}
+
+// =========================================================================
+// MODULE 1: YÖNETİM KADROSU (STRICTLY TOP EXECUTIVE ONLY)
+// =========================================================================
+
+export async function listRosterMembers(): Promise<RosterMember[]> {
+  try {
+    const snap = await getDocs(collection(db, 'roster_members'));
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as Omit<RosterMember, 'created_at' | 'updated_at'>),
+        created_at: tsToIso(d.data().created_at),
+        updated_at: tsToIso(d.data().updated_at),
+      }))
+      .sort((a, b) => a.is_archived - b.is_archived || a.full_name.localeCompare(b.full_name, 'tr'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'roster_members');
+  }
+}
+
+export async function createRosterMember(
+  actor: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  data: {
+    linked_uid?: string;
+    role_category: RosterCategory;
+    council_id?: string;
+    unit_id?: string;
+    full_name: string;
+    title: string;
+    seniority?: '' | 'kidemli' | 'kidemsiz';
+    birth_date?: string;
+    phone?: string;
+    email?: string;
+    photo_file_id?: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const id = generateDocId('ros');
+  const unitObj = data.unit_id ? units.find((u) => u.id === data.unit_id) : undefined;
+  const resolvedCouncilId = data.council_id || unitObj?.council_id || '';
+  const councilObj = resolvedCouncilId ? councils.find((c) => c.id === resolvedCouncilId) : undefined;
+
+  try {
+    await setDoc(doc(db, 'roster_members', id), {
+      id,
+      linked_uid: data.linked_uid || '',
+      role_category: data.role_category,
+      council_id: resolvedCouncilId,
+      council_name: councilObj?.name || unitObj?.council_name || '',
+      unit_id: unitObj?.id || data.unit_id || '',
+      unit_name: unitObj?.name || '',
+      full_name: data.full_name.trim(),
+      title: data.title.trim(),
+      seniority: data.role_category === 'unit_member' ? data.seniority || 'kidemsiz' : data.seniority || '',
+      birth_date: (data.birth_date || '').trim(),
+      phone: (data.phone || '').trim(),
+      email: (data.email || '').trim().toLowerCase(),
+      photo_file_id: data.photo_file_id || '',
+      notes: (data.notes || '').trim(),
+      is_archived: 0,
+      archived_by_name: '',
+      archived_at: '',
+      archive_reason: '',
+      created_by_uid: actor.uid,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yönetim Kadrosu Eklendi',
+      description: `${data.full_name} — ${data.title} (${unitObj?.name || councilObj?.name || 'Üst Yönetim'}) kadroya eklendi.`,
+      relatedEntityType: 'roster_member',
+      relatedEntityId: id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `roster_members/${id}`);
+  }
+}
+
+export async function updateRosterMember(
+  actor: PortalUser,
+  member: RosterMember,
+  councils: Council[],
+  units: Unit[],
+  patch: {
+    role_category?: RosterCategory;
+    council_id?: string;
+    unit_id?: string;
+    full_name?: string;
+    title?: string;
+    seniority?: '' | 'kidemli' | 'kidemsiz';
+    birth_date?: string;
+    phone?: string;
+    email?: string;
+    photo_file_id?: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const unitId = patch.unit_id !== undefined ? patch.unit_id : member.unit_id;
+  const unitObj = unitId ? units.find((u) => u.id === unitId) : undefined;
+  const councilId =
+    patch.council_id !== undefined ? patch.council_id : unitObj?.council_id || member.council_id;
+  const councilObj = councilId ? councils.find((c) => c.id === councilId) : undefined;
+
+  try {
+    await updateDoc(doc(db, 'roster_members', member.id), {
+      role_category: patch.role_category ?? member.role_category,
+      council_id: councilId,
+      council_name: councilObj?.name || unitObj?.council_name || '',
+      unit_id: unitId,
+      unit_name: unitObj?.name || '',
+      full_name: (patch.full_name ?? member.full_name).trim(),
+      title: (patch.title ?? member.title).trim(),
+      seniority: patch.seniority !== undefined ? patch.seniority : member.seniority,
+      birth_date: (patch.birth_date ?? member.birth_date).trim(),
+      phone: (patch.phone ?? member.phone).trim(),
+      email: (patch.email ?? member.email).trim().toLowerCase(),
+      photo_file_id: patch.photo_file_id !== undefined ? patch.photo_file_id : member.photo_file_id,
+      notes: (patch.notes ?? member.notes).trim(),
+      updated_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Yönetim Kadrosu Güncellendi',
+      description: `${patch.full_name || member.full_name} yetkili bilgileri güncellendi.`,
+      relatedEntityType: 'roster_member',
+      relatedEntityId: member.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `roster_members/${member.id}`);
+  }
+}
+
+export async function softArchiveRosterMember(
+  actor: PortalUser,
+  member: RosterMember,
+  reason: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'roster_members', member.id), {
+      is_archived: 1,
+      archived_by_name: actor.full_name,
+      archived_at: new Date().toISOString(),
+      archive_reason: reason.trim(),
+      updated_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Kadro Kaydı Silindi İşaretlendi',
+      description: `${member.full_name} (${member.title}) yönetim kadrosundan arşivlendi. Sebep: ${reason || '-'}`,
+      relatedEntityType: 'roster_member',
+      relatedEntityId: member.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `roster_members/${member.id}`);
+  }
+}
+
+export async function syncRosterFromUsersAndInvites(
+  actor: PortalUser,
+  councils: Council[],
+  units: Unit[]
+): Promise<number> {
+  const [usersList, invitesList, existingRoster] = await Promise.all([
+    listUsers(),
+    listInvites(),
+    listRosterMembers(),
+  ]);
+
+  const byLinkedUid = new Map<string, RosterMember>();
+  const byEmail = new Map<string, RosterMember>();
+  for (const m of existingRoster) {
+    if (m.linked_uid) byLinkedUid.set(m.linked_uid, m);
+    if (m.email) byEmail.set(m.email.toLowerCase(), m);
+  }
+
+  let synced = 0;
+  const mapScopeToCategory = (scope: RoleScope, customTitle: string): RosterCategory => {
+    if (scope === 'top_executive') return 'top_executive';
+    if (scope === 'high_council') return 'high_council';
+    if (scope === 'council_chair') return 'council_chair';
+    if (scope === 'unit_head') return 'unit_head';
+    return customTitle.toLowerCase().includes('üye') ? 'unit_member' : 'unit_member';
+  };
+
+  for (const u of usersList) {
+    if (u.is_archived) continue;
+    const cat = mapScopeToCategory(u.scope, u.custom_title || u.role_title);
+    const matched = byLinkedUid.get(u.uid) || (u.email ? byEmail.get(u.email.toLowerCase()) : undefined);
+    const uObj = u.unit_id ? units.find((x) => x.id === u.unit_id) : undefined;
+    const cObj = u.council_id ? councils.find((x) => x.id === u.council_id) : undefined;
+
+    if (!matched) {
+      await createRosterMember(actor, councils, units, {
+        linked_uid: u.uid,
+        role_category: cat,
+        council_id: u.council_id || uObj?.council_id || '',
+        unit_id: u.unit_id || '',
+        full_name: u.full_name,
+        title: u.custom_title || u.role_title,
+        email: u.email,
+      });
+      synced++;
+    } else if (
+      matched.role_category !== cat ||
+      matched.council_id !== (u.council_id || uObj?.council_id || '') ||
+      matched.unit_id !== (u.unit_id || '') ||
+      matched.title !== (u.custom_title || u.role_title)
+    ) {
+      await updateRosterMember(actor, matched, councils, units, {
+        role_category: cat,
+        council_id: cObj?.id || uObj?.council_id || '',
+        unit_id: uObj?.id || '',
+        title: u.custom_title || u.role_title,
+        full_name: matched.full_name || u.full_name,
+        email: matched.email || u.email,
+      });
+      synced++;
+    }
+  }
+
+  for (const inv of invitesList) {
+    if (!inv.is_active || inv.consumed_uid) continue;
+    if (byEmail.has(inv.email.toLowerCase())) continue;
+    const cat = mapScopeToCategory(inv.scope, inv.custom_title || inv.role_title);
+    await createRosterMember(actor, councils, units, {
+      role_category: cat,
+      council_id: inv.council_id,
+      unit_id: inv.unit_id,
+      full_name: inv.full_name,
+      title: inv.custom_title || inv.role_title,
+      seniority: inv.seniority || '',
+      email: inv.email,
+    });
+    synced++;
+  }
+
+  return synced;
+}
+
+// =========================================================================
+// MODULE 2: SINAV SONUÇLARI (TOP EXECUTIVE + YÜKSEK İDARE KURULU)
+// =========================================================================
+
+export async function listExamResults(): Promise<ExamResult[]> {
+  try {
+    const snap = await getDocs(collection(db, 'exam_results'));
+    const items = await Promise.all(
+      snap.docs.map(async (d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<ExamResult, 'attachments' | 'created_at'>),
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    return items.sort((a, b) => a.is_archived - b.is_archived || b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'exam_results');
+  }
+}
+
+export async function createExamResult(
+  actor: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  data: {
+    exam_name: ExamName;
+    candidate_first_name: string;
+    candidate_last_name: string;
+    candidate_phone: string;
+    candidate_birth_date: string;
+    target_council_id: string;
+    target_unit_id: string;
+    session1_correct: number;
+    session1_wrong: number;
+    session2_correct: number;
+    session2_wrong: number;
+    notes: string;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const id = generateDocId('exam');
+  const unitObj = data.target_unit_id ? units.find((u) => u.id === data.target_unit_id) : undefined;
+  const resolvedCouncilId = data.target_council_id || unitObj?.council_id || '';
+  const councilObj = resolvedCouncilId ? councils.find((c) => c.id === resolvedCouncilId) : undefined;
+
+  try {
+    await setDoc(doc(db, 'exam_results', id), {
+      id,
+      exam_name: data.exam_name,
+      candidate_first_name: data.candidate_first_name.trim(),
+      candidate_last_name: data.candidate_last_name.trim(),
+      candidate_phone: data.candidate_phone.trim(),
+      candidate_birth_date: data.candidate_birth_date.trim(),
+      target_council_id: resolvedCouncilId,
+      target_council_name: councilObj?.name || unitObj?.council_name || '',
+      target_unit_id: unitObj?.id || data.target_unit_id || '',
+      target_unit_name: unitObj?.name || '',
+      session1_correct: Math.max(0, Number(data.session1_correct || 0)),
+      session1_wrong: Math.max(0, Number(data.session1_wrong || 0)),
+      session2_correct: Math.max(0, Number(data.session2_correct || 0)),
+      session2_wrong: Math.max(0, Number(data.session2_wrong || 0)),
+      notes: data.notes.trim(),
+      attachment_ids: data.attachment_ids,
+      author_uid: actor.uid,
+      author_name: actor.full_name,
+      is_archived: 0,
+      archived_by_name: '',
+      archived_at: '',
+      archive_reason: '',
+      created_at: serverTimestamp(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Sınav Sonucu Eklendi',
+      description: `${data.exam_name} — Aday: ${data.candidate_first_name} ${data.candidate_last_name} (1.Oturum: ${data.session1_correct}D/${data.session1_wrong}Y, 2.Oturum: ${data.session2_correct}D/${data.session2_wrong}Y)`,
+      relatedEntityType: 'exam_result',
+      relatedEntityId: id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `exam_results/${id}`);
+  }
+}
+
+export async function softArchiveExamResult(
+  actor: PortalUser,
+  exam: ExamResult,
+  reason: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'exam_results', exam.id), {
+      is_archived: 1,
+      archived_by_name: actor.full_name,
+      archived_at: new Date().toISOString(),
+      archive_reason: reason.trim(),
+    });
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Sınav Sonucu Silindi İşaretlendi',
+      description: `${exam.exam_name} (${exam.candidate_first_name} ${exam.candidate_last_name}) silindi işaretlendi. Sebep: ${reason || '-'}`,
+      relatedEntityType: 'exam_result',
+      relatedEntityId: exam.id,
+      attachmentIds: exam.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `exam_results/${exam.id}`);
+  }
+}

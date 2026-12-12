@@ -1,6 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, CheckCheck, Mail, Send } from 'lucide-react';
-import { apiFetch, formatDateTime } from '../lib/api';
+import {
+  formatDateTime,
+  listCorrespondence,
+  listDirectives,
+  listNotifications,
+  markAllNotificationsRead,
+  markCorrespondenceRead,
+  markDirectiveRead,
+  markNotificationRead,
+  sendCorrespondence,
+} from '../lib/portalStore';
 import type {
   CorrespondenceRecord,
   Council,
@@ -36,13 +46,19 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
   const [messages, setMessages] = useState<CorrespondenceRecord[]>([]);
 
   // Correspondence compose
-  const [recipientCouncilId, setRecipientCouncilId] = useState<number>(
-    currentUser.council_id || councils[0]?.id || 0
+  const [recipientCouncilId, setRecipientCouncilId] = useState<string>(
+    currentUser.council_id || councils[0]?.id || ''
   );
   const [msgTitle, setMsgTitle] = useState('');
   const [msgBody, setMsgBody] = useState('');
   const [msgAttachments, setMsgAttachments] = useState<FileAttachment[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!recipientCouncilId && councils.length > 0) {
+      setRecipientCouncilId(currentUser.council_id || councils[0].id);
+    }
+  }, [councils, currentUser.council_id, recipientCouncilId]);
 
   const canSendDirectives =
     currentUser.scope === 'top_executive' ||
@@ -53,40 +69,40 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
     currentUser.unit_slug === 'guvenlik-ve-kriz';
 
   const loadAll = useCallback(async () => {
-    const [nRes, dRes, cRes] = await Promise.all([
-      apiFetch<{ notifications: PortalNotification[] }>('/api/notifications'),
-      apiFetch<{ directives: DirectiveRecord[] }>('/api/directives'),
-      apiFetch<{ messages: CorrespondenceRecord[] }>('/api/correspondence'),
+    const [nList, dList, cList] = await Promise.all([
+      listNotifications(currentUser),
+      listDirectives(currentUser),
+      listCorrespondence(currentUser),
     ]);
-    setNotifications(nRes.notifications);
-    setDirectives(dRes.directives);
-    setMessages(cRes.messages);
-  }, []);
+    setNotifications(nList);
+    setDirectives(dList);
+    setMessages(cList);
+  }, [currentUser]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
   const handleMarkAllRead = async () => {
-    await apiFetch('/api/notifications/read-all', { method: 'POST' });
+    await markAllNotificationsRead(currentUser);
     await loadAll();
     onDataChanged();
   };
 
-  const handleMarkNotificationRead = async (id: number) => {
-    await apiFetch(`/api/notifications/${id}/read`, { method: 'POST' });
+  const handleMarkNotificationRead = async (id: string) => {
+    await markNotificationRead(id);
     await loadAll();
     onDataChanged();
   };
 
-  const handleMarkDirectiveRead = async (id: number) => {
-    await apiFetch(`/api/directives/${id}/read`, { method: 'POST' });
+  const handleMarkDirectiveRead = async (id: string) => {
+    await markDirectiveRead(currentUser, id);
     await loadAll();
     onDataChanged();
   };
 
-  const handleMarkCorrespondenceRead = async (id: number) => {
-    await apiFetch(`/api/correspondence/${id}/read`, { method: 'POST' });
+  const handleMarkCorrespondenceRead = async (id: string) => {
+    await markCorrespondenceRead(id);
     await loadAll();
     onDataChanged();
   };
@@ -95,15 +111,12 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
     e.preventDefault();
     setFeedback(null);
     try {
-      await apiFetch('/api/correspondence', {
-        method: 'POST',
-        body: JSON.stringify({
-          recipient_council_id:
-            currentUser.scope === 'unit_head' ? currentUser.council_id : recipientCouncilId,
-          title: msgTitle,
-          body_text: msgBody,
-          attachment_ids: msgAttachments.map((a) => a.id),
-        }),
+      await sendCorrespondence(currentUser, councils, {
+        recipient_council_id:
+          currentUser.scope === 'unit_head' ? currentUser.council_id : recipientCouncilId,
+        title: msgTitle,
+        body_text: msgBody,
+        attachment_ids: msgAttachments.map((a) => a.id),
       });
       setMsgTitle('');
       setMsgBody('');
@@ -230,10 +243,11 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
         <div className="space-y-6">
           {canSendDirectives && (
             <DirectiveComposer
+              currentUser={currentUser}
               councils={councils}
               units={units}
               onSent={() => {
-                loadAll();
+                void loadAll();
                 onDataChanged();
               }}
             />
@@ -314,7 +328,7 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
                 <label className="block text-xs text-[#BFB5AC] mb-1">Alıcı Kurul</label>
                 <select
                   value={recipientCouncilId}
-                  onChange={(e) => setRecipientCouncilId(Number(e.target.value))}
+                  onChange={(e) => setRecipientCouncilId(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
                 >
                   {councils.map((c) => (
@@ -355,6 +369,7 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
             <AttachmentUploader
               attachments={msgAttachments}
               onChange={setMsgAttachments}
+              currentUser={currentUser}
               category="yazisma"
               visibility="council"
             />

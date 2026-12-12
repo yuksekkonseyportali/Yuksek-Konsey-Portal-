@@ -1,0 +1,1515 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwnerEmail() {
+      return isSignedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'z.pantheas@gmail.com';
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return userDocExists() &&
+        currentUserData().is_active == 1 &&
+        currentUserData().is_archived == 0;
+    }
+
+    function isTopExecutive() {
+      return isBootstrappedOwnerEmail() ||
+        (isActiveUser() && currentUserData().scope == 'top_executive');
+    }
+
+    function isFullViewer() {
+      return isTopExecutive() ||
+        (isActiveUser() && currentUserData().scope == 'high_council');
+    }
+
+    function isHighAdminCouncil() {
+      return isTopExecutive() ||
+        (isActiveUser() && (
+          currentUserData().council_id == 'yuksek-idare' ||
+          currentUserData().unit_slug == 'denetim-birimi' ||
+          currentUserData().unit_slug == 'icra-birimi'
+        ));
+    }
+
+    function isCouncilChairOf(councilId) {
+      return isTopExecutive() ||
+        (isActiveUser() &&
+          currentUserData().scope == 'council_chair' &&
+          currentUserData().council_id == councilId);
+    }
+
+    function isCouncilMember(councilId) {
+      return isFullViewer() ||
+        (isActiveUser() && currentUserData().council_id == councilId);
+    }
+
+    function isUnitMember(unitId, councilId) {
+      return isFullViewer() ||
+        isCouncilChairOf(councilId) ||
+        (isActiveUser() && currentUserData().unit_id == unitId);
+    }
+
+    function canEditUnit(unitId) {
+      return isTopExecutive() ||
+        (isActiveUser() &&
+          currentUserData().scope == 'unit_head' &&
+          currentUserData().unit_id == unitId);
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isFlag(val) {
+      return val is int && (val == 0 || val == 1);
+    }
+
+    function isStrList(val, maxItems, maxItemLen) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || (val[0] is string && val[0].size() <= maxItemLen));
+    }
+
+    function isCreatedNow(data) {
+      return data.created_at is timestamp && data.created_at == request.time;
+    }
+
+    function isUpdatedNow(data) {
+      return data.updated_at is timestamp && data.updated_at == request.time;
+    }
+
+    function isValidScope(s) {
+      return s in ['top_executive', 'high_council', 'council_chair', 'unit_head', 'custom'];
+    }
+
+    function sameOptionalField(a, b, field) {
+      return (!(field in a) && !(field in b)) ||
+        ((field in a) && (field in b) && a[field] == b[field]);
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION HELPERS (Anti-Update-Gap Blueprints)
+    // =========================================================================
+
+    function isValidPortalMeta(data) {
+      return data.keys().hasAll(['created_at']) &&
+        data.keys().hasOnly(['initialized', 'seeded', 'owner_uid', 'created_at']) &&
+        isCreatedNow(data) &&
+        (!('initialized' in data) || data.initialized is bool) &&
+        (!('seeded' in data) || data.seeded is bool) &&
+        isOptStr(data, 'owner_uid', 128);
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'username', 'full_name', 'role_key', 'role_title',
+          'scope', 'is_active', 'is_archived', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'username', 'full_name', 'role_key', 'role_title',
+          'scope', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'unit_slug', 'custom_title', 'permissions', 'is_active',
+          'is_archived', 'last_login_at', 'created_at'
+        ]) &&
+        data.uid == uid &&
+        isStr(data.email, 3, 200) &&
+        isStr(data.username, 2, 80) &&
+        isStr(data.full_name, 2, 120) &&
+        isStr(data.role_key, 2, 100) &&
+        isStr(data.role_title, 2, 120) &&
+        isValidScope(data.scope) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isOptStr(data, 'unit_slug', 128) &&
+        isOptStr(data, 'custom_title', 150) &&
+        (!('permissions' in data) || isStrList(data.permissions, 40, 80)) &&
+        isFlag(data.is_active) &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'last_login_at', 40) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidDirectoryEntry(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'username', 'full_name', 'role_title', 'scope', 'is_active', 'is_archived'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'full_name', 'role_title', 'scope',
+          'council_id', 'unit_id', 'custom_title', 'is_active', 'is_archived'
+        ]) &&
+        data.uid == uid &&
+        isStr(data.username, 2, 80) &&
+        isStr(data.full_name, 2, 120) &&
+        isStr(data.role_title, 2, 120) &&
+        isValidScope(data.scope) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'custom_title', 150) &&
+        isFlag(data.is_active) &&
+        isFlag(data.is_archived);
+    }
+
+    function isValidInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'email', 'username', 'full_name', 'role_key', 'role_title',
+          'scope', 'is_active', 'created_by_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'username', 'full_name', 'role_key', 'role_title',
+          'scope', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'unit_slug', 'custom_title', 'permissions', 'seniority',
+          'is_active', 'consumed_uid', 'created_by_uid', 'created_at'
+        ]) &&
+        data.id == inviteId &&
+        inviteId == emailKey(data.email) &&
+        isStr(data.email, 3, 200) &&
+        isStr(data.username, 2, 80) &&
+        isStr(data.full_name, 2, 120) &&
+        isStr(data.role_key, 2, 100) &&
+        isStr(data.role_title, 2, 120) &&
+        isValidScope(data.scope) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isOptStr(data, 'unit_slug', 128) &&
+        isOptStr(data, 'custom_title', 150) &&
+        (!('permissions' in data) || isStrList(data.permissions, 40, 80)) &&
+        isOptStr(data, 'seniority', 30) &&
+        isFlag(data.is_active) &&
+        isOptStr(data, 'consumed_uid', 128) &&
+        isStr(data.created_by_uid, 1, 128) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidCouncil(data, councilId) {
+      return data.keys().hasAll(['id', 'slug', 'name', 'chair_role_title', 'is_active', 'created_at']) &&
+        data.keys().hasOnly(['id', 'slug', 'name', 'chair_role_title', 'description', 'is_active', 'created_at']) &&
+        data.id == councilId &&
+        isStr(data.slug, 2, 128) &&
+        isStr(data.name, 2, 150) &&
+        isStr(data.chair_role_title, 2, 150) &&
+        isOptStr(data, 'description', 1000) &&
+        isFlag(data.is_active) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidUnit(data, unitId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'slug', 'name', 'head_role_title', 'panel_type', 'is_active', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'slug', 'name',
+          'head_role_title', 'panel_type', 'description', 'is_active', 'created_at'
+        ]) &&
+        data.id == unitId &&
+        isValidId(data.council_id) &&
+        isOptStr(data, 'council_name', 150) &&
+        isStr(data.slug, 2, 128) &&
+        isStr(data.name, 2, 150) &&
+        isStr(data.head_role_title, 2, 150) &&
+        isStr(data.panel_type, 2, 60) &&
+        isOptStr(data, 'description', 1000) &&
+        isFlag(data.is_active) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidRoleDef(data, roleId) {
+      return data.keys().hasAll(['id', 'role_key', 'title', 'scope', 'is_system']) &&
+        data.keys().hasOnly(['id', 'role_key', 'title', 'scope', 'council_id', 'unit_id', 'permissions', 'is_system']) &&
+        data.id == roleId &&
+        isStr(data.role_key, 2, 128) &&
+        isStr(data.title, 2, 150) &&
+        isValidScope(data.scope) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'unit_id', 128) &&
+        (!('permissions' in data) || isStrList(data.permissions, 40, 80)) &&
+        isFlag(data.is_system);
+    }
+
+    function isValidRosterMember(data, memberId) {
+      return data.keys().hasAll([
+          'id', 'role_category', 'full_name', 'title', 'is_archived', 'created_by_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'linked_uid', 'role_category', 'council_id', 'council_name',
+          'unit_id', 'unit_name', 'full_name', 'title', 'seniority',
+          'birth_date', 'phone', 'email', 'photo_file_id', 'notes',
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
+          'created_by_uid', 'created_at', 'updated_at'
+        ]) &&
+        data.id == memberId &&
+        data.role_category in ['top_executive', 'high_council', 'council_chair', 'unit_head', 'unit_member'] &&
+        isOptStr(data, 'linked_uid', 128) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.full_name, 2, 150) &&
+        isStr(data.title, 2, 150) &&
+        (!('seniority' in data) || data.seniority in ['', 'kidemli', 'kidemsiz']) &&
+        isOptStr(data, 'birth_date', 30) &&
+        isOptStr(data, 'phone', 50) &&
+        isOptStr(data, 'email', 200) &&
+        isOptStr(data, 'photo_file_id', 128) &&
+        isOptStr(data, 'notes', 2000) &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isOptStr(data, 'archive_reason', 500) &&
+        isStr(data.created_by_uid, 1, 128) &&
+        data.created_at is timestamp &&
+        (!('updated_at' in data) || data.updated_at is timestamp);
+    }
+
+    function isValidExamResult(data, examId) {
+      return data.keys().hasAll([
+          'id', 'exam_name', 'candidate_first_name', 'candidate_last_name',
+          'session1_correct', 'session1_wrong', 'session2_correct', 'session2_wrong',
+          'author_uid', 'author_name', 'is_archived', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'exam_name', 'candidate_first_name', 'candidate_last_name',
+          'candidate_phone', 'candidate_birth_date', 'target_council_id',
+          'target_council_name', 'target_unit_id', 'target_unit_name',
+          'session1_correct', 'session1_wrong', 'session2_correct', 'session2_wrong',
+          'notes', 'attachment_ids', 'author_uid', 'author_name',
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason', 'created_at'
+        ]) &&
+        data.id == examId &&
+        data.exam_name in ['Birim Başkanlığı Sınavı', 'Birim Üyeliği Sınavı', 'Kurul Başkanlığı Sınavı'] &&
+        isStr(data.candidate_first_name, 1, 100) &&
+        isStr(data.candidate_last_name, 1, 100) &&
+        isOptStr(data, 'candidate_phone', 50) &&
+        isOptStr(data, 'candidate_birth_date', 30) &&
+        isOptStr(data, 'target_council_id', 128) &&
+        isOptStr(data, 'target_council_name', 150) &&
+        isOptStr(data, 'target_unit_id', 128) &&
+        isOptStr(data, 'target_unit_name', 150) &&
+        isNum(data.session1_correct, 0, 10000) &&
+        isNum(data.session1_wrong, 0, 10000) &&
+        isNum(data.session2_correct, 0, 10000) &&
+        isNum(data.session2_wrong, 0, 10000) &&
+        isOptStr(data, 'notes', 4000) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        isStr(data.author_uid, 1, 128) &&
+        isStr(data.author_name, 1, 120) &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isOptStr(data, 'archive_reason', 500) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidFileRecord(data, fileId) {
+      return data.keys().hasAll([
+          'id', 'original_name', 'mime_type', 'size_bytes', 'chunk_count',
+          'visibility', 'uploader_uid', 'is_archived', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'original_name', 'mime_type', 'size_bytes', 'chunk_count',
+          'category', 'council_id', 'unit_id', 'visibility',
+          'uploader_uid', 'is_archived', 'created_at'
+        ]) &&
+        data.id == fileId &&
+        isStr(data.original_name, 1, 255) &&
+        isStr(data.mime_type, 1, 120) &&
+        isNum(data.size_bytes, 0, 26214400) &&
+        isNum(data.chunk_count, 1, 100) &&
+        isOptStr(data, 'category', 80) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'unit_id', 128) &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam'] &&
+        isStr(data.uploader_uid, 1, 128) &&
+        isFlag(data.is_archived) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidFileChunk(data, chunkId) {
+      return data.keys().hasAll([
+          'id', 'file_id', 'chunk_index', 'data_b64', 'uploader_uid', 'visibility', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'file_id', 'chunk_index', 'data_b64', 'uploader_uid',
+          'council_id', 'unit_id', 'visibility', 'created_at'
+        ]) &&
+        data.id == chunkId &&
+        isValidId(data.file_id) &&
+        isNum(data.chunk_index, 0, 100) &&
+        isStr(data.data_b64, 1, 600000) &&
+        isStr(data.uploader_uid, 1, 128) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'unit_id', 128) &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam'] &&
+        data.created_at is timestamp;
+    }
+
+    function canReadFileMeta(data) {
+      return isFullViewer() ||
+        data.uploader_uid == request.auth.uid ||
+        data.visibility == 'all' ||
+        (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' && isCouncilMember(data.council_id)) ||
+        (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' && isUnitMember(data.unit_id, data.council_id)) ||
+        (data.visibility == 'exam' && isHighAdminCouncil()) ||
+        (data.visibility == 'executive' && isTopExecutive()) ||
+        (data.visibility == 'roster' && isTopExecutive()) ||
+        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
+        (isActiveUser() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat');
+    }
+
+    function isValidDevelopment(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'title', 'event_date', 'author_uid', 'author_name', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'title', 'description', 'body_text', 'event_date',
+          'author_uid', 'author_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'description', 2000) &&
+        isOptStr(data, 'body_text', 10000) &&
+        isStr(data.event_date, 4, 30) &&
+        isStr(data.author_uid, 1, 128) &&
+        isStr(data.author_name, 1, 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidInventoryItem(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'product_name', 'stock_quantity',
+          'unit_price', 'entry_date', 'created_by_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'unit_name', 'product_name', 'category',
+          'stock_quantity', 'unit_price', 'entry_date', 'description',
+          'attachment_ids', 'created_by_uid', 'created_by_name', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.product_name, 1, 200) &&
+        isOptStr(data, 'category', 100) &&
+        isNum(data.stock_quantity, 0, 1000000) &&
+        isNum(data.unit_price, 0, 100000000) &&
+        isStr(data.entry_date, 4, 30) &&
+        isOptStr(data, 'description', 2000) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        isStr(data.created_by_uid, 1, 128) &&
+        isOptStr(data, 'created_by_name', 120) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidInventoryHistory(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'inventory_id', 'product_name',
+          'change_amount', 'actor_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'inventory_id', 'product_name',
+          'change_amount', 'previous_qty', 'new_qty', 'reason',
+          'actor_uid', 'actor_name', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isValidId(data.inventory_id) &&
+        isStr(data.product_name, 1, 200) &&
+        isNum(data.change_amount, -1000000, 1000000) &&
+        (!('previous_qty' in data) || isNum(data.previous_qty, 0, 1000000)) &&
+        (!('new_qty' in data) || isNum(data.new_qty, 0, 1000000)) &&
+        isOptStr(data, 'reason', 500) &&
+        isStr(data.actor_uid, 1, 128) &&
+        isOptStr(data, 'actor_name', 120) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidSale(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'item_name', 'quantity',
+          'listed_price', 'amount_received', 'sale_date', 'product_type',
+          'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'inventory_id', 'item_name', 'quantity', 'customer_name',
+          'customer_info', 'listed_price', 'amount_received', 'sale_date',
+          'appointment_date', 'description', 'product_type', 'ship_due_date',
+          'shipping_status', 'is_shipped', 'shipped_at', 'tracking_number',
+          'author_uid', 'author_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isOptStr(data, 'inventory_id', 128) &&
+        isStr(data.item_name, 1, 200) &&
+        isNum(data.quantity, 1, 100000) &&
+        isOptStr(data, 'customer_name', 150) &&
+        isOptStr(data, 'customer_info', 500) &&
+        isNum(data.listed_price, 0, 100000000) &&
+        isNum(data.amount_received, 0, 100000000) &&
+        isStr(data.sale_date, 4, 30) &&
+        isOptStr(data, 'appointment_date', 30) &&
+        isOptStr(data, 'description', 2000) &&
+        data.product_type in ['fiziki', 'dijital', 'hizmet'] &&
+        isOptStr(data, 'ship_due_date', 30) &&
+        isOptStr(data, 'shipping_status', 50) &&
+        (!('is_shipped' in data) || isFlag(data.is_shipped)) &&
+        isOptStr(data, 'shipped_at', 40) &&
+        isOptStr(data, 'tracking_number', 120) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidAuditReport(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'title', 'report_date', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'title', 'report_date', 'description', 'body_text',
+          'author_uid', 'author_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.report_date, 4, 30) &&
+        isOptStr(data, 'description', 2000) &&
+        isOptStr(data, 'body_text', 10000) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidAuditReply(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'report_id', 'author_uid', 'reply_text', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'report_id', 'author_uid', 'author_name',
+          'author_title', 'reply_text', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.report_id) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        isOptStr(data, 'author_title', 120) &&
+        isStr(data.reply_text, 1, 4000) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidAuditMinute(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'report_id', 'title', 'minute_date', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'report_id', 'report_title',
+          'title', 'minute_date', 'body_text', 'author_uid', 'author_name',
+          'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isValidId(data.report_id) &&
+        isOptStr(data, 'report_title', 200) &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.minute_date, 4, 30) &&
+        isOptStr(data, 'body_text', 10000) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidMarketingGoal(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'period_month', 'title',
+          'status', 'completion_rate', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'period_month', 'title',
+          'description', 'target_date', 'status', 'completion_rate',
+          'author_uid', 'author_name', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isStr(data.period_month, 4, 10) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'description', 2000) &&
+        isOptStr(data, 'target_date', 30) &&
+        isStr(data.status, 1, 40) &&
+        isNum(data.completion_rate, 0, 100) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidMarketingStrategy(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'title', 'campaign_date', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'title', 'description',
+          'campaign_date', 'author_uid', 'author_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'description', 4000) &&
+        isStr(data.campaign_date, 4, 30) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidFinancialEntry(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'period_month', 'entry_type',
+          'source_or_place', 'amount', 'entry_date', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'unit_id', 'period_month', 'entry_type',
+          'source_or_place', 'category', 'description', 'amount', 'entry_date',
+          'related_council_id', 'related_council_name', 'related_unit_id',
+          'related_unit_name', 'author_uid', 'author_name', 'attachment_ids',
+          'created_at', 'updated_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isStr(data.period_month, 4, 10) &&
+        data.entry_type in ['gelir', 'gider'] &&
+        isStr(data.source_or_place, 1, 200) &&
+        isOptStr(data, 'category', 100) &&
+        isOptStr(data, 'description', 2000) &&
+        isNum(data.amount, 0, 1000000000) &&
+        isStr(data.entry_date, 4, 30) &&
+        isOptStr(data, 'related_council_id', 128) &&
+        isOptStr(data, 'related_council_name', 150) &&
+        isOptStr(data, 'related_unit_id', 128) &&
+        isOptStr(data, 'related_unit_name', 150) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp &&
+        (!('updated_at' in data) || data.updated_at is timestamp);
+    }
+
+    function isValidFinancialRevision(data, docId) {
+      return data.keys().hasAll([
+          'id', 'entry_id', 'council_id', 'unit_id', 'previous_amount', 'editor_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'entry_id', 'council_id', 'unit_id', 'previous_source_or_place',
+          'previous_category', 'previous_description', 'previous_amount',
+          'previous_date', 'editor_uid', 'editor_name', 'reason', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.entry_id) &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'previous_source_or_place', 200) &&
+        isOptStr(data, 'previous_category', 100) &&
+        isOptStr(data, 'previous_description', 2000) &&
+        isNum(data.previous_amount, 0, 1000000000) &&
+        isOptStr(data, 'previous_date', 30) &&
+        isStr(data.editor_uid, 1, 128) &&
+        isOptStr(data, 'editor_name', 120) &&
+        isOptStr(data, 'reason', 500) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidIntelReport(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'source_unit_id', 'title', 'report_date',
+          'body_text', 'author_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'source_unit_id', 'source_unit_name', 'title',
+          'report_date', 'body_text', 'sent_to_crisis_unit', 'sent_to_council_chair',
+          'is_private_to_crisis', 'author_uid', 'author_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.source_unit_id) &&
+        isOptStr(data, 'source_unit_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.report_date, 4, 30) &&
+        isStr(data.body_text, 1, 10000) &&
+        (!('sent_to_crisis_unit' in data) || isFlag(data.sent_to_crisis_unit)) &&
+        (!('sent_to_council_chair' in data) || isFlag(data.sent_to_council_chair)) &&
+        (!('is_private_to_crisis' in data) || isFlag(data.is_private_to_crisis)) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidEmergency(data, docId) {
+      return data.keys().hasAll(['id', 'title', 'body_text', 'sender_uid', 'status', 'published_at']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'body_text', 'sender_uid', 'sender_name', 'sender_title',
+          'status', 'attachment_ids', 'read_by_uids', 'published_at', 'closed_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.body_text, 1, 5000) &&
+        isStr(data.sender_uid, 1, 128) &&
+        isOptStr(data, 'sender_name', 120) &&
+        isOptStr(data, 'sender_title', 120) &&
+        data.status in ['aktif', 'sona_erdi'] &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        (!('read_by_uids' in data) || isStrList(data.read_by_uids, 200, 128)) &&
+        data.published_at is timestamp &&
+        isOptStr(data, 'closed_at', 40);
+    }
+
+    function isValidDirective(data, docId) {
+      return data.keys().hasAll([
+          'id', 'sender_uid', 'target_type', 'title', 'body_text', 'is_read', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sender_uid', 'sender_name', 'sender_title', 'sender_unit_id',
+          'sender_unit_name', 'target_type', 'target_council_id', 'target_council_name',
+          'target_unit_id', 'target_unit_name', 'title', 'body_text',
+          'is_read', 'read_at', 'read_by_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.sender_uid, 1, 128) &&
+        isOptStr(data, 'sender_name', 120) &&
+        isOptStr(data, 'sender_title', 120) &&
+        isOptStr(data, 'sender_unit_id', 128) &&
+        isOptStr(data, 'sender_unit_name', 150) &&
+        data.target_type in ['council', 'unit'] &&
+        isOptStr(data, 'target_council_id', 128) &&
+        isOptStr(data, 'target_council_name', 150) &&
+        isOptStr(data, 'target_unit_id', 128) &&
+        isOptStr(data, 'target_unit_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.body_text, 1, 8000) &&
+        isFlag(data.is_read) &&
+        isOptStr(data, 'read_at', 40) &&
+        isOptStr(data, 'read_by_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidCorrespondence(data, docId) {
+      return data.keys().hasAll([
+          'id', 'sender_uid', 'recipient_council_id', 'title', 'body_text', 'is_read', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sender_uid', 'sender_name', 'sender_title',
+          'sender_council_id', 'sender_council_name', 'sender_unit_id', 'sender_unit_name',
+          'recipient_council_id', 'recipient_council_name', 'title', 'body_text',
+          'is_read', 'read_at', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.sender_uid, 1, 128) &&
+        isOptStr(data, 'sender_name', 120) &&
+        isOptStr(data, 'sender_title', 120) &&
+        isOptStr(data, 'sender_council_id', 128) &&
+        isOptStr(data, 'sender_council_name', 150) &&
+        isOptStr(data, 'sender_unit_id', 128) &&
+        isOptStr(data, 'sender_unit_name', 150) &&
+        isValidId(data.recipient_council_id) &&
+        isOptStr(data, 'recipient_council_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.body_text, 1, 8000) &&
+        isFlag(data.is_read) &&
+        isOptStr(data, 'read_at', 40) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidNotification(data, docId) {
+      return data.keys().hasAll(['id', 'user_uid', 'category', 'title', 'is_read', 'created_at']) &&
+        data.keys().hasOnly(['id', 'user_uid', 'category', 'title', 'body', 'link_section', 'is_read', 'created_at']) &&
+        data.id == docId &&
+        isValidId(data.user_uid) &&
+        isStr(data.category, 1, 30) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'body', 2000) &&
+        isOptStr(data, 'link_section', 60) &&
+        isFlag(data.is_read) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidTask(data, docId) {
+      return data.keys().hasAll([
+          'id', 'title', 'assignee_uid', 'start_date', 'due_date', 'status', 'created_by_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'assignee_uid', 'assignee_name', 'assignee_title',
+          'council_id', 'council_name', 'unit_id', 'unit_name', 'start_date', 'due_date',
+          'status', 'created_by_uid', 'created_by_name', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'description', 3000) &&
+        isValidId(data.assignee_uid) &&
+        isOptStr(data, 'assignee_name', 120) &&
+        isOptStr(data, 'assignee_title', 120) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.start_date, 4, 30) &&
+        isStr(data.due_date, 4, 30) &&
+        data.status in ['Yeni', 'Devam ediyor', 'Tamamlandı', 'Gecikti'] &&
+        isStr(data.created_by_uid, 1, 128) &&
+        isOptStr(data, 'created_by_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidArchiveDoc(data, docId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'doc_date', 'visibility', 'is_archived', 'uploader_uid', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'description', 'doc_date', 'council_id', 'council_name',
+          'unit_id', 'unit_name', 'visibility', 'is_archived', 'archived_by_name',
+          'archived_at', 'archive_reason', 'uploader_uid', 'uploader_name',
+          'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.category, 1, 100) &&
+        isOptStr(data, 'description', 3000) &&
+        isStr(data.doc_date, 4, 30) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        data.visibility in ['all', 'council', 'unit', 'executive'] &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isOptStr(data, 'archive_reason', 500) &&
+        isStr(data.uploader_uid, 1, 128) &&
+        isOptStr(data, 'uploader_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidHighCouncilLog(data, docId) {
+      return data.keys().hasAll([
+          'id', 'actor_uid', 'actor_name', 'action_type', 'event_date', 'event_time', 'description', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actor_uid', 'actor_name', 'actor_username', 'actor_title',
+          'council_name', 'unit_name', 'action_type', 'event_date', 'event_time',
+          'description', 'related_entity_type', 'related_entity_id', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.actor_uid, 1, 128) &&
+        isStr(data.actor_name, 1, 120) &&
+        isOptStr(data, 'actor_username', 80) &&
+        isOptStr(data, 'actor_title', 150) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.action_type, 1, 150) &&
+        isStr(data.event_date, 4, 20) &&
+        isStr(data.event_time, 2, 20) &&
+        isStr(data.description, 1, 3000) &&
+        isOptStr(data, 'related_entity_type', 80) &&
+        isOptStr(data, 'related_entity_id', 128) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidSecurityEvent(data, docId) {
+      return data.keys().hasAll(['id', 'user_uid', 'event_type', 'detail', 'created_at']) &&
+        data.keys().hasOnly(['id', 'user_uid', 'username', 'event_type', 'detail', 'created_at']) &&
+        data.id == docId &&
+        isStr(data.user_uid, 1, 128) &&
+        isOptStr(data, 'username', 120) &&
+        isStr(data.event_type, 1, 100) &&
+        isStr(data.detail, 1, 2000) &&
+        data.created_at is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH BLOCKS (Every collection in firebase-blueprint.json)
+    // Zero hard-deletes enforced on EVERY collection: allow delete: if false;
+    // =========================================================================
+
+    match /portal_meta/{metaId} {
+      allow get: if isValidId(metaId) && isSignedIn() && (
+        metaId == 'bootstrap' || isActiveUser() || isBootstrappedOwnerEmail()
+      );
+      allow list: if false;
+      allow create: if isValidId(metaId) && isSignedIn() &&
+        isValidPortalMeta(incoming()) && (
+          (metaId == 'bootstrap' && !exists(/databases/$(database)/documents/portal_meta/bootstrap) &&
+            incoming().owner_uid == request.auth.uid) ||
+          (metaId == 'seed_v1' && isTopExecutive())
+        );
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() &&
+        (request.auth.uid == userId || isFullViewer());
+      allow list: if isFullViewer();
+
+      allow create: if isValidId(userId) && isSignedIn() &&
+        isValidUser(incoming(), userId) &&
+        isCreatedNow(incoming()) && (
+          // Top executive creating another user or owner account
+          (isTopExecutive() && (
+            userId != request.auth.uid || isBootstrappedOwnerEmail()
+          )) ||
+          // First-time system bootstrap before bootstrap sentinel exists
+          (userId == request.auth.uid &&
+            incoming().scope == 'top_executive' &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            !exists(/databases/$(database)/documents/portal_meta/bootstrap) &&
+            existsAfter(/databases/$(database)/documents/portal_meta/bootstrap)) ||
+          // Bootstrapped owner auto-registration
+          (userId == request.auth.uid &&
+            isBootstrappedOwnerEmail() &&
+            incoming().scope == 'top_executive' &&
+            incoming().email.lower() == request.auth.token.email.lower()) ||
+          // Invited user strictly matching active invite without self-escalation
+          (userId == request.auth.uid &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().is_active == 1 &&
+            incoming().is_archived == 0 &&
+            exists(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))) &&
+            get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.email.lower() == request.auth.token.email.lower() &&
+            get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.is_active == 1 &&
+            incoming().scope == get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.scope &&
+            incoming().role_key == get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.role_key &&
+            incoming().role_title == get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.role_title &&
+            sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'council_id') &&
+            sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'unit_id'))
+        );
+
+      allow update: if isValidId(userId) && isSignedIn() &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().created_at == existing().created_at && (
+          isTopExecutive() ||
+          // Self login timestamp update only (RBAC fields locked)
+          (request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['last_login_at']))
+        );
+
+      allow delete: if false;
+    }
+
+    match /directory/{userId} {
+      allow get: if isValidId(userId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(userId) && isSignedIn() &&
+        isValidDirectoryEntry(incoming(), userId) && (
+          isTopExecutive() ||
+          (userId == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            incoming().scope == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.scope &&
+            incoming().is_active == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_active &&
+            incoming().is_archived == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_archived)
+        );
+      allow update: if isValidId(userId) && isTopExecutive() &&
+        isValidDirectoryEntry(incoming(), userId) &&
+        incoming().uid == existing().uid;
+      allow delete: if false;
+    }
+
+    match /invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (
+        isFullViewer() ||
+        (inviteId == emailKey(request.auth.token.email) &&
+          existing().email.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isFullViewer();
+      allow create: if isValidId(inviteId) && isTopExecutive() &&
+        isValidInvite(incoming(), inviteId) &&
+        incoming().created_by_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(inviteId) && isSignedIn() &&
+        isValidInvite(incoming(), inviteId) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at && (
+          isTopExecutive() ||
+          // Invited user claiming their own invite on first sign-in
+          (inviteId == emailKey(request.auth.token.email) &&
+            existing().email.lower() == request.auth.token.email.lower() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['consumed_uid']) &&
+            incoming().consumed_uid == request.auth.uid)
+        );
+      allow delete: if false;
+    }
+
+    match /councils/{councilId} {
+      allow get: if isValidId(councilId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(councilId) && isTopExecutive() &&
+        isValidCouncil(incoming(), councilId) && isCreatedNow(incoming());
+      allow update: if isValidId(councilId) && isTopExecutive() &&
+        isValidCouncil(incoming(), councilId) &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'chair_role_title', 'description', 'is_active']);
+      allow delete: if false;
+    }
+
+    match /units/{unitId} {
+      allow get: if isValidId(unitId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(unitId) && isTopExecutive() &&
+        isValidUnit(incoming(), unitId) && isCreatedNow(incoming());
+      allow update: if isValidId(unitId) && isTopExecutive() &&
+        isValidUnit(incoming(), unitId) &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'head_role_title', 'description', 'is_active']);
+      allow delete: if false;
+    }
+
+    match /role_definitions/{roleId} {
+      allow get: if isValidId(roleId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(roleId) && isTopExecutive() &&
+        isValidRoleDef(incoming(), roleId);
+      allow update: if isValidId(roleId) && isTopExecutive() &&
+        isValidRoleDef(incoming(), roleId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'scope', 'council_id', 'unit_id', 'permissions']);
+      allow delete: if false;
+    }
+
+    // STRICTLY TOP EXECUTIVE ONLY ("Yönetim Kadrosu")
+    match /roster_members/{memberId} {
+      allow get: if isValidId(memberId) && isTopExecutive();
+      allow list: if isTopExecutive();
+      allow create: if isValidId(memberId) && isTopExecutive() &&
+        isValidRosterMember(incoming(), memberId) &&
+        incoming().created_by_uid == request.auth.uid &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(memberId) && isTopExecutive() &&
+        isValidRosterMember(incoming(), memberId) &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'linked_uid', 'role_category', 'council_id', 'council_name',
+          'unit_id', 'unit_name', 'full_name', 'title', 'seniority',
+          'birth_date', 'phone', 'email', 'photo_file_id', 'notes',
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    // STRICTLY TOP EXECUTIVE + YÜKSEK İDARE KURULU ("Sınav Sonuçları")
+    match /exam_results/{examId} {
+      allow get: if isValidId(examId) && isHighAdminCouncil();
+      allow list: if isHighAdminCouncil();
+      allow create: if isValidId(examId) && isHighAdminCouncil() &&
+        isValidExamResult(incoming(), examId) &&
+        incoming().author_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(examId) && isHighAdminCouncil() &&
+        isValidExamResult(incoming(), examId) &&
+        incoming().author_uid == existing().author_uid &&
+        incoming().created_at == existing().created_at && (
+          isTopExecutive() ||
+          (existing().is_archived == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'exam_name', 'candidate_first_name', 'candidate_last_name',
+              'candidate_phone', 'candidate_birth_date', 'target_council_id',
+              'target_council_name', 'target_unit_id', 'target_unit_name',
+              'session1_correct', 'session1_wrong', 'session2_correct', 'session2_wrong',
+              'notes', 'attachment_ids',
+              'is_archived', 'archived_by_name', 'archived_at', 'archive_reason'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /files/{fileId} {
+      allow get: if isValidId(fileId) && isActiveUser() && canReadFileMeta(existing());
+      allow list: if isActiveUser() && canReadFileMeta(existing());
+      allow create: if isValidId(fileId) && isActiveUser() &&
+        isValidFileRecord(incoming(), fileId) &&
+        incoming().uploader_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(fileId) && isTopExecutive() &&
+        isValidFileRecord(incoming(), fileId) &&
+        incoming().uploader_uid == existing().uploader_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['is_archived']);
+      allow delete: if false;
+    }
+
+    match /file_chunks/{chunkId} {
+      allow get: if isValidId(chunkId) && isActiveUser() && canReadFileMeta(existing());
+      allow list: if isActiveUser() && canReadFileMeta(existing());
+      allow create: if isValidId(chunkId) && isActiveUser() &&
+        isValidFileChunk(incoming(), chunkId) &&
+        incoming().uploader_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /developments/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidDevelopment(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /inventory_items/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidInventoryItem(incoming(), docId) &&
+        incoming().created_by_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidInventoryItem(incoming(), docId) &&
+        canEditUnit(existing().unit_id) &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'unit_price', 'description']);
+      allow delete: if false;
+    }
+
+    match /inventory_history/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidInventoryHistory(incoming(), docId) &&
+        incoming().actor_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /sales/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidSale(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidSale(incoming(), docId) &&
+        canEditUnit(existing().unit_id) &&
+        incoming().author_uid == existing().author_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']);
+      allow delete: if false;
+    }
+
+    match /audit_reports/{docId} {
+      allow get: if isValidId(docId) && (
+        isFullViewer() ||
+        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        currentUserData().unit_slug == 'denetim-birimi' ||
+        currentUserData().unit_slug == 'icra-birimi' ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidAuditReport(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        (isTopExecutive() || currentUserData().unit_slug == 'denetim-birimi') &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /audit_report_replies/{docId} {
+      allow get: if isValidId(docId) && (
+        isFullViewer() ||
+        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        currentUserData().unit_slug == 'denetim-birimi' ||
+        currentUserData().unit_slug == 'icra-birimi' ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidAuditReply(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
+        (isTopExecutive() || currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /audit_minutes/{docId} {
+      allow get: if isValidId(docId) && (
+        isFullViewer() ||
+        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        currentUserData().unit_slug == 'denetim-birimi' ||
+        currentUserData().unit_slug == 'icra-birimi' ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidAuditMinute(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
+        (isTopExecutive() || currentUserData().unit_slug == 'icra-birimi') &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /marketing_goals/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidMarketingGoal(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidMarketingGoal(incoming(), docId) &&
+        canEditUnit(existing().unit_id) &&
+        incoming().author_uid == existing().author_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completion_rate', 'description']);
+      allow delete: if false;
+    }
+
+    match /marketing_strategies/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidMarketingStrategy(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /financial_entries/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidFinancialEntry(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidFinancialEntry(incoming(), docId) &&
+        canEditUnit(existing().unit_id) &&
+        incoming().author_uid == existing().author_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['source_or_place', 'category', 'description', 'amount', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /financial_revisions/{docId} {
+      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
+      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidFinancialRevision(incoming(), docId) &&
+        incoming().editor_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/financial_entries/$(incoming().entry_id)) &&
+        canEditUnit(incoming().unit_id) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /intelligence_reports/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().source_unit_id == currentUserData().unit_id ||
+        (currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
+        (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().source_unit_id == currentUserData().unit_id ||
+        (currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
+        (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidIntelReport(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        canEditUnit(incoming().source_unit_id) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /emergency_broadcasts/{docId} {
+      allow get: if isValidId(docId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidEmergency(incoming(), docId) &&
+        incoming().sender_uid == request.auth.uid &&
+        incoming().status == 'aktif' &&
+        incoming().published_at is timestamp && incoming().published_at == request.time &&
+        (isTopExecutive() || currentUserData().unit_slug == 'guvenlik-ve-kriz');
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidEmergency(incoming(), docId) &&
+        incoming().sender_uid == existing().sender_uid &&
+        incoming().published_at == existing().published_at && (
+          // Action 1: Active user adds own ack without erasing previous acks
+          (incoming().diff(existing()).affectedKeys().hasOnly(['read_by_uids']) &&
+            incoming().read_by_uids.hasAll(existing().read_by_uids) &&
+            incoming().read_by_uids.size() <= existing().read_by_uids.size() + 1) ||
+          // Action 2: Top Executive or Crisis Unit closes an active emergency (terminal lock)
+          (existing().status == 'aktif' &&
+            incoming().status == 'sona_erdi' &&
+            isStr(incoming().closed_at, 4, 40) &&
+            (isTopExecutive() || currentUserData().unit_slug == 'guvenlik-ve-kriz') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closed_at']))
+        );
+      allow delete: if false;
+    }
+
+    match /directives/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().sender_uid == request.auth.uid ||
+        (existing().target_type == 'council' && existing().target_council_id == currentUserData().council_id) ||
+        (existing().target_type == 'unit' && existing().target_unit_id == currentUserData().unit_id) ||
+        (currentUserData().scope == 'council_chair' && existing().target_council_id == currentUserData().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().sender_uid == request.auth.uid ||
+        (existing().target_type == 'council' && existing().target_council_id == currentUserData().council_id) ||
+        (existing().target_type == 'unit' && existing().target_unit_id == currentUserData().unit_id) ||
+        (currentUserData().scope == 'council_chair' && existing().target_council_id == currentUserData().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidDirective(incoming(), docId) &&
+        incoming().sender_uid == request.auth.uid &&
+        isCreatedNow(incoming()) && (
+          isTopExecutive() ||
+          currentUserData().scope == 'council_chair' ||
+          currentUserData().unit_slug in ['reklam-ve-kampanya', 'ic-istihbarat', 'dis-istihbarat', 'guvenlik-ve-kriz']
+        );
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidDirective(incoming(), docId) &&
+        existing().is_read == 0 &&
+        incoming().is_read == 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['is_read', 'read_at', 'read_by_name']) && (
+          isTopExecutive() ||
+          (existing().target_type == 'council' && existing().target_council_id == currentUserData().council_id) ||
+          (existing().target_type == 'unit' && existing().target_unit_id == currentUserData().unit_id)
+        );
+      allow delete: if false;
+    }
+
+    match /correspondence/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().sender_uid == request.auth.uid ||
+        existing().recipient_council_id == currentUserData().council_id
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().sender_uid == request.auth.uid ||
+        existing().recipient_council_id == currentUserData().council_id
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidCorrespondence(incoming(), docId) &&
+        incoming().sender_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidCorrespondence(incoming(), docId) &&
+        existing().is_read == 0 &&
+        incoming().is_read == 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['is_read', 'read_at']) &&
+        (isTopExecutive() || isCouncilChairOf(existing().recipient_council_id));
+      allow delete: if false;
+    }
+
+    match /notifications/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && existing().user_uid == request.auth.uid;
+      allow list: if isActiveUser() && existing().user_uid == request.auth.uid;
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidNotification(incoming(), docId) &&
+        exists(userDocPath(incoming().user_uid)) &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidNotification(incoming(), docId) &&
+        existing().user_uid == request.auth.uid &&
+        incoming().user_uid == existing().user_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['is_read']);
+      allow delete: if false;
+    }
+
+    match /tasks/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().assignee_uid == request.auth.uid ||
+        existing().created_by_uid == request.auth.uid ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().assignee_uid == request.auth.uid ||
+        existing().created_by_uid == request.auth.uid ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidTask(incoming(), docId) &&
+        incoming().created_by_uid == request.auth.uid &&
+        exists(userDocPath(incoming().assignee_uid)) &&
+        (isTopExecutive() || currentUserData().scope == 'council_chair') &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidTask(incoming(), docId) &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at && (
+          // Tier 1: Top exec, task creator, or council chair can modify details & status
+          ((isTopExecutive() || existing().created_by_uid == request.auth.uid || isCouncilChairOf(existing().council_id)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'due_date', 'status'])) ||
+          // Tier 2: Assignee can ONLY update status
+          (existing().assignee_uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if false;
+    }
+
+    match /archive_documents/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().visibility == 'all' ||
+        (existing().visibility == 'council' && ('council_id' in existing()) && existing().council_id == currentUserData().council_id) ||
+        (existing().visibility == 'unit' && ('unit_id' in existing()) && existing().unit_id == currentUserData().unit_id) ||
+        existing().uploader_uid == request.auth.uid
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().visibility == 'all' ||
+        (existing().visibility == 'council' && ('council_id' in existing()) && existing().council_id == currentUserData().council_id) ||
+        (existing().visibility == 'unit' && ('unit_id' in existing()) && existing().unit_id == currentUserData().unit_id) ||
+        existing().uploader_uid == request.auth.uid
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidArchiveDoc(incoming(), docId) &&
+        incoming().uploader_uid == request.auth.uid &&
+        incoming().is_archived == 0 &&
+        isCreatedNow(incoming());
+      allow update: if isValidId(docId) && isActiveUser() &&
+        isValidArchiveDoc(incoming(), docId) &&
+        existing().is_archived == 0 &&
+        incoming().is_archived == 1 &&
+        incoming().uploader_uid == existing().uploader_uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+        (isTopExecutive() || existing().uploader_uid == request.auth.uid);
+      allow delete: if false;
+    }
+
+    // Immutable audit trail: append-only by active users, readable only by High Council & Top Exec
+    match /high_council_logs/{docId} {
+      allow get: if isValidId(docId) && isFullViewer();
+      allow list: if isFullViewer();
+      allow create: if isValidId(docId) && isSignedIn() && (isActiveUser() || isBootstrappedOwnerEmail()) &&
+        isValidHighCouncilLog(incoming(), docId) &&
+        incoming().actor_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    // Immutable security log: append-only, readable only by High Council & Top Exec
+    match /security_events/{docId} {
+      allow get: if isValidId(docId) && isFullViewer();
+      allow list: if isFullViewer();
+      allow create: if isValidId(docId) && isSignedIn() &&
+        isValidSecurityEvent(incoming(), docId) &&
+        incoming().user_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

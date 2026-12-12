@@ -11,7 +11,32 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { apiFetch, formatCurrency } from '../lib/api';
+import {
+  adjustInventoryItem,
+  createAuditMinute,
+  createAuditReport,
+  createDevelopment,
+  createFinancialEntry,
+  createIntelligenceReport,
+  createInventoryItem,
+  createMarketingGoal,
+  createMarketingStrategy,
+  createSale,
+  formatCurrency,
+  listAuditReports,
+  listDevelopments,
+  listFinancialEntries,
+  listIntelligenceReports,
+  listInventory,
+  listMarketingData,
+  listSales,
+  publishEmergencyBroadcast,
+  replyAuditReport,
+  reviseFinancialEntry,
+  sendCorrespondence,
+  updateMarketingGoal,
+  updateSaleShipping,
+} from '../lib/portalStore';
 import type {
   AuditReport,
   Council,
@@ -119,8 +144,8 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const [auditBody, setAuditBody] = useState('');
   const [auditAttachments, setAuditAttachments] = useState<FileAttachment[]>([]);
   const [activeReportModal, setActiveReportModal] = useState<AuditReport | null>(null);
-  const [replyTexts, setReplyTexts] = useState<Record<number, string>>({});
-  const [minuteReportId, setMinuteReportId] = useState<number | null>(null);
+  const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
+  const [minuteReportId, setMinuteReportId] = useState<string | null>(null);
   const [minuteTitle, setMinuteTitle] = useState('');
   const [minuteDate, setMinuteDate] = useState(todayStr);
   const [minuteBody, setMinuteBody] = useState('');
@@ -205,36 +230,33 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const loadAll = useCallback(async () => {
     try {
       if (['advisory', 'academy', 'library', 'deck', 'store', 'marketing'].includes(panelType)) {
-        const d = await apiFetch<{ developments: DevelopmentRecord[] }>(
-          `/api/developments?unit_id=${unit.id}`
-        );
-        setDevelopments(d.developments);
+        const devs = await listDevelopments(currentUser, { unitId: unit.id });
+        setDevelopments(devs);
       }
       if (['advisory', 'academy', 'library', 'deck', 'store'].includes(panelType)) {
-        const s = await apiFetch<{ sales: SaleRecord[] }>(`/api/sales?unit_id=${unit.id}`);
-        setSales(s.sales);
+        const sList = await listSales(currentUser, unit.id);
+        setSales(sList);
       }
       if (panelType === 'store') {
-        const inv = await apiFetch<{ items: InventoryItem[]; history: InventoryHistoryEntry[] }>(
-          `/api/inventory?unit_id=${unit.id}`
-        );
+        const inv = await listInventory(currentUser, unit.id);
         setInventory(inv.items);
         setInvHistory(inv.history);
       }
       if (panelType === 'audit' || panelType === 'executive_minutes') {
-        const ar = await apiFetch<{ reports: AuditReport[] }>('/api/audit-reports');
-        setAuditReports(ar.reports);
+        const reps = await listAuditReports(currentUser);
+        setAuditReports(reps);
       }
       if (panelType === 'marketing') {
-        const mkt = await apiFetch<{ goals: MarketingGoal[]; strategies: MarketingStrategy[] }>(
-          '/api/marketing/data'
-        );
+        const mkt = await listMarketingData(currentUser, unit.id, unit.council_id);
         setGoals(mkt.goals);
         setStrategies(mkt.strategies);
       }
       if (panelType === 'budget') {
-        const fin = await apiFetch<{ entries: FinancialEntry[]; periods: string[] }>(
-          `/api/finance/entries?period_month=${encodeURIComponent(selectedPeriod)}`
+        const fin = await listFinancialEntries(
+          currentUser,
+          unit.id,
+          unit.council_id,
+          selectedPeriod
         );
         setFinanceEntries(fin.entries);
         const mergedPeriods = [...new Set([currentMonth, selectedPeriod, ...fin.periods])].sort(
@@ -243,15 +265,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         setFinancePeriods(mergedPeriods);
       }
       if (['intel_internal', 'intel_external', 'crisis'].includes(panelType)) {
-        const ir = await apiFetch<{ reports: IntelligenceReport[] }>(
-          `/api/intelligence/reports?unit_id=${unit.id}`
-        );
-        setIntelReports(ir.reports);
+        const ir = await listIntelligenceReports(currentUser, { unitId: unit.id });
+        setIntelReports(ir);
         if (panelType === 'crisis') {
-          const inbox = await apiFetch<{ reports: IntelligenceReport[] }>(
-            `/api/intelligence/reports?inbox=crisis`
-          );
-          setCrisisInbox(inbox.reports);
+          const inbox = await listIntelligenceReports(currentUser, { inbox: 'crisis' });
+          setCrisisInbox(inbox);
         }
       }
     } catch (err) {
@@ -260,7 +278,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         text: err instanceof Error ? err.message : 'Veriler yüklenemedi.',
       });
     }
-  }, [unit.id, panelType, selectedPeriod, currentMonth]);
+  }, [currentUser, unit.id, unit.council_id, panelType, selectedPeriod, currentMonth]);
 
   useEffect(() => {
     loadAll();
@@ -280,16 +298,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/developments', {
-        method: 'POST',
-        body: JSON.stringify({
-          unit_id: unit.id,
-          title: devTitle,
-          description: devDesc,
-          body_text: devBody,
-          event_date: devDate,
-          attachment_ids: devAttachments.map((a) => a.id),
-        }),
+      await createDevelopment(currentUser, unit, {
+        title: devTitle,
+        description: devDesc,
+        body_text: devBody,
+        event_date: devDate,
+        attachment_ids: devAttachments.map((a) => a.id),
       });
       setDevTitle('');
       setDevDesc('');
@@ -306,18 +320,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/inventory', {
-        method: 'POST',
-        body: JSON.stringify({
-          unit_id: unit.id,
-          product_name: prodName,
-          category: prodCategory,
-          stock_quantity: prodQty,
-          unit_price: prodPrice,
-          entry_date: prodDate,
-          description: prodDesc,
-          attachment_ids: prodAttachments.map((a) => a.id),
-        }),
+      await createInventoryItem(currentUser, unit, {
+        product_name: prodName,
+        category: prodCategory,
+        stock_quantity: prodQty,
+        unit_price: prodPrice,
+        entry_date: prodDate,
+        description: prodDesc,
+        attachment_ids: prodAttachments.map((a) => a.id),
       });
       setProdName('');
       setProdCategory('');
@@ -336,28 +346,27 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/sales', {
-        method: 'POST',
-        body: JSON.stringify({
-          unit_id: unit.id,
-          inventory_id: selectedInvId ? Number(selectedInvId) : null,
-          item_name: saleItemName,
-          quantity: saleQty,
-          customer_name: saleCustomer,
-          customer_info: saleCustomerInfo,
-          listed_price: saleListedPrice || saleAmount,
-          amount_received: saleAmount,
-          sale_date: saleDate,
-          appointment_date: saleAppDate || null,
-          description: saleDesc,
-          product_type: panelType === 'store' ? saleProductType : 'hizmet',
-          ship_due_date: shipDueDate || null,
-          shipping_status: shipStatus,
-          is_shipped: isShipped,
-          shipped_at: shippedAt || null,
-          tracking_number: trackingNo || null,
-          attachment_ids: saleAttachments.map((a) => a.id),
-        }),
+      const matchedItem = selectedInvId
+        ? inventory.find((item) => item.id === selectedInvId) || null
+        : null;
+      await createSale(currentUser, unit, {
+        inventory_item: matchedItem,
+        item_name: saleItemName,
+        quantity: saleQty,
+        customer_name: saleCustomer,
+        customer_info: saleCustomerInfo,
+        listed_price: saleListedPrice || saleAmount,
+        amount_received: saleAmount,
+        sale_date: saleDate,
+        appointment_date: saleAppDate || '',
+        description: saleDesc,
+        product_type: panelType === 'store' ? saleProductType : 'hizmet',
+        ship_due_date: shipDueDate || '',
+        shipping_status: shipStatus,
+        is_shipped: isShipped,
+        shipped_at: shippedAt || '',
+        tracking_number: trackingNo || '',
+        attachment_ids: saleAttachments.map((a) => a.id),
       });
       setSelectedInvId('');
       setSaleItemName('');
@@ -381,20 +390,17 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   };
 
   const handleUpdateShipping = async (
-    saleId: number,
+    sale: SaleRecord,
     nextStatus: ShippingStatus,
     checkedShipped: boolean,
     tracking?: string | null
   ) => {
     setNotice(null);
     try {
-      await apiFetch(`/api/sales/${saleId}/shipping`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          shipping_status: nextStatus,
-          is_shipped: checkedShipped,
-          tracking_number: tracking,
-        }),
+      await updateSaleShipping(currentUser, sale, {
+        shipping_status: nextStatus,
+        is_shipped: checkedShipped,
+        tracking_number: tracking || undefined,
       });
       await loadAll();
       showSuccess('Sipariş kargo durumu güncellendi.');
@@ -407,15 +413,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/audit-reports', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: auditTitle,
-          report_date: auditDate,
-          description: auditDesc,
-          body_text: auditBody,
-          attachment_ids: auditAttachments.map((a) => a.id),
-        }),
+      await createAuditReport(currentUser, unit, {
+        title: auditTitle,
+        report_date: auditDate,
+        description: auditDesc,
+        body_text: auditBody,
+        attachment_ids: auditAttachments.map((a) => a.id),
       });
       setAuditTitle('');
       setAuditDesc('');
@@ -428,16 +431,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     }
   };
 
-  const handleReplyAuditReport = async (reportId: number) => {
-    const text = (replyTexts[reportId] || '').trim();
+  const handleReplyAuditReport = async (report: AuditReport) => {
+    const text = (replyTexts[report.id] || '').trim();
     if (!text) return;
     setNotice(null);
     try {
-      await apiFetch(`/api/audit-reports/${reportId}/reply`, {
-        method: 'POST',
-        body: JSON.stringify({ reply_text: text }),
-      });
-      setReplyTexts((prev) => ({ ...prev, [reportId]: '' }));
+      await replyAuditReport(currentUser, report, text);
+      setReplyTexts((prev) => ({ ...prev, [report.id]: '' }));
       await loadAll();
       showSuccess('Rapora yanıt gönderildi.');
     } catch (err) {
@@ -448,17 +448,15 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const handleCreateMinute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!minuteReportId) return;
+    const targetReport = auditReports.find((r) => r.id === minuteReportId);
+    if (!targetReport) return;
     setNotice(null);
     try {
-      await apiFetch('/api/minutes', {
-        method: 'POST',
-        body: JSON.stringify({
-          report_id: minuteReportId,
-          title: minuteTitle,
-          minute_date: minuteDate,
-          body_text: minuteBody,
-          attachment_ids: minuteAttachments.map((a) => a.id),
-        }),
+      await createAuditMinute(currentUser, unit, targetReport, {
+        title: minuteTitle,
+        minute_date: minuteDate,
+        body_text: minuteBody,
+        attachment_ids: minuteAttachments.map((a) => a.id),
       });
       setMinuteReportId(null);
       setMinuteTitle('');
@@ -475,15 +473,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/marketing/goals', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: goalTitle,
-          description: goalDesc,
-          target_date: goalDate,
-          status: goalStatus,
-          completion_rate: goalRate,
-        }),
+      await createMarketingGoal(currentUser, unit, {
+        title: goalTitle,
+        description: goalDesc,
+        target_date: goalDate,
+        status: goalStatus,
+        completion_rate: goalRate,
       });
       setGoalTitle('');
       setGoalDesc('');
@@ -499,14 +494,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/marketing/strategies', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: stratTitle,
-          description: stratDesc,
-          campaign_date: stratDate,
-          attachment_ids: stratAttachments.map((a) => a.id),
-        }),
+      await createMarketingStrategy(currentUser, unit, {
+        title: stratTitle,
+        description: stratDesc,
+        campaign_date: stratDate,
+        attachment_ids: stratAttachments.map((a) => a.id),
       });
       setStratTitle('');
       setStratDesc('');
@@ -525,31 +517,28 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       const payload =
         type === 'gelir'
           ? {
-              entry_type: 'gelir',
+              entry_type: 'gelir' as const,
               source_or_place: incSource,
               category: 'Gelir',
               description: incDesc,
               amount: incAmount,
               entry_date: incDate,
-              related_council_id: incCouncilId ? Number(incCouncilId) : null,
-              related_unit_id: incUnitId ? Number(incUnitId) : null,
+              related_council_id: incCouncilId || '',
+              related_unit_id: incUnitId || '',
               attachment_ids: incAttachments.map((a) => a.id),
             }
           : {
-              entry_type: 'gider',
+              entry_type: 'gider' as const,
               source_or_place: expPlace,
               category: expCategory,
               description: expDesc,
               amount: expAmount,
               entry_date: expDate,
-              related_council_id: expCouncilId ? Number(expCouncilId) : null,
-              related_unit_id: expUnitId ? Number(expUnitId) : null,
+              related_council_id: expCouncilId || '',
+              related_unit_id: expUnitId || '',
               attachment_ids: expAttachments.map((a) => a.id),
             };
-      await apiFetch('/api/finance/entries', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      await createFinancialEntry(currentUser, unit, councils, units, payload);
       if (type === 'gelir') {
         setIncSource('');
         setIncDesc('');
@@ -576,15 +565,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     if (!editingEntry) return;
     setNotice(null);
     try {
-      await apiFetch(`/api/finance/entries/${editingEntry.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          source_or_place: editSource,
-          category: editCategory,
-          description: editDesc,
-          amount: editAmount,
-          reason: editReason,
-        }),
+      await reviseFinancialEntry(currentUser, editingEntry, {
+        source_or_place: editSource,
+        category: editCategory,
+        description: editDesc,
+        amount: editAmount,
+        reason: editReason,
       });
       setEditingEntry(null);
       await loadAll();
@@ -598,17 +584,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/intelligence/reports', {
-        method: 'POST',
-        body: JSON.stringify({
-          source_unit_id: unit.id,
-          title: intelTitle,
-          report_date: intelDate,
-          body_text: intelBody,
-          sent_to_crisis_unit: sendToCrisis,
-          sent_to_council_chair: sendToChair,
-          attachment_ids: intelAttachments.map((a) => a.id),
-        }),
+      await createIntelligenceReport(currentUser, unit, {
+        title: intelTitle,
+        report_date: intelDate,
+        body_text: intelBody,
+        sent_to_crisis_unit: sendToCrisis,
+        sent_to_council_chair: sendToChair,
+        attachment_ids: intelAttachments.map((a) => a.id),
       });
       setIntelTitle('');
       setIntelBody('');
@@ -626,13 +608,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/emergencies', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: emTitle,
-          body_text: emBody,
-          attachment_ids: emAttachments.map((a) => a.id),
-        }),
+      await publishEmergencyBroadcast(currentUser, {
+        title: emTitle,
+        body_text: emBody,
+        attachment_ids: emAttachments.map((a) => a.id),
       });
       setEmTitle('');
       setEmBody('');
@@ -647,14 +626,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     e.preventDefault();
     setNotice(null);
     try {
-      await apiFetch('/api/correspondence', {
-        method: 'POST',
-        body: JSON.stringify({
-          recipient_council_id: unit.council_id,
-          title: chairMsgTitle,
-          body_text: chairMsgBody,
-          attachment_ids: chairMsgAttachments.map((a) => a.id),
-        }),
+      await sendCorrespondence(currentUser, councils, {
+        recipient_council_id: unit.council_id,
+        title: chairMsgTitle,
+        body_text: chairMsgBody,
+        attachment_ids: chairMsgAttachments.map((a) => a.id),
       });
       setChairMsgTitle('');
       setChairMsgBody('');
@@ -870,6 +846,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <AttachmentUploader
                 attachments={devAttachments}
                 onChange={setDevAttachments}
+                currentUser={currentUser}
                 category="gelisme"
                 unitId={unit.id}
                 councilId={unit.council_id}
@@ -1174,6 +1151,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <AttachmentUploader
                 attachments={saleAttachments}
                 onChange={setSaleAttachments}
+                currentUser={currentUser}
                 category="satis"
                 unitId={unit.id}
                 councilId={unit.council_id}
@@ -1259,7 +1237,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                             value={s.shipping_status || 'Yeni sipariş'}
                             onChange={(e) =>
                               handleUpdateShipping(
-                                s.id,
+                                s,
                                 e.target.value as ShippingStatus,
                                 e.target.value === 'Kargoya verildi' ||
                                   e.target.value === 'Tamamlandı',
@@ -1278,7 +1256,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                handleUpdateShipping(s.id, 'Tamamlandı', true, s.tracking_number)
+                                handleUpdateShipping(s, 'Tamamlandı', true, s.tracking_number)
                               }
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
                             >
@@ -1378,8 +1356,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 <AttachmentUploader
                   attachments={prodAttachments}
                   onChange={setProdAttachments}
+                  currentUser={currentUser}
                   category="stok"
                   unitId={unit.id}
+                  councilId={unit.council_id}
                 />
                 <button
                   type="submit"
@@ -1433,11 +1413,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await apiFetch(`/api/inventory/${item.id}/adjust`, {
-                                      method: 'PATCH',
-                                      body: JSON.stringify({ delta: 1, reason: 'Manuel +1 ekleme' }),
-                                    });
-                                    loadAll();
+                                    try {
+                                      await adjustInventoryItem(currentUser, item, 1, 'Manuel +1 ekleme');
+                                      await loadAll();
+                                      onDataChanged?.();
+                                    } catch (err) {
+                                      showError(err);
+                                    }
                                   }}
                                   className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-[#C8A45D] cursor-pointer"
                                 >
@@ -1446,11 +1428,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await apiFetch(`/api/inventory/${item.id}/adjust`, {
-                                      method: 'PATCH',
-                                      body: JSON.stringify({ delta: -1, reason: 'Manuel -1 düşüm' }),
-                                    });
-                                    loadAll();
+                                    try {
+                                      await adjustInventoryItem(currentUser, item, -1, 'Manuel -1 düşüm');
+                                      await loadAll();
+                                      onDataChanged?.();
+                                    } catch (err) {
+                                      showError(err);
+                                    }
                                   }}
                                   className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-rose-400 cursor-pointer"
                                 >
@@ -1553,6 +1537,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <AttachmentUploader
                 attachments={auditAttachments}
                 onChange={setAuditAttachments}
+                currentUser={currentUser}
                 category="denetim"
                 unitId={unit.id}
                 councilId={unit.council_id}
@@ -1621,6 +1606,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <AttachmentUploader
                 attachments={minuteAttachments}
                 onChange={setMinuteAttachments}
+                currentUser={currentUser}
                 category="tutanak"
                 unitId={unit.id}
                 councilId={unit.council_id}
@@ -1730,7 +1716,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => handleReplyAuditReport(rep.id)}
+                      onClick={() => handleReplyAuditReport(rep)}
                       className="px-4 py-2 text-xs font-medium rounded-lg border border-[#342931] bg-[#161218] text-[#F3EFE8] hover:border-[#C8A45D] cursor-pointer whitespace-nowrap"
                     >
                       Rapora Yanıt Ver
@@ -1888,14 +1874,16 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await apiFetch(`/api/marketing/goals/${g.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({
+                          try {
+                            await updateMarketingGoal(currentUser, g.id, {
                               status: 'Tamamlandı',
                               completion_rate: 100,
-                            }),
-                          });
-                          loadAll();
+                            });
+                            await loadAll();
+                            onDataChanged?.();
+                          } catch (err) {
+                            showError(err);
+                          }
                         }}
                         className="text-[11px] text-[#C8A45D] hover:underline cursor-pointer"
                       >
@@ -1941,8 +1929,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 <AttachmentUploader
                   attachments={stratAttachments}
                   onChange={setStratAttachments}
+                  currentUser={currentUser}
                   category="strateji"
                   unitId={unit.id}
+                  councilId={unit.council_id}
                 />
                 <button
                   type="submit"
@@ -2087,8 +2077,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 <AttachmentUploader
                   attachments={incAttachments}
                   onChange={setIncAttachments}
+                  currentUser={currentUser}
                   category="gelir"
                   unitId={unit.id}
+                  councilId={unit.council_id}
                 />
                 <button
                   type="submit"
@@ -2180,8 +2172,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 <AttachmentUploader
                   attachments={expAttachments}
                   onChange={setExpAttachments}
+                  currentUser={currentUser}
                   category="gider"
                   unitId={unit.id}
+                  councilId={unit.council_id}
                   label="Fatura, Dekont veya Fotoğraf"
                 />
                 <button
@@ -2432,6 +2426,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <AttachmentUploader
                 attachments={intelAttachments}
                 onChange={setIntelAttachments}
+                currentUser={currentUser}
                 category="istihbarat"
                 unitId={unit.id}
                 councilId={unit.council_id}
@@ -2538,6 +2533,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           <AttachmentUploader
             attachments={emAttachments}
             onChange={setEmAttachments}
+            currentUser={currentUser}
             category="acil"
             visibility="all"
           />
@@ -2553,7 +2549,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
       {/* TAB: DIRECTIVES */}
       {activeTab === 'directives' && (
-        <DirectiveComposer councils={councils} units={units} onSent={onDataChanged} />
+        <DirectiveComposer
+          currentUser={currentUser}
+          councils={councils}
+          units={units}
+          onSent={onDataChanged}
+        />
       )}
 
       {/* TAB: UNIT TO CHAIR NOTE */}
@@ -2587,6 +2588,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           <AttachmentUploader
             attachments={chairMsgAttachments}
             onChange={setChairMsgAttachments}
+            currentUser={currentUser}
             category="yazisma"
             visibility="council"
             councilId={unit.council_id}
