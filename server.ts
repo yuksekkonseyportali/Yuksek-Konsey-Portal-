@@ -340,24 +340,6 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
-  const activeSession = db
-    .prepare(`SELECT id, last_seen_at FROM sessions WHERE user_id = ? AND is_active = 1`)
-    .get(Number(row.id)) as { id: number; last_seen_at: string } | undefined;
-
-  if (activeSession) {
-    recordSecurityEvent(
-      'ESZAMANLI_OTURUM_ENGELLENDI',
-      `Aynı hesapla ikinci oturum girişi engellendi: ${cleanUser}`,
-      { id: Number(row.id), username: cleanUser },
-      String(req.ip || '')
-    );
-    res.status(409).json({
-      error:
-        'Bu hesapta şu anda aktif bir oturum bulunmaktadır. Güvenlik politikası gereği aynı hesapla birden fazla kişinin eşzamanlı giriş yapması engellenmiştir.',
-    });
-    return;
-  }
-
   const rawToken = generateSessionToken();
   const tokenHash = hashToken(rawToken);
   db.prepare(
@@ -1022,6 +1004,11 @@ app.post(
     }
     const targetId = Number(req.params.id);
     db.prepare(`UPDATE sessions SET is_active = 0 WHERE user_id = ?`).run(targetId);
+    for (const [client, wsUser] of wsClients) {
+      if (wsUser.id === targetId && client.readyState === WebSocket.OPEN) {
+        client.close(4001, 'Session terminated');
+      }
+    }
     const target = getUserById(targetId);
     recordHighCouncilLog({
       actor,

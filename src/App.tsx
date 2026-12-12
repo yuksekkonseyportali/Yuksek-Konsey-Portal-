@@ -163,6 +163,24 @@ export default function App() {
     };
   }, [token, loadStructureAndDashboard]);
 
+  // Immediately close this tab's server session when the tab/browser is closed or refreshed
+  useEffect(() => {
+    if (!token) return;
+    const handlePageHide = () => {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true,
+      }).catch(() => {
+        // ignore
+      });
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [token]);
+
   const handleAuthenticated = (loggedUser: PortalUser, rawToken: string) => {
     setAuthToken(rawToken);
     setToken(rawToken);
@@ -181,16 +199,23 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
+  const handleLogout = () => {
+    const activeToken = token;
+    wsRef.current?.close();
+    wsRef.current = null;
     setAuthToken(null);
     setToken(null);
     setUser(null);
     setDashboard(null);
+    if (activeToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+        keepalive: true,
+      }).catch(() => {
+        // ignore
+      });
+    }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
