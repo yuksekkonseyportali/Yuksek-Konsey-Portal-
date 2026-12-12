@@ -227,12 +227,9 @@ const upload = multer({
 
 app.get('/api/auth/bootstrap-status', (_req, res) => {
   const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number };
-  const hasEnvPasscode = Boolean(
-    process.env.ADMIN_INITIAL_PASSCODE && process.env.ADMIN_INITIAL_PASSCODE.trim().length > 0
-  );
   res.json({
     needsBootstrap: countRow.cnt === 0,
-    hasEnvPasscode,
+    hasEnvPasscode: false,
   });
 });
 
@@ -243,20 +240,11 @@ app.post('/api/auth/bootstrap', (req, res) => {
     return;
   }
 
-  const { username, full_name, password, env_passcode } = req.body as {
+  const { username, full_name, password } = req.body as {
     username?: string;
     full_name?: string;
     password?: string;
-    env_passcode?: string;
   };
-
-  const configuredEnv = process.env.ADMIN_INITIAL_PASSCODE?.trim();
-  if (configuredEnv) {
-    if (!env_passcode || env_passcode !== configuredEnv) {
-      res.status(403).json({ error: 'Ortam kurulum şifresi (ADMIN_INITIAL_PASSCODE) doğrulanamadı.' });
-      return;
-    }
-  }
 
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanName = String(full_name || '').trim();

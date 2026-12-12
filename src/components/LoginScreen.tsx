@@ -9,7 +9,6 @@ interface LoginScreenProps {
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => {
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
-  const [hasEnvPasscode, setHasEnvPasscode] = useState(false);
   const [checking, setChecking] = useState(true);
   const [mode, setMode] = useState<'login' | 'forgot' | 'bootstrap'>('login');
 
@@ -19,7 +18,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
   // Bootstrap fields
   const [fullName, setFullName] = useState('');
-  const [envPasscode, setEnvPasscode] = useState('');
 
   // Forgot password fields
   const [forgotUsername, setForgotUsername] = useState('');
@@ -31,11 +29,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
   useEffect(() => {
     let active = true;
-    apiFetch<{ needsBootstrap: boolean; hasEnvPasscode: boolean }>('/api/auth/bootstrap-status')
+    apiFetch<{ needsBootstrap: boolean }>('/api/auth/bootstrap-status')
       .then((res) => {
         if (!active) return;
         setNeedsBootstrap(res.needsBootstrap);
-        setHasEnvPasscode(res.hasEnvPasscode);
         setMode(res.needsBootstrap ? 'bootstrap' : 'login');
       })
       .catch(() => {
@@ -79,7 +76,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           username,
           full_name: fullName,
           password,
-          env_passcode: hasEnvPasscode ? envPasscode : undefined,
         }),
       });
       setAuthToken(res.token);
@@ -155,22 +151,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               <span className="text-[#F8F3EA] font-medium">Cadıların Kraliçesi</span> ana yönetici
               hesabını oluşturun.
             </div>
-
-            {hasEnvPasscode && (
-              <div>
-                <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
-                  Ortam Kurulum Şifresi
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={envPasscode}
-                  onChange={(e) => setEnvPasscode(e.target.value)}
-                  placeholder="ADMIN_INITIAL_PASSCODE"
-                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
-                />
-              </div>
-            )}
 
             <div>
               <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">Ad Soyad</label>
