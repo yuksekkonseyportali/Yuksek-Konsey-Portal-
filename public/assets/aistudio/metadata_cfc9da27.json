@@ -1,0 +1,8 @@
+{
+  "name": "THE WITCHES COMMUNITY PORTAL",
+  "description": "The Witches Community Kurumsal Yönetim ve Yetkili Portalı — Kurullar, birimler, denetim, ticaret, bütçe, istihbarat ve Yüksek Konsey dijital merkezi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

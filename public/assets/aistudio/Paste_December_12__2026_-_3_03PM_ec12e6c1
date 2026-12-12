@@ -1,0 +1,959 @@
+# THE WITCHES COMMUNITY
+# KURUMSAL YÖNETİM VE YETKİLİ PORTALI
+## Kapsamlı Yazılım ve Uygulama Oluşturma Talimatı
+
+The Witches Community topluluğunun bütün idari, ticari, eğitimsel, denetimsel ve kurumsal faaliyetlerinin tek merkezden yürütülebileceği, tamamen topluluğumuza özel bir dijital yönetim portalı oluştur.
+
+Bu sistem yalnızca bir internet sitesi veya görsel bir yönetim paneli olmayacak. Gerçek kullanıcı hesapları, güvenli giriş sistemi, veritabanı, dosya yükleme, raporlama, bildirim, görev takibi, yetkilendirme ve dijital arşiv özelliklerine sahip, tamamen çalışan bir kurumsal yönetim sistemi olacak.
+
+Uygulamanın adı **THE WITCHES COMMUNITY PORTAL** olsun.
+
+Bütün sistem Türkçe dilinde çalışsın. Kurul ve birim isimleri aşağıda yazıldığı şekilde korunsun.
+
+---
+
+# 1. GİRİŞ EKRANI VE KULLANICI SİSTEMİ
+
+Uygulama açıldığında ilk olarak özel bir giriş ekranı görüntülensin.
+
+Giriş ekranında:
+- The Witches Community logosu.
+- Kullanıcı adı alanı.
+- Şifre alanı.
+- Giriş yap butonu.
+- Şifremi unuttum seçeneği.
+
+bulunsun.
+
+Her yetkilinin kendisine özel kullanıcı adı ve şifresi olsun. Kullanıcılar bu bilgilerle kendi hesaplarına giriş yapsın.
+
+Kullanıcıların kayıt işlemleri herkese açık olmasın. Yalnızca yetkili yönetim hesapları yeni kullanıcı oluşturabilsin.
+
+Yönetici panelinde şu özellikler bulunsun:
+
+- Yeni yetkili ekle.
+- Kullanıcı adı oluştur.
+- Geçici şifre belirle veya güvenli şifre oluştur.
+- Kullanıcıya kurul ata.
+- Kullanıcıya birim ata.
+- Kullanıcıya görev ve unvan ata.
+- Kullanıcı hesabını aktif veya pasif yap.
+- Kullanıcının yetkilerini düzenle.
+- Şifre sıfırlama işlemi yap.
+- Kullanıcı hesabını arşivle.
+
+Her kullanıcıya ayrı bir hesap tanımlansın. Birden fazla kişinin aynı hesapla giriş yapması engellensin.
+
+Şifreler hiçbir zaman açık metin olarak veritabanında saklanmasın. Güvenli kimlik doğrulama sistemi kullanılsın.
+
+Kullanıcı sayısına sabit bir sınır koyma. Yeni yetkililer, yeni birimler ve yeni kurullar eklenebilmesine uygun, genişletilebilir bir sistem oluştur.
+
+# 2. KURUMSAL HİYERARŞİ VE ROLLER
+
+Sistemde kurul, birim ve yönetim kademeleri birbirinden ayrılmış olsun.
+
+Aşağıdaki bütün unvanlar ayrı kullanıcı rolleri olarak tanımlansın.
+
+## A. Üst düzey yetkiler
+
+Aşağıdaki üç rol bütün sistem üzerinde tam erişime sahip olsun:
+
+1. Cadıların Kraliçesi
+2. Prens
+3. Prenses
+
+Bu üç rol:
+- Bütün kurulları görüntüleyebilsin.
+- Bütün birimleri görüntüleyebilsin.
+- Bütün raporları inceleyebilsin.
+- Bütün dosyalara erişebilsin.
+- Bütün faaliyetleri takip edebilsin.
+- Bütün kullanıcılara ve kurul başkanlarına yazı gönderebilsin.
+- Bütün kurullara ve birimlere talimat gönderebilsin.
+- Yüksek Konsey kayıtlarını inceleyebilsin.
+- Kullanıcı ve yetki yönetimi yapabilsin.
+
+Bu rollerin hiçbir kurul veya birim kısıtlaması bulunmasın.
+
+## B. Kurul başkanlığı rolleri
+
+Aşağıdaki beş kurul için ayrı kurul başkanlığı rolleri oluştur:
+
+1. Danışmanlık ve Rehberlik Kurulu Başkanı
+2. Yüksek İdare Kurulu Başkanı
+3. Bilgi ve Eğitim Kurulu Başkanı
+4. Ticari Faaliyetler ve Üretim Kurulu Başkanı
+5. Koruma ve İstihbarat Kurulu Başkanı
+
+Her kurul başkanı yalnızca kendi kuruluna bağlı birimlerin bütün faaliyetlerini, raporlarını, gelişmelerini, satışlarını ve yazışmalarını görüntüleyebilsin.
+
+Kurul başkanları birbirlerinin kurullarındaki özel raporlara doğrudan erişemesin. Ancak birbirlerine yazı ve fotoğraf gönderebilsinler.
+
+## C. Birim başkanlığı rolleri
+
+Aşağıdaki birimlerin her biri için ayrı bir birim başkanlığı rolü oluştur.
+
+Her birim başkanı kendi biriminin kayıtlarını oluşturabilsin, düzenleyebilsin ve görüntüleyebilsin.
+
+Birim başkanları kendi kurul başkanlarına yazı ve fotoğraf gönderebilsin.
+
+Birimin özel kayıtlarına başka bir kurulun veya birimin başkanları erişemesin. Yetki verilen üst yönetim rolleri ve Yüksek Konsey bu kuralın istisnasıdır.
+
+---
+
+# 3. KURULLAR VE BİRİMLERİN OLUŞTURULMASI
+
+Sistemde aşağıdaki hiyerarşiyi aynen oluştur.
+
+## I. DANIŞMANLIK VE REHBERLİK KURULU
+
+Kurul Başkanı: Danışmanlık ve Rehberlik Kurulu Başkanı
+
+Bu kurula bağlı dört ayrı birim oluştur:
+
+- The Witches Guides
+- The Witches Magic
+- The Witches Esotericism
+- The Witches Astrology
+
+Her birimin kendisine ait ayrı kullanıcı hesabı, birim başkanı rolü ve çalışma paneli olsun.
+
+Danışmanlık ve Rehberlik Kurulu Başkanı dört birimin tamamının bütün faaliyetlerini, satışlarını, müşteri kayıtlarını ve gelişmelerini görüntüleyebilsin.
+
+### The Witches Guides, The Witches Magic, The Witches Esotericism ve The Witches Astrology panelleri
+
+Dört birimin de aynı temel özelliklere sahip, ancak birbirinden bağımsız veri alanları bulunan panelleri olsun.
+
+Her panelde şu bölümler bulunsun:
+
+**1. Gelişme kaydet**
+
+- Başlık.
+- Gelişme açıklaması.
+- Tarih.
+- Fotoğraf ekleme.
+- Metin ekleme.
+- Kaydet butonu.
+
+Kaydedilen gelişmeler ilgili birimin arşivine ve Yüksek Konsey'e aktarılacak kayıtlar bölümüne gönderilsin.
+
+**2. Satış ekle**
+
+Satış kaydı oluşturmak için şu alanlar bulunsun:
+
+- Ürün veya hizmet adı.
+- Müşteri adı.
+- Müşteri bilgileri.
+- Alınan ücret.
+- Satış tarihi.
+- Randevu tarihi.
+- Satış açıklaması.
+- Fotoğraf veya belge ekleme.
+- Kaydet butonu.
+
+Her satış kaydı ilgili birime özel satışlar listesinde saklansın.
+
+Müşteri bilgileri yalnızca ilgili birimin yetkili kullanıcıları, kurul başkanı ve tam erişim yetkisi olan roller tarafından görüntülenebilsin.
+
+---
+
+## II. YÜKSEK İDARE KURULU
+
+Kurul Başkanı: Yüksek İdare Kurulu Başkanı
+
+Bu kurula bağlı iki birim oluştur:
+
+- Denetim Birimi
+- İcra Birimi
+
+Yüksek İdare Kurulu Başkanı her iki birimin bütün faaliyetlerini, raporlarını, tutanaklarını ve yazışmalarını görüntüleyebilsin.
+
+### A. Denetim Birimi
+
+Ayrı bir Denetim Birimi Başkanı rolü oluştur.
+
+Bu kişinin panelinde:
+
+**Denetim Raporu Ekle** bölümü bulunsun.
+
+Bu bölümde:
+- Rapor başlığı.
+- Rapor tarihi.
+- Rapor açıklaması.
+- Metin ekleme alanı.
+- Fotoğraf ekleme alanı.
+- Dosya ekleme alanı.
+- Gönder butonu.
+
+bulunsun.
+
+Denetim Birimi Başkanı rapor oluşturup gönderdiğinde rapor:
+- Denetim Birimi arşivine.
+- İcra Birimi rapor ekranına.
+- Yüksek İdare Kurulu Başkanının paneline.
+- Yüksek Konsey'e aktarılacak kayıtlar bölümüne.
+
+yansısın.
+
+Denetim Birimi Başkanı ayrıca İcra Biriminin hazırladığı tutanakları görüntüleyebilsin.
+
+### B. İcra Birimi
+
+Ayrı bir İcra Birimi Başkanı rolü oluştur.
+
+Bu kişinin panelinde Denetim Biriminin gönderdiği raporları görüntüleyebileceği bir alan olsun.
+
+Her raporun altında şu seçenekler bulunsun:
+
+- Raporu görüntüle.
+- Rapora yanıt ver.
+- Tutanak oluştur.
+
+İcra Birimi Başkanı bir denetim raporunu inceleyerek o rapora özel tutanak hazırlayabilsin.
+
+Tutanak oluşturma ekranında:
+- Tutanak başlığı.
+- Tutanak tarihi.
+- Tutanak metni.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Gönder butonu.
+
+bulunsun.
+
+Hazırlanan tutanak hem Denetim Birimi tarafından hem de Yüksek İdare Kurulu Başkanı tarafından görüntülenebilsin.
+
+Rapor ve tutanaklar birbirleriyle ilişkilendirilsin. Böylece hangi tutanağın hangi rapora karşılık oluşturulduğu anlaşılabilsin.
+
+Bütün işlemler Yüksek Konsey'e aktarılacak kayıtlar bölümüne de kaydedilsin.
+
+---
+
+## III. BİLGİ VE EĞİTİM KURULU
+
+Kurul Başkanı: Bilgi ve Eğitim Kurulu Başkanı
+
+Bu kurula bağlı üç birim oluştur:
+
+- The Witches Academy
+- The Witches Library
+- The Witches Deck
+
+Üç birim için ayrı birim başkanı rolleri oluştur.
+
+Bilgi ve Eğitim Kurulu Başkanı üç birimin de bütün faaliyetlerini, gelişmelerini ve satış kayıtlarını görüntüleyebilsin.
+
+### A. The Witches Academy
+
+The Witches Academy Birim Başkanı rolü oluştur.
+
+Panelde şu bölümler bulunsun:
+
+**Gelişme Ekle**
+
+- Gelişme başlığı.
+- Gelişme metni.
+- Eğitim veya çalışma açıklaması.
+- Tarih.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Kaydet butonu.
+
+Örneğin yeni bir eğitim hazırlanması, yeni bir eğitim programının yayınlanması veya tamamlanan çalışmalar burada kaydedilebilsin.
+
+**Satış Kaydet**
+
+- Ürün veya eğitim adı.
+- Satış tarihi.
+- Satın alan kişinin adı.
+- Alınan ücret.
+- Açıklama.
+- Fotoğraf ekleme.
+- Kaydet butonu.
+
+Ayrıca ana panelde bu ay oluşturulan eğitim sayısı ve kayıtlı satışlar gibi istatistikler görüntülensin.
+
+### B. The Witches Library
+
+The Witches Library Birim Başkanı rolü oluştur.
+
+Panelde:
+
+**Gelişmeleri Kaydet**
+- Başlık.
+- Gelişme metni.
+- Tarih.
+- Fotoğraf ekleme.
+- Dosya ekleme.
+- Kaydet.
+
+**Satış Kaydet**
+- Ürün adı.
+- Satış tarihi.
+- Satın alan kişinin adı.
+- Ürün ücreti.
+- Alınan ücret.
+- Açıklama.
+- Fotoğraf ekleme.
+- Kaydet.
+
+### C. The Witches Deck
+
+The Witches Deck Birim Başkanı rolü oluştur.
+
+Panelde:
+
+**Gelişmeleri Kaydet**
+- Başlık.
+- Açıklama.
+- Tarih.
+- Fotoğraf ekleme.
+- Dosya ekleme.
+- Kaydet.
+
+**Satış Kaydet**
+- Ürün adı.
+- Satış tarihi.
+- Satın alan kişinin adı.
+- Ürün ücreti.
+- Alınan ücret.
+- Açıklama.
+- Fotoğraf ekleme.
+- Kaydet.
+
+Üç birimin bütün kayıtları Bilgi ve Eğitim Kurulu Başkanının panelinde ayrı ayrı görüntülensin.
+
+---
+
+## IV. TİCARİ FAALİYETLER VE ÜRETİM KURULU
+
+Kurul Başkanı: Ticari Faaliyetler ve Üretim Kurulu Başkanı
+
+Bu kurula bağlı üç birim oluştur:
+
+- The Witches Store
+- Reklam ve Kampanya Yönetim Birimi
+- Bütçe ve Kaynak Yönetim Birimi
+
+Kurul başkanı üç birimin bütün faaliyetlerini, raporlarını ve finansal kayıtlarını görüntüleyebilsin.
+
+### A. The Witches Store
+
+The Witches Store Birim Başkanı rolü oluştur.
+
+Panelde şu bölümler bulunsun:
+
+**Gelişmeleri Kaydet**
+
+- Başlık.
+- Açıklama.
+- Tarih.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Kaydet.
+
+**Ürün Stoğu Ekle**
+
+- Ürün adı.
+- Ürün kategorisi.
+- Stok miktarı.
+- Birim ürün fiyatı.
+- Stok giriş tarihi.
+- Açıklama.
+- Fotoğraf.
+- Kaydet.
+
+Stok miktarı her satış yapıldığında otomatik güncellensin.
+
+**Satış Kaydet**
+
+- Ürün adı.
+- Satılan ürün adedi.
+- Satış tarihi.
+- Satış tutarı.
+- Alınan ücret.
+- Satış açıklaması.
+- Ürün türü seçimi: Fiziki ürün / Dijital ürün.
+- Müşteri bilgileri.
+- Fotoğraf veya belge ekleme.
+
+Fiziki ürün seçildiğinde ek olarak:
+
+- Kargoya verilecek tarih.
+- Kargo durumu.
+- Kargoya verildi işaretleme alanı.
+- Kargoya verildiği tarih.
+- Kargo takip numarası.
+
+bulunsun.
+
+Kargoya verilecek tarih yaklaştığında kullanıcıya hatırlatma bildirimi gönderilsin.
+
+Sipariş kargoya verildiğinde kullanıcı bir onay kutusunu işaretleyerek siparişi tamamlayabilsin.
+
+Sipariş durumları şu şekilde takip edilsin:
+
+- Yeni sipariş.
+- Hazırlanıyor.
+- Kargo bekliyor.
+- Kargoya verildi.
+- Tamamlandı.
+
+Bütün satışlar ve stok değişiklikleri tarihçeli olarak kaydedilsin.
+
+### B. Reklam ve Kampanya Yönetim Birimi
+
+Reklam ve Kampanya Yönetim Birimi Başkanı rolü oluştur.
+
+Panelde şu bölümler bulunsun:
+
+**Gelişmeleri Kaydet**
+- Başlık.
+- Açıklama.
+- Tarih.
+- Fotoğraf.
+- Belge.
+- Kaydet.
+
+**Bu Ayın Hedefleri**
+- Hedef başlığı.
+- Hedef açıklaması.
+- Hedef tarihi.
+- Hedef durumu.
+- Tamamlanma oranı.
+
+**Reklam ve Kampanya Stratejileri**
+- Strateji başlığı.
+- Strateji açıklaması.
+- Kampanya tarihi.
+- Fotoğraf ve belge ekleme.
+- Kaydet.
+
+**Talimat Gönder**
+
+Bu bölümde iki ayrı seçenek bulunsun:
+
+1. Kurul Başkanına Talimat Gönder.
+2. Birim Başkanına Talimat Gönder.
+
+Kurul başkanına talimat gönder seçildiğinde bütün kurullar listelensin:
+
+- Danışmanlık ve Rehberlik Kurulu.
+- Yüksek İdare Kurulu.
+- Bilgi ve Eğitim Kurulu.
+- Ticari Faaliyetler ve Üretim Kurulu.
+- Koruma ve İstihbarat Kurulu.
+
+Birim başkanına talimat gönder seçildiğinde sistemde kayıtlı bütün birimler listelensin.
+
+Kullanıcı yalnızca bir hedef seçebilsin veya açıkça birden fazla hedef seçtiğinde her hedef için ayrı teslimat kaydı oluşturulsun.
+
+Talimat oluşturma ekranında:
+
+- Talimat başlığı.
+- Talimat metni.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Gönder butonu.
+
+bulunsun.
+
+Gönderilen talimat yalnızca seçilen kurulun veya birimin Gelen Talimatlar bölümüne düşsün.
+
+Başka bir kurul veya birim bu talimatı göremesin.
+
+Talimatın gönderildiği yer, gönderim tarihi, gönderen kişi ve okunma durumu kaydedilsin.
+
+Bu kayıt Yüksek Konsey'e aktarılacak kayıtlar bölümüne de eklensin.
+
+---
+
+### C. Bütçe ve Kaynak Yönetim Birimi
+
+Bütçe ve Kaynak Yönetim Birimi Başkanı rolü oluştur.
+
+Panelde **Gelir ve Gider Kayıtları** bölümü bulunsun.
+
+Her ay için ayrı bir mali dönem oluşturulsun.
+
+Gelirler ve giderler birbirinden ayrı iki bölümde görüntülensin.
+
+**Gelir Ekle**
+- Gelirin kaynağı.
+- Gelir açıklaması.
+- Gelir tutarı.
+- Gelir tarihi.
+- İlgili kurul veya birim.
+- Fotoğraf veya belge ekleme.
+- Kaydet.
+
+**Gider Ekle**
+- Giderin yapıldığı yer.
+- Gider kategorisi.
+- Gider açıklaması.
+- Gider tutarı.
+- Gider tarihi.
+- İlgili kurul veya birim.
+- Fatura, dekont veya fotoğraf ekleme.
+- Kaydet.
+
+Her ay sonunda otomatik olarak:
+- Toplam gelir.
+- Toplam gider.
+- Net bakiye.
+- Gelir kaynakları.
+- Gider kalemleri.
+
+hesaplansın.
+
+Önceki ayların kayıtları görüntülenebilsin.
+
+Mali kayıtlar sonradan değiştirildiğinde eski değerler ve değişikliği yapan kişi de denetim kayıtlarında korunsun.
+
+Ticari Faaliyetler ve Üretim Kurulu Başkanı bu birimin bütün mali kayıtlarını görüntüleyebilsin.
+
+---
+
+## V. KORUMA VE İSTİHBARAT KURULU
+
+Kurul Başkanı: Koruma ve İstihbarat Kurulu Başkanı
+
+Bu kurula bağlı üç birim oluştur:
+
+- İç İstihbarat Birimi
+- Dış İstihbarat Birimi
+- Güvenlik ve Kriz Yönetim Birimi
+
+Üç ayrı birim başkanı rolü oluştur.
+
+Kurul başkanı üç birimin kendi yetki alanları dahilindeki bütün raporlarını, gelişmelerini ve yazışmalarını görüntüleyebilsin.
+
+### A. İç İstihbarat Birimi
+
+İç İstihbarat Birimi Başkanı rolü oluştur.
+
+Panelde:
+
+**Rapor Ekle**
+- Rapor başlığı.
+- Rapor tarihi.
+- Rapor metni.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Kaydet.
+
+Raporlar öncelikle İç İstihbarat Biriminin kendi arşivinde saklansın.
+
+Ayrıca raporu Güvenlik ve Kriz Yönetim Birimine Gönder seçeneği bulunsun.
+
+Gönderilen rapor Güvenlik ve Kriz Yönetim Biriminin Gelen Raporlar bölümüne düşsün.
+
+İç İstihbarat Birimi Başkanı ayrıca kurul başkanına özel yazı ve fotoğraf gönderebilsin.
+
+### B. Dış İstihbarat Birimi
+
+Dış İstihbarat Birimi Başkanı rolü oluştur.
+
+Panelde:
+
+**Rapor Ekle**
+- Rapor başlığı.
+- Rapor tarihi.
+- Rapor metni.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Kaydet.
+
+Ayrıca raporu Güvenlik ve Kriz Yönetim Birimine Gönder seçeneği bulunsun.
+
+Gönderilen rapor yalnızca yetkili alıcıların erişebildiği Gelen Raporlar bölümüne düşsün.
+
+Dış İstihbarat Birimi Başkanı kurul başkanına özel yazı ve fotoğraf gönderebilsin.
+
+### C. Güvenlik ve Kriz Yönetim Birimi
+
+Güvenlik ve Kriz Yönetim Birimi Başkanı rolü oluştur.
+
+Panelde:
+
+**Rapor Ekle**
+- Rapor başlığı.
+- Rapor tarihi.
+- Rapor metni.
+- Fotoğraf ekleme.
+- Belge ekleme.
+- Kaydet.
+
+Bu raporları yalnızca Güvenlik ve Kriz Yönetim Birimi, Koruma ve İstihbarat Kurulu Başkanı ve tam erişim yetkisine sahip roller görüntüleyebilsin.
+
+İç İstihbarat ve Dış İstihbarat birimlerinden gönderilen raporlar için ayrı bir Gelen Raporlar bölümü bulunsun.
+
+**Acil Durum Bildirisi Gönder**
+
+Bu birimin başkanına özel bir özellik olarak oluşturulsun.
+
+Bir bildiri oluşturma ekranında:
+
+- Bildiri başlığı.
+- Bildiri metni.
+- Fotoğraf ekleme.
+- Gönder butonu.
+
+bulunsun.
+
+Gönderildiğinde bütün kullanıcıların ekranında acil durum bildirimi doğrudan görüntülensin.
+
+Bildiri kapatılana veya sona erdirilene kadar kullanıcıların ekranında görünür kalsın.
+
+Bildiri için:
+- Yayınlanma tarihi.
+- Gönderen kişi.
+- Okundu bilgisi.
+- Bildirinin aktif veya sona ermiş durumu.
+
+kaydedilsin.
+
+Acil durum bildirileri Yüksek Konsey'e aktarılacak kayıtlar bölümüne de işlensin.
+
+**Talimat Gönder**
+
+İç İstihbarat Birimi, Dış İstihbarat Birimi ve Güvenlik ve Kriz Yönetim Birimi başkanlarının panellerinde de ayrı bir talimat gönderme alanı bulunsun.
+
+Bu alan Reklam ve Kampanya Yönetim Biriminin talimat sistemiyle aynı mantıkta çalışsın.
+
+Kurul seçildiğinde yalnızca kurullar listelensin.
+
+Birim seçildiğinde bütün birimler listelensin.
+
+Talimat metni ve isteğe bağlı fotoğraf eklenebilsin.
+
+Gönderilen talimat yalnızca seçilen alıcının Gelen Talimatlar alanına düşsün.
+
+---
+
+# 4. KURULLAR ARASI YAZIŞMA SİSTEMİ
+
+Bütün kurul başkanlarının panellerinde Kurullar Arası Yazışma adlı bir bölüm bulunsun.
+
+Kurul başkanı:
+
+- Göndermek istediği kurulu seçebilsin.
+- Yazı başlığı ekleyebilsin.
+- Mesaj metni yazabilsin.
+- İsteğe bağlı fotoğraf veya belge ekleyebilsin.
+- Gönder butonuna basabilsin.
+
+Gönderilen yazı yalnızca seçilen kurul başkanının Gelen Mesajlar bölümüne düşsün.
+
+Gönderen ve alıcı, mesajın tarihini ve gönderim durumunu görebilsin.
+
+Bu yazışmaların da işlem kayıtları Yüksek Konsey'e aktarılacak kayıtlar bölümünde saklansın.
+
+# 5. YÜKSEK KONSEY SİSTEMİ
+
+Uygulamada ayrıca **Yüksek Konsey Girişi** oluştur.
+
+Yüksek Konsey için ayrı bir kullanıcı rolü ve giriş yetkisi tanımla.
+
+Yüksek Konsey hesabı bütün kurulların ve birimlerin faaliyet kayıtlarını görüntüleyebilsin.
+
+Yüksek Konsey'in erişebileceği kayıtlar:
+
+- Bütün gelişmeler.
+- Bütün raporlar.
+- Bütün denetim raporları.
+- Bütün tutanaklar.
+- Bütün satış kayıtları.
+- Bütün stok hareketleri.
+- Bütün gelir ve gider kayıtları.
+- Bütün talimatlar.
+- Bütün yazışmalar.
+- Bütün acil durum bildirileri.
+- Bütün kullanıcı işlemleri.
+- Bütün dosya ve belge yüklemeleri.
+- Bütün değişiklik ve işlem geçmişi.
+
+Yüksek Konsey panelinde özel bir arşiv alanı oluştur.
+
+Bu alanın adı:
+
+**YÜKSEK KONSEY'E AKTARILACAK KAYITLAR**
+
+Bu alan sistemin merkezi kayıt arşivi olacak.
+
+Her işlem otomatik olarak bu arşive kaydedilsin.
+
+Her kayıtla birlikte aşağıdaki bilgiler saklansın:
+
+- İşlemi yapan kişinin adı.
+- Kullanıcı adı.
+- Unvanı.
+- Bağlı olduğu kurul.
+- Bağlı olduğu birim.
+- İşlem türü.
+- İşlem tarihi.
+- İşlem saati.
+- İşlem açıklaması.
+- İlgili belge veya fotoğraflar.
+- İşlemin hangi kayıtla ilişkili olduğu.
+
+Kullanıcılar bu arşiv kayıtlarını silemesin veya kendi geçmişlerini değiştiremesin.
+
+Düzeltme yapılması gerekiyorsa eski kayıt korunarak yeni bir düzeltme kaydı oluşturulsun.
+
+## Aylık Yüksek Konsey Arşivi
+
+Her ayın sonunda sistem otomatik olarak o ayın bütün faaliyetlerini bir araya getirsin.
+
+Her ay için ayrı bir arşiv dosyası oluşturulsun.
+
+Örneğin:
+
+- Ocak 2027 Yüksek Konsey Kayıtları.
+- Şubat 2027 Yüksek Konsey Kayıtları.
+- Mart 2027 Yüksek Konsey Kayıtları.
+
+Her aylık arşivde:
+
+- Kurul bazında faaliyetler.
+- Birim bazında faaliyetler.
+- Raporlar.
+- Tutanaklar.
+- Talimatlar.
+- Satışlar.
+- Mali kayıtlar.
+- Kullanıcı hareketleri.
+- Dosya ve belge listeleri.
+
+yer alsın.
+
+Yüksek Konsey bu dosyaları PDF ve gerektiğinde ekli belgeleri içeren ZIP formatında indirebilsin.
+
+Önceki ayların arşivleri de sistemde saklansın.
+
+Aylık arşiv oluşturulurken hiçbir orijinal kayıt silinmesin veya değiştirilmesin.
+
+---
+
+# 6. ORTAK BİLDİRİM VE GELEN TALİMATLAR SİSTEMİ
+
+Bütün kullanıcı panellerinde ortak bir bildirim alanı oluştur.
+
+Bu alanda:
+
+- Gelen talimatlar.
+- Gelen mesajlar.
+- Yeni rapor yanıtları.
+- Acil durum bildirileri.
+- Görev bildirimleri.
+- Kargo hatırlatmaları.
+- Yönetim duyuruları.
+
+görüntülensin.
+
+Her bildirim için okunmamış ve okunmuş durumları bulunsun.
+
+Bir talimat belirli bir birime gönderildiğinde başka birimlerin bildirim alanında görünmesin.
+
+Kullanıcıya yalnızca kendi rolü ve yetkisi kapsamında gönderilen bildirimler gösterilsin.
+
+---
+
+# 7. GÖREV VE FAALİYET TAKİP SİSTEMİ
+
+Yönetim tarafından görev oluşturulabilecek bir bölüm ekle.
+
+Görevlerde:
+- Görev başlığı.
+- Görev açıklaması.
+- Görevlendirilen kişi.
+- İlgili kurul veya birim.
+- Başlangıç tarihi.
+- Son teslim tarihi.
+- Görev durumu.
+- Dosya ekleme.
+
+alanları bulunsun.
+
+Görev durumları:
+- Yeni.
+- Devam ediyor.
+- Tamamlandı.
+- Gecikti.
+
+olarak takip edilsin.
+
+Kullanıcılar kendilerine atanan görevleri görüntüleyebilsin ve tamamlandığında işaretleyebilsin.
+
+Yönetim ve ilgili kurul başkanı görevlerin ilerlemesini takip edebilsin.
+
+---
+
+# 8. DİJİTAL ARŞİV VE BELGE YÖNETİMİ
+
+Uygulamada ayrıca Dijital Arşiv alanı oluştur.
+
+Bu arşivde:
+- Yönetim kararları.
+- Kurul kararları.
+- Politikalar.
+- Yönetmelikler.
+- Eğitim belgeleri.
+- PDF kitaplar.
+- Fotoğraflar.
+- Faaliyet raporları.
+- Topluluk belgeleri.
+- Geçmiş kayıtlar.
+
+saklanabilsin.
+
+Dosyalar kategorilere ve tarihlere göre ayrılabilsin.
+
+Yetkililer yalnızca kendilerine izin verilen arşiv bölümlerine erişebilsin.
+
+PDF, DOCX, XLSX, JPG, PNG ve uygun diğer dosya formatları desteklensin.
+
+Arşivde arama, filtreleme ve tarihe göre sıralama özellikleri bulunsun.
+
+Dosya yükleme, görüntüleme, indirme ve silme işlemleri yetkiye bağlı olsun. Silme işlemleri kalıcı silme yerine önce arşivleme mantığıyla gerçekleştirilsin.
+
+---
+
+# 9. TASARIM VE KULLANICI DENEYİMİ
+
+Uygulamanın tasarımı The Witches Community'nin kurumsal kimliğine uygun olsun.
+
+Tasarım dili:
+
+- Siyah ana arka plan.
+- Bordo detaylar.
+- Altın renkli ince çizgiler ve vurgular.
+- Modern ve prestijli görünüm.
+- Düzenli ve sade paneller.
+- Kurumsal tipografi.
+- Kolay anlaşılır simgeler.
+
+Gösterişli ama karmaşık olmayan, ciddi bir yönetim merkezi görünümü oluştur.
+
+Giriş ekranı özel ve estetik olsun.
+
+Her kurulun kendisine ait görsel bir kimliği bulunabilir ancak bütün sistem aynı tasarım bütünlüğünü korusun.
+
+Tablet, bilgisayar ve telefon ekranlarında sorunsuz çalışsın.
+
+Özellikle tablet kullanımına uygun, geniş ve rahat okunabilir paneller oluştur.
+
+Her kullanıcının giriş yaptıktan sonra yalnızca kendi rolüne uygun ana sayfayı görmesini sağla.
+
+---
+
+# 10. GÜVENLİK VE VERİ KORUMA
+
+Bu proje için güvenlik en önemli konulardan biridir.
+
+Sadece görsel olarak kullanıcıları birbirinden ayırmak yeterli değildir. Bütün yetkilendirmeler veritabanı ve sunucu tarafında da uygulanmalıdır.
+
+Mümkünse Lovable Cloud veya Supabase tabanlı güvenli bir altyapı kullan.
+
+Aşağıdaki kuralları uygula:
+
+1. Her kullanıcıya benzersiz bir kullanıcı kimliği tanımla.
+2. Her kullanıcıya ayrı hesap oluştur.
+3. Şifreleri güvenli kimlik doğrulama altyapısında sakla.
+4. Kullanıcılar kendi yetkilerini değiştiremesin.
+5. Kullanıcılar kendilerine yeni yönetici yetkisi veremesin.
+6. Birimler birbirlerinin özel raporlarını görüntüleyemesin.
+7. Kurul başkanları yalnızca kendi kurullarına bağlı birimlere erişebilsin.
+8. Kraliçe, Prens ve Prenses bütün verilere erişebilsin.
+9. Yüksek Konsey bütün kayıtları görüntüleyebilsin.
+10. Dosyalar herkese açık bağlantılarla paylaşılmasın.
+11. Dosya indirme işlemleri de yetki kontrolünden geçsin.
+12. Her önemli işlem tarih ve kullanıcı bilgisiyle kaydedilsin.
+13. Kullanıcıların şifreleri ve gizli kimlik doğrulama bilgileri işlem kayıtlarında tutulmasın.
+14. Oturum kapatma ve güvenli şifre sıfırlama özellikleri bulunsun.
+15. Yetkisiz erişim denemeleri kayıt altına alınsın.
+16. Düzenli yedekleme sistemi oluşturulsun.
+
+Her veritabanı tablosunda uygun Row Level Security (RLS) politikaları etkinleştirilsin.
+
+Kullanıcıların hangi verileri okuyabileceği, ekleyebileceği, değiştirebileceği ve silebileceği ayrı ayrı tanımlansın.
+
+Özellikle bir kullanıcının URL değiştirerek veya doğrudan veritabanı isteği göndererek başka bir birimin verilerine ulaşması engellensin.
+
+Gerçek kullanıcılar davet edilmeden önce farklı rollerle test hesapları oluştur ve bütün erişim izinlerini test et.
+
+Güvenlik kontrolleri tamamlanmadan uygulamayı gerçek kurumsal verilerle kullanıma açma.
+
+---
+
+# 11. YÖNETİCİ PANELİ
+
+Üst düzey yönetim için ayrıca kapsamlı bir yönetim paneli oluştur.
+
+Bu panelde:
+
+- Kullanıcı yönetimi.
+- Kurul yönetimi.
+- Birim yönetimi.
+- Rol yönetimi.
+- Yetki düzenleme.
+- Arşiv yönetimi.
+- Bütün faaliyetlerin genel görünümü.
+- Kullanıcı hareketleri.
+- Sistem bildirimleri.
+- Aylık istatistikler.
+- Yüksek Konsey kayıtları.
+
+bulunsun.
+
+Yeni kurul ve birim eklenebilmesine uygun bir altyapı oluştur.
+
+Mevcut kullanıcıların rollerinin ve bağlı oldukları birimlerin sonradan değiştirilebilmesini sağla.
+
+---
+
+# 12. UYGULAMANIN GERÇEKTEN ÇALIŞMASI
+
+Bu talimatın en önemli kısmı:
+
+Yalnızca örnek ekranlar, taslaklar veya tıklanınca çalışmayan butonlar oluşturma.
+
+Bütün özellikler gerçek bir veritabanına bağlı olsun.
+
+Her form gerçekten kayıt oluştursun.
+
+Her rapor ilgili kişilere gerçekten iletilsin.
+
+Her talimat doğru alıcının ekranında görünsün.
+
+Her dosya güvenli biçimde saklansın.
+
+Her kullanıcının giriş bilgileri ve rolü gerçek kimlik doğrulama sistemiyle kontrol edilsin.
+
+Aylık raporlar gerçekten oluşturulup indirilebilsin.
+
+Stok, satış ve gelir-gider hesaplamaları gerçekten çalışsın.
+
+Acil durum bildirileri bütün kullanıcıların ekranında görüntülensin.
+
+Sistem hata verdiğinde kullanıcıya anlaşılır bir hata mesajı gösterilsin.
+
+Önemli işlemlerde kayıt başarısı sunucu tarafından doğrulanmadan işlem tamamlandı olarak gösterilmesin.
+
+Uygulamayı geliştirirken önce veritabanı yapısını, ardından kimlik doğrulama ve yetki sistemini, daha sonra panelleri ve son olarak raporlama ve arşiv sistemini oluştur.
+
+Her aşamayı test et.
+
+Bir özelliği tamamlamadan diğerine geçme.
+
+İlk oluşturduğun tasarımın ardından eksik kalan özellikleri kendin tespit et ve tamamla.
+
+## SON HEDEF
+
+The Witches Community'nin bütün kurullarının, birimlerinin, yetkililerinin, raporlarının, faaliyetlerinin, mali kayıtlarının, yazışmalarının ve kurumsal belgelerinin tek bir dijital merkezden yönetildiği kapsamlı bir yönetim portalı oluştur.
+
+Bu sistem topluluğun kurumsal hafızası ve idari çalışma merkezi olacak.
+
+Uygulama ileride yeni kurullar, yeni birimler, yeni kullanıcılar ve yeni yönetim kademeleri eklenebilecek şekilde genişletilebilir olsun.
+
+**THE WITCHES COMMUNITY PORTAL – KURUMSAL YÖNETİM MERKEZİ**

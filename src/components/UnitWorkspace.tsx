@@ -1,0 +1,2605 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Edit3,
+  FilePlus2,
+  Package,
+  Plus,
+  Send,
+  ShieldAlert,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { apiFetch, formatCurrency } from '../lib/api';
+import type {
+  AuditReport,
+  Council,
+  DevelopmentRecord,
+  FileAttachment,
+  FinancialEntry,
+  IntelligenceReport,
+  InventoryHistoryEntry,
+  InventoryItem,
+  MarketingGoal,
+  MarketingStrategy,
+  PortalUser,
+  SaleRecord,
+  ShippingStatus,
+  Unit,
+} from '../types/portal';
+import { AttachmentList, AttachmentUploader } from './AttachmentField';
+import { DirectiveComposer } from './DirectiveComposer';
+
+interface UnitWorkspaceProps {
+  unit: Unit;
+  councils: Council[];
+  units: Unit[];
+  currentUser: PortalUser;
+  readOnly?: boolean;
+  onDataChanged?: () => void;
+}
+
+const SHIPPING_STATUSES: ShippingStatus[] = [
+  'Yeni sipariş',
+  'Hazırlanıyor',
+  'Kargo bekliyor',
+  'Kargoya verildi',
+  'Tamamlandı',
+];
+
+export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
+  unit,
+  councils,
+  units,
+  currentUser,
+  readOnly = false,
+  onDataChanged,
+}) => {
+  const canEdit =
+    !readOnly &&
+    (currentUser.scope === 'top_executive' ||
+      (currentUser.scope === 'unit_head' && currentUser.unit_id === unit.id));
+
+  const panelType = unit.panel_type;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const currentMonth = todayStr.slice(0, 7);
+
+  // Common feedback
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Developments state
+  const [developments, setDevelopments] = useState<DevelopmentRecord[]>([]);
+  const [devTitle, setDevTitle] = useState('');
+  const [devDesc, setDevDesc] = useState('');
+  const [devBody, setDevBody] = useState('');
+  const [devDate, setDevDate] = useState(todayStr);
+  const [devAttachments, setDevAttachments] = useState<FileAttachment[]>([]);
+
+  // Sales & Inventory state
+  const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [invHistory, setInvHistory] = useState<InventoryHistoryEntry[]>([]);
+
+  // Inventory form
+  const [prodName, setProdName] = useState('');
+  const [prodCategory, setProdCategory] = useState('');
+  const [prodQty, setProdQty] = useState(1);
+  const [prodPrice, setProdPrice] = useState(0);
+  const [prodDate, setProdDate] = useState(todayStr);
+  const [prodDesc, setProdDesc] = useState('');
+  const [prodAttachments, setProdAttachments] = useState<FileAttachment[]>([]);
+
+  // Sale form
+  const [selectedInvId, setSelectedInvId] = useState<string>('');
+  const [saleItemName, setSaleItemName] = useState('');
+  const [saleQty, setSaleQty] = useState(1);
+  const [saleCustomer, setSaleCustomer] = useState('');
+  const [saleCustomerInfo, setSaleCustomerInfo] = useState('');
+  const [saleListedPrice, setSaleListedPrice] = useState(0);
+  const [saleAmount, setSaleAmount] = useState(0);
+  const [saleDate, setSaleDate] = useState(todayStr);
+  const [saleAppDate, setSaleAppDate] = useState('');
+  const [saleDesc, setSaleDesc] = useState('');
+  const [saleProductType, setSaleProductType] = useState<'fiziki' | 'dijital' | 'hizmet'>(
+    panelType === 'store' ? 'fiziki' : 'hizmet'
+  );
+  const [shipDueDate, setShipDueDate] = useState('');
+  const [shipStatus, setShipStatus] = useState<ShippingStatus>('Yeni sipariş');
+  const [isShipped, setIsShipped] = useState(false);
+  const [shippedAt, setShippedAt] = useState('');
+  const [trackingNo, setTrackingNo] = useState('');
+  const [saleAttachments, setSaleAttachments] = useState<FileAttachment[]>([]);
+
+  // Audit & Minutes state
+  const [auditReports, setAuditReports] = useState<AuditReport[]>([]);
+  const [auditTitle, setAuditTitle] = useState('');
+  const [auditDate, setAuditDate] = useState(todayStr);
+  const [auditDesc, setAuditDesc] = useState('');
+  const [auditBody, setAuditBody] = useState('');
+  const [auditAttachments, setAuditAttachments] = useState<FileAttachment[]>([]);
+  const [activeReportModal, setActiveReportModal] = useState<AuditReport | null>(null);
+  const [replyTexts, setReplyTexts] = useState<Record<number, string>>({});
+  const [minuteReportId, setMinuteReportId] = useState<number | null>(null);
+  const [minuteTitle, setMinuteTitle] = useState('');
+  const [minuteDate, setMinuteDate] = useState(todayStr);
+  const [minuteBody, setMinuteBody] = useState('');
+  const [minuteAttachments, setMinuteAttachments] = useState<FileAttachment[]>([]);
+
+  // Marketing state
+  const [goals, setGoals] = useState<MarketingGoal[]>([]);
+  const [strategies, setStrategies] = useState<MarketingStrategy[]>([]);
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalDesc, setGoalDesc] = useState('');
+  const [goalDate, setGoalDate] = useState(todayStr);
+  const [goalStatus, setGoalStatus] = useState('Devam ediyor');
+  const [goalRate, setGoalRate] = useState(0);
+  const [stratTitle, setStratTitle] = useState('');
+  const [stratDesc, setStratDesc] = useState('');
+  const [stratDate, setStratDate] = useState(todayStr);
+  const [stratAttachments, setStratAttachments] = useState<FileAttachment[]>([]);
+
+  // Budget state
+  const [financeEntries, setFinanceEntries] = useState<FinancialEntry[]>([]);
+  const [financePeriods, setFinancePeriods] = useState<string[]>([currentMonth]);
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(currentMonth);
+  const [incSource, setIncSource] = useState('');
+  const [incDesc, setIncDesc] = useState('');
+  const [incAmount, setIncAmount] = useState(0);
+  const [incDate, setIncDate] = useState(todayStr);
+  const [incCouncilId, setIncCouncilId] = useState<string>('');
+  const [incUnitId, setIncUnitId] = useState<string>('');
+  const [incAttachments, setIncAttachments] = useState<FileAttachment[]>([]);
+
+  const [expPlace, setExpPlace] = useState('');
+  const [expCategory, setExpCategory] = useState('');
+  const [expDesc, setExpDesc] = useState('');
+  const [expAmount, setExpAmount] = useState(0);
+  const [expDate, setExpDate] = useState(todayStr);
+  const [expCouncilId, setExpCouncilId] = useState<string>('');
+  const [expUnitId, setExpUnitId] = useState<string>('');
+  const [expAttachments, setExpAttachments] = useState<FileAttachment[]>([]);
+
+  const [editingEntry, setEditingEntry] = useState<FinancialEntry | null>(null);
+  const [editAmount, setEditAmount] = useState(0);
+  const [editSource, setEditSource] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editReason, setEditReason] = useState('');
+
+  // Intelligence & Crisis state
+  const [intelReports, setIntelReports] = useState<IntelligenceReport[]>([]);
+  const [crisisInbox, setCrisisInbox] = useState<IntelligenceReport[]>([]);
+  const [intelTitle, setIntelTitle] = useState('');
+  const [intelDate, setIntelDate] = useState(todayStr);
+  const [intelBody, setIntelBody] = useState('');
+  const [sendToCrisis, setSendToCrisis] = useState(false);
+  const [sendToChair, setSendToChair] = useState(false);
+  const [intelAttachments, setIntelAttachments] = useState<FileAttachment[]>([]);
+
+  // Emergency broadcast composer (Crisis unit)
+  const [emTitle, setEmTitle] = useState('');
+  const [emBody, setEmBody] = useState('');
+  const [emAttachments, setEmAttachments] = useState<FileAttachment[]>([]);
+
+  // Unit-to-chair private note
+  const [chairMsgTitle, setChairMsgTitle] = useState('');
+  const [chairMsgBody, setChairMsgBody] = useState('');
+  const [chairMsgAttachments, setChairMsgAttachments] = useState<FileAttachment[]>([]);
+
+  const defaultTab = useMemo(() => {
+    if (panelType === 'audit') return 'audit_reports';
+    if (panelType === 'executive_minutes') return 'exec_reports';
+    if (panelType === 'budget') return 'budget_ledger';
+    if (panelType === 'intel_internal' || panelType === 'intel_external') return 'intel_reports';
+    if (panelType === 'crisis') return 'crisis_inbox';
+    return 'developments';
+  }, [panelType]);
+
+  const [activeTab, setActiveTab] = useState(defaultTab);
+  useEffect(() => {
+    setActiveTab(defaultTab);
+    setNotice(null);
+  }, [unit.id, defaultTab]);
+
+  const loadAll = useCallback(async () => {
+    try {
+      if (['advisory', 'academy', 'library', 'deck', 'store', 'marketing'].includes(panelType)) {
+        const d = await apiFetch<{ developments: DevelopmentRecord[] }>(
+          `/api/developments?unit_id=${unit.id}`
+        );
+        setDevelopments(d.developments);
+      }
+      if (['advisory', 'academy', 'library', 'deck', 'store'].includes(panelType)) {
+        const s = await apiFetch<{ sales: SaleRecord[] }>(`/api/sales?unit_id=${unit.id}`);
+        setSales(s.sales);
+      }
+      if (panelType === 'store') {
+        const inv = await apiFetch<{ items: InventoryItem[]; history: InventoryHistoryEntry[] }>(
+          `/api/inventory?unit_id=${unit.id}`
+        );
+        setInventory(inv.items);
+        setInvHistory(inv.history);
+      }
+      if (panelType === 'audit' || panelType === 'executive_minutes') {
+        const ar = await apiFetch<{ reports: AuditReport[] }>('/api/audit-reports');
+        setAuditReports(ar.reports);
+      }
+      if (panelType === 'marketing') {
+        const mkt = await apiFetch<{ goals: MarketingGoal[]; strategies: MarketingStrategy[] }>(
+          '/api/marketing/data'
+        );
+        setGoals(mkt.goals);
+        setStrategies(mkt.strategies);
+      }
+      if (panelType === 'budget') {
+        const fin = await apiFetch<{ entries: FinancialEntry[]; periods: string[] }>(
+          `/api/finance/entries?period_month=${encodeURIComponent(selectedPeriod)}`
+        );
+        setFinanceEntries(fin.entries);
+        const mergedPeriods = [...new Set([currentMonth, selectedPeriod, ...fin.periods])].sort(
+          (a, b) => b.localeCompare(a)
+        );
+        setFinancePeriods(mergedPeriods);
+      }
+      if (['intel_internal', 'intel_external', 'crisis'].includes(panelType)) {
+        const ir = await apiFetch<{ reports: IntelligenceReport[] }>(
+          `/api/intelligence/reports?unit_id=${unit.id}`
+        );
+        setIntelReports(ir.reports);
+        if (panelType === 'crisis') {
+          const inbox = await apiFetch<{ reports: IntelligenceReport[] }>(
+            `/api/intelligence/reports?inbox=crisis`
+          );
+          setCrisisInbox(inbox.reports);
+        }
+      }
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Veriler yüklenemedi.',
+      });
+    }
+  }, [unit.id, panelType, selectedPeriod, currentMonth]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const showSuccess = (text: string) => {
+    setNotice({ type: 'ok', text });
+    onDataChanged?.();
+  };
+
+  const showError = (err: unknown) => {
+    setNotice({ type: 'err', text: err instanceof Error ? err.message : 'İşlem başarısız.' });
+  };
+
+  // Handlers
+  const handleCreateDevelopment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/developments', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: unit.id,
+          title: devTitle,
+          description: devDesc,
+          body_text: devBody,
+          event_date: devDate,
+          attachment_ids: devAttachments.map((a) => a.id),
+        }),
+      });
+      setDevTitle('');
+      setDevDesc('');
+      setDevBody('');
+      setDevAttachments([]);
+      await loadAll();
+      showSuccess('Gelişme kaydedildi ve Yüksek Konsey arşivine aktarıldı.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateInventory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/inventory', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: unit.id,
+          product_name: prodName,
+          category: prodCategory,
+          stock_quantity: prodQty,
+          unit_price: prodPrice,
+          entry_date: prodDate,
+          description: prodDesc,
+          attachment_ids: prodAttachments.map((a) => a.id),
+        }),
+      });
+      setProdName('');
+      setProdCategory('');
+      setProdQty(1);
+      setProdPrice(0);
+      setProdDesc('');
+      setProdAttachments([]);
+      await loadAll();
+      showSuccess('Ürün stoğu kaydedildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/sales', {
+        method: 'POST',
+        body: JSON.stringify({
+          unit_id: unit.id,
+          inventory_id: selectedInvId ? Number(selectedInvId) : null,
+          item_name: saleItemName,
+          quantity: saleQty,
+          customer_name: saleCustomer,
+          customer_info: saleCustomerInfo,
+          listed_price: saleListedPrice || saleAmount,
+          amount_received: saleAmount,
+          sale_date: saleDate,
+          appointment_date: saleAppDate || null,
+          description: saleDesc,
+          product_type: panelType === 'store' ? saleProductType : 'hizmet',
+          ship_due_date: shipDueDate || null,
+          shipping_status: shipStatus,
+          is_shipped: isShipped,
+          shipped_at: shippedAt || null,
+          tracking_number: trackingNo || null,
+          attachment_ids: saleAttachments.map((a) => a.id),
+        }),
+      });
+      setSelectedInvId('');
+      setSaleItemName('');
+      setSaleQty(1);
+      setSaleCustomer('');
+      setSaleCustomerInfo('');
+      setSaleListedPrice(0);
+      setSaleAmount(0);
+      setSaleAppDate('');
+      setSaleDesc('');
+      setShipDueDate('');
+      setIsShipped(false);
+      setShippedAt('');
+      setTrackingNo('');
+      setSaleAttachments([]);
+      await loadAll();
+      showSuccess('Satış kaydı oluşturuldu ve stok/arşiv güncellendi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleUpdateShipping = async (
+    saleId: number,
+    nextStatus: ShippingStatus,
+    checkedShipped: boolean,
+    tracking?: string | null
+  ) => {
+    setNotice(null);
+    try {
+      await apiFetch(`/api/sales/${saleId}/shipping`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          shipping_status: nextStatus,
+          is_shipped: checkedShipped,
+          tracking_number: tracking,
+        }),
+      });
+      await loadAll();
+      showSuccess('Sipariş kargo durumu güncellendi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateAuditReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/audit-reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: auditTitle,
+          report_date: auditDate,
+          description: auditDesc,
+          body_text: auditBody,
+          attachment_ids: auditAttachments.map((a) => a.id),
+        }),
+      });
+      setAuditTitle('');
+      setAuditDesc('');
+      setAuditBody('');
+      setAuditAttachments([]);
+      await loadAll();
+      showSuccess('Denetim raporu İcra Birimine, Kurul Başkanına ve Yüksek Konseye gönderildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleReplyAuditReport = async (reportId: number) => {
+    const text = (replyTexts[reportId] || '').trim();
+    if (!text) return;
+    setNotice(null);
+    try {
+      await apiFetch(`/api/audit-reports/${reportId}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ reply_text: text }),
+      });
+      setReplyTexts((prev) => ({ ...prev, [reportId]: '' }));
+      await loadAll();
+      showSuccess('Rapora yanıt gönderildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateMinute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!minuteReportId) return;
+    setNotice(null);
+    try {
+      await apiFetch('/api/minutes', {
+        method: 'POST',
+        body: JSON.stringify({
+          report_id: minuteReportId,
+          title: minuteTitle,
+          minute_date: minuteDate,
+          body_text: minuteBody,
+          attachment_ids: minuteAttachments.map((a) => a.id),
+        }),
+      });
+      setMinuteReportId(null);
+      setMinuteTitle('');
+      setMinuteBody('');
+      setMinuteAttachments([]);
+      await loadAll();
+      showSuccess('Tutanak oluşturuldu, Denetim Birimi ve Kurul Başkanına iletildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateGoal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/marketing/goals', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: goalTitle,
+          description: goalDesc,
+          target_date: goalDate,
+          status: goalStatus,
+          completion_rate: goalRate,
+        }),
+      });
+      setGoalTitle('');
+      setGoalDesc('');
+      setGoalRate(0);
+      await loadAll();
+      showSuccess('Kampanya hedefi kaydedildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateStrategy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/marketing/strategies', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: stratTitle,
+          description: stratDesc,
+          campaign_date: stratDate,
+          attachment_ids: stratAttachments.map((a) => a.id),
+        }),
+      });
+      setStratTitle('');
+      setStratDesc('');
+      setStratAttachments([]);
+      await loadAll();
+      showSuccess('Reklam ve kampanya stratejisi kaydedildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleAddFinance = async (type: 'gelir' | 'gider', e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      const payload =
+        type === 'gelir'
+          ? {
+              entry_type: 'gelir',
+              source_or_place: incSource,
+              category: 'Gelir',
+              description: incDesc,
+              amount: incAmount,
+              entry_date: incDate,
+              related_council_id: incCouncilId ? Number(incCouncilId) : null,
+              related_unit_id: incUnitId ? Number(incUnitId) : null,
+              attachment_ids: incAttachments.map((a) => a.id),
+            }
+          : {
+              entry_type: 'gider',
+              source_or_place: expPlace,
+              category: expCategory,
+              description: expDesc,
+              amount: expAmount,
+              entry_date: expDate,
+              related_council_id: expCouncilId ? Number(expCouncilId) : null,
+              related_unit_id: expUnitId ? Number(expUnitId) : null,
+              attachment_ids: expAttachments.map((a) => a.id),
+            };
+      await apiFetch('/api/finance/entries', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (type === 'gelir') {
+        setIncSource('');
+        setIncDesc('');
+        setIncAmount(0);
+        setIncAttachments([]);
+        setSelectedPeriod(incDate.slice(0, 7));
+      } else {
+        setExpPlace('');
+        setExpCategory('');
+        setExpDesc('');
+        setExpAmount(0);
+        setExpAttachments([]);
+        setSelectedPeriod(expDate.slice(0, 7));
+      }
+      await loadAll();
+      showSuccess(type === 'gelir' ? 'Gelir kaydı eklendi.' : 'Gider kaydı eklendi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleSaveFinanceRevision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry) return;
+    setNotice(null);
+    try {
+      await apiFetch(`/api/finance/entries/${editingEntry.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          source_or_place: editSource,
+          category: editCategory,
+          description: editDesc,
+          amount: editAmount,
+          reason: editReason,
+        }),
+      });
+      setEditingEntry(null);
+      await loadAll();
+      showSuccess('Mali kayıt revize edildi. Eski değerler denetim geçmişinde korundu.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleCreateIntelReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/intelligence/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          source_unit_id: unit.id,
+          title: intelTitle,
+          report_date: intelDate,
+          body_text: intelBody,
+          sent_to_crisis_unit: sendToCrisis,
+          sent_to_council_chair: sendToChair,
+          attachment_ids: intelAttachments.map((a) => a.id),
+        }),
+      });
+      setIntelTitle('');
+      setIntelBody('');
+      setSendToCrisis(false);
+      setSendToChair(false);
+      setIntelAttachments([]);
+      await loadAll();
+      showSuccess('İstihbarat raporu kaydedildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handlePublishEmergency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/emergencies', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: emTitle,
+          body_text: emBody,
+          attachment_ids: emAttachments.map((a) => a.id),
+        }),
+      });
+      setEmTitle('');
+      setEmBody('');
+      setEmAttachments([]);
+      showSuccess('Acil Durum Bildirisi tüm kullanıcıların ekranına canlı olarak yayınlandı.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleSendChairNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    try {
+      await apiFetch('/api/correspondence', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient_council_id: unit.council_id,
+          title: chairMsgTitle,
+          body_text: chairMsgBody,
+          attachment_ids: chairMsgAttachments.map((a) => a.id),
+        }),
+      });
+      setChairMsgTitle('');
+      setChairMsgBody('');
+      setChairMsgAttachments([]);
+      showSuccess('Yazı ve ekler kurul başkanınıza iletildi.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  // Tabs per unit type
+  const tabs = useMemo(() => {
+    const list: Array<{ id: string; label: string }> = [];
+    if (['advisory', 'academy', 'library', 'deck', 'store', 'marketing'].includes(panelType)) {
+      list.push({ id: 'developments', label: 'Gelişmeler' });
+    }
+    if (['advisory', 'academy', 'library', 'deck', 'store'].includes(panelType)) {
+      list.push({ id: 'sales', label: 'Satış Kayıtları' });
+    }
+    if (panelType === 'store') {
+      list.push({ id: 'inventory', label: 'Ürün Stoğu ve Tarihçe' });
+    }
+    if (panelType === 'audit') {
+      list.push({ id: 'audit_reports', label: 'Denetim Raporları & Tutanaklar' });
+    }
+    if (panelType === 'executive_minutes') {
+      list.push({ id: 'exec_reports', label: 'Denetim Raporları & Tutanak Hazırlama' });
+    }
+    if (panelType === 'marketing') {
+      list.push({ id: 'mkt_goals', label: 'Bu Ayın Hedefleri & Stratejiler' });
+      if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
+    }
+    if (panelType === 'budget') {
+      list.push({ id: 'budget_ledger', label: 'Gelir & Gider Defteri' });
+    }
+    if (panelType === 'intel_internal' || panelType === 'intel_external') {
+      list.push({ id: 'intel_reports', label: 'İstihbarat Raporları' });
+      if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
+    }
+    if (panelType === 'crisis') {
+      list.push({ id: 'crisis_inbox', label: 'Gelen İstihbarat Raporları' });
+      list.push({ id: 'intel_reports', label: 'Kriz Birimi Raporları' });
+      if (canEdit || currentUser.scope === 'top_executive') {
+        list.push({ id: 'emergency_publish', label: 'Acil Durum Bildirisi Gönder' });
+      }
+      if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
+    }
+    if (canEdit && currentUser.scope === 'unit_head') {
+      list.push({ id: 'chair_note', label: 'Kurul Başkanına Yazı Gönder' });
+    }
+    return list;
+  }, [panelType, canEdit, currentUser.scope]);
+
+  // Finance computed totals
+  const incomeRows = financeEntries.filter((e) => e.entry_type === 'gelir');
+  const expenseRows = financeEntries.filter((e) => e.entry_type === 'gider');
+  const totalIncome = incomeRows.reduce((acc, e) => acc + Number(e.amount || 0), 0);
+  const totalExpense = expenseRows.reduce((acc, e) => acc + Number(e.amount || 0), 0);
+  const netBalance = totalIncome - totalExpense;
+
+  // Store upcoming shipping alert
+  const dueShipments = useMemo(() => {
+    if (panelType !== 'store') return [];
+    return sales.filter((s) => {
+      if (s.product_type !== 'fiziki' || s.is_shipped || !s.ship_due_date) return false;
+      const diff =
+        (new Date(s.ship_due_date).getTime() - new Date(todayStr).getTime()) / (1000 * 3600 * 24);
+      return diff <= 2;
+    });
+  }, [panelType, sales, todayStr]);
+
+  // Academy monthly stats
+  const academyMonthlyDevs = developments.filter((d) =>
+    d.event_date.startsWith(currentMonth)
+  ).length;
+  const academyMonthlySales = sales.filter((s) => s.sale_date.startsWith(currentMonth));
+  const academyMonthlyRev = academyMonthlySales.reduce(
+    (acc, s) => acc + Number(s.amount_received || 0),
+    0
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Unit Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#261F27] pb-5">
+        <div>
+          <div className="text-xs text-[#C8A45D] mb-1">
+            {unit.council_name || 'Kurul'} <span aria-hidden="true">/</span> {unit.head_role_title}
+          </div>
+          <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">{unit.name}</h2>
+          <p className="text-sm text-[#A89F97] mt-1">{unit.description}</p>
+        </div>
+      </div>
+
+      {/* Academy KPI Strip */}
+      {panelType === 'academy' && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
+            <div className="text-xs text-[#A89F97]">Bu Ay Oluşturulan Eğitim / Gelişme</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+              {academyMonthlyDevs}
+            </div>
+          </div>
+          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
+            <div className="text-xs text-[#A89F97]">Bu Ay Kayıtlı Satış</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+              {academyMonthlySales.length}
+            </div>
+          </div>
+          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
+            <div className="text-xs text-[#A89F97]">Bu Ay Eğitim Geliri</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-[#E2C483] mt-1">
+              {formatCurrency(academyMonthlyRev)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Store due shipment reminder */}
+      {dueShipments.length > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+          <div className="text-xs text-amber-100 space-y-1">
+            <div className="font-semibold">
+              Yaklaşan veya Gecikmiş Fiziki Kargo Hatırlatması ({dueShipments.length} sipariş)
+            </div>
+            <div>
+              {dueShipments.map((s) => `${s.item_name} (${s.ship_due_date})`).join(' · ')}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs ${
+            notice.type === 'ok'
+              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+              : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap gap-1.5 border-b border-[#221C22] pb-3">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40'
+                : 'bg-[#110F14] text-[#A89F97] border border-[#261F27] hover:text-[#F3EFE8]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB: DEVELOPMENTS */}
+      {activeTab === 'developments' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {canEdit && (
+            <form
+              onSubmit={handleCreateDevelopment}
+              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-4"
+            >
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gelişme Kaydet</h3>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Başlık</label>
+                <input
+                  type="text"
+                  required
+                  value={devTitle}
+                  onChange={(e) => setDevTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Tarih</label>
+                <input
+                  type="date"
+                  required
+                  value={devDate}
+                  onChange={(e) => setDevDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">
+                  {panelType === 'academy' ? 'Eğitim veya Çalışma Açıklaması' : 'Gelişme Açıklaması'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={devDesc}
+                  onChange={(e) => setDevDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Detay Metni</label>
+                <textarea
+                  rows={3}
+                  value={devBody}
+                  onChange={(e) => setDevBody(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <AttachmentUploader
+                attachments={devAttachments}
+                onChange={setDevAttachments}
+                category="gelisme"
+                unitId={unit.id}
+                councilId={unit.council_id}
+              />
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+              >
+                Kaydet
+              </button>
+            </form>
+          )}
+
+          <div
+            className={`${
+              canEdit ? 'lg:col-span-7' : 'lg:col-span-12'
+            } space-y-3`}
+          >
+            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              Birim Gelişme Arşivi ({developments.length})
+            </h3>
+            {developments.length === 0 ? (
+              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                Henüz kaydedilmiş gelişme bulunmamaktadır.
+              </div>
+            ) : (
+              developments.map((d) => (
+                <div
+                  key={d.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A89F97]">
+                    <span className="font-mono tabular-nums text-[#C8A45D]">{d.event_date}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{d.author_name}</span>
+                  </div>
+                  <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{d.title}</h4>
+                  {d.description && (
+                    <p className="text-sm text-[#D8CFC4] leading-relaxed">{d.description}</p>
+                  )}
+                  {d.body_text && (
+                    <p className="text-xs text-[#A89F97] whitespace-pre-wrap leading-relaxed">
+                      {d.body_text}
+                    </p>
+                  )}
+                  <AttachmentList attachments={d.attachments} />
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: SALES */}
+      {activeTab === 'sales' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {canEdit && (
+            <form
+              onSubmit={handleCreateSale}
+              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+            >
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                {panelType === 'advisory' ? 'Satış Ekle' : 'Satış Kaydet'}
+              </h3>
+
+              {panelType === 'store' && (
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">
+                    Stoktan Ürün Seç (Otomatik Stok Düşümü)
+                  </label>
+                  <select
+                    value={selectedInvId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedInvId(val);
+                      const found = inventory.find((i) => String(i.id) === val);
+                      if (found) {
+                        setSaleItemName(found.product_name);
+                        setSaleListedPrice(found.unit_price * saleQty);
+                        setSaleAmount(found.unit_price * saleQty);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="">-- Manuel ürün adı gir --</option>
+                    {inventory.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.product_name} (Stok: {i.stock_quantity} · {formatCurrency(i.unit_price)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">
+                  {panelType === 'advisory'
+                    ? 'Ürün veya Hizmet Adı'
+                    : panelType === 'academy'
+                      ? 'Ürün veya Eğitim Adı'
+                      : 'Ürün Adı'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={saleItemName}
+                  onChange={(e) => setSaleItemName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+
+              {panelType === 'store' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Satılan Adet</label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={saleQty}
+                      onChange={(e) => setSaleQty(Math.max(1, Number(e.target.value)))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Ürün Türü</label>
+                    <select
+                      value={saleProductType}
+                      onChange={(e) =>
+                        setSaleProductType(e.target.value as 'fiziki' | 'dijital')
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    >
+                      <option value="fiziki">Fiziki Ürün</option>
+                      <option value="dijital">Dijital Ürün</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">
+                  {panelType === 'advisory' ? 'Müşteri Adı' : 'Satın Alan Kişinin Adı'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={saleCustomer}
+                  onChange={(e) => setSaleCustomer(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+
+              {(panelType === 'advisory' || panelType === 'store') && (
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">
+                    Müşteri Bilgileri (Gizli)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={saleCustomerInfo}
+                    onChange={(e) => setSaleCustomerInfo(e.target.value)}
+                    placeholder="İletişim, adres veya özel notlar..."
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                {(panelType === 'library' || panelType === 'deck' || panelType === 'store') && (
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">
+                      {panelType === 'store' ? 'Satış Tutarı (TL)' : 'Ürün Ücreti (TL)'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={saleListedPrice}
+                      onChange={(e) => setSaleListedPrice(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+                <div className={panelType === 'advisory' || panelType === 'academy' ? 'col-span-2' : ''}>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Alınan Ücret (TL)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    value={saleAmount}
+                    onChange={(e) => setSaleAmount(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className={panelType === 'advisory' ? '' : 'col-span-2'}>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Satış Tarihi</label>
+                  <input
+                    type="date"
+                    required
+                    value={saleDate}
+                    onChange={(e) => setSaleDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                {panelType === 'advisory' && (
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Randevu Tarihi</label>
+                    <input
+                      type="date"
+                      value={saleAppDate}
+                      onChange={(e) => setSaleAppDate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {panelType === 'store' && saleProductType === 'fiziki' && (
+                <div className="p-3.5 rounded-lg border border-[#2A2229] bg-[#0C0A0E] space-y-3">
+                  <div className="text-xs font-semibold text-[#E2C483]">
+                    Fiziki Ürün Kargo Bilgileri
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#BFB5AC] mb-1">
+                        Kargoya Verilecek Tarih
+                      </label>
+                      <input
+                        type="date"
+                        value={shipDueDate}
+                        onChange={(e) => setShipDueDate(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BFB5AC] mb-1">Kargo Durumu</label>
+                      <select
+                        value={shipStatus}
+                        onChange={(e) => setShipStatus(e.target.value as ShippingStatus)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      >
+                        {SHIPPING_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#BFB5AC] mb-1">Kargo Takip No</label>
+                      <input
+                        type="text"
+                        value={trackingNo}
+                        onChange={(e) => setTrackingNo(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BFB5AC] mb-1">
+                        Kargoya Verildiği Tarih
+                      </label>
+                      <input
+                        type="date"
+                        value={shippedAt}
+                        onChange={(e) => setShippedAt(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      />
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-[#F3EFE8] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isShipped}
+                      onChange={(e) => {
+                        setIsShipped(e.target.checked);
+                        if (e.target.checked) setShipStatus('Kargoya verildi');
+                      }}
+                      className="accent-[#7C1D30]"
+                    />
+                    <span>Kargoya verildi olarak işaretle</span>
+                  </label>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Satış Açıklaması</label>
+                <textarea
+                  rows={2}
+                  value={saleDesc}
+                  onChange={(e) => setSaleDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+
+              <AttachmentUploader
+                attachments={saleAttachments}
+                onChange={setSaleAttachments}
+                category="satis"
+                unitId={unit.id}
+                councilId={unit.council_id}
+              />
+
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+              >
+                Satışı Kaydet
+              </button>
+            </form>
+          )}
+
+          <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                Satış Kayıtları ({sales.length})
+              </h3>
+              <span className="font-mono tabular-nums text-sm text-[#E2C483]">
+                Toplam: {formatCurrency(sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
+              </span>
+            </div>
+
+            {sales.length === 0 ? (
+              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                Henüz satış kaydı bulunmamaktadır.
+              </div>
+            ) : (
+              sales.map((s) => (
+                <div
+                  key={s.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">
+                      {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
+                    </h4>
+                    <span className="font-mono tabular-nums text-sm font-semibold text-[#E2C483]">
+                      {formatCurrency(s.amount_received)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A89F97]">
+                    <span className="font-mono tabular-nums">{s.sale_date}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Müşteri: {s.customer_name || '-'}</span>
+                    {s.appointment_date && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Randevu: {s.appointment_date}</span>
+                      </>
+                    )}
+                    {s.product_type !== 'hizmet' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{s.product_type === 'fiziki' ? 'Fiziki Ürün' : 'Dijital Ürün'}</span>
+                      </>
+                    )}
+                  </div>
+                  {s.customer_info && (
+                    <div className="text-xs text-[#D8CFC4] bg-[#0B090D] border border-[#221C22] rounded-lg px-3 py-2">
+                      Müşteri Bilgisi: {s.customer_info}
+                    </div>
+                  )}
+                  {s.description && <p className="text-xs text-[#BFB5AC]">{s.description}</p>}
+
+                  {s.product_type === 'fiziki' && (
+                    <div className="pt-2 border-t border-[#221C22] flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="text-[#BFB5AC] space-x-2">
+                        <span>Durum: {s.shipping_status}</span>
+                        {s.ship_due_date && (
+                          <span className="font-mono">· Hedef Kargo: {s.ship_due_date}</span>
+                        )}
+                        {s.tracking_number && (
+                          <span className="font-mono text-[#E2C483]">
+                            · Takip: {s.tracking_number}
+                          </span>
+                        )}
+                      </div>
+                      {canEdit && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={s.shipping_status || 'Yeni sipariş'}
+                            onChange={(e) =>
+                              handleUpdateShipping(
+                                s.id,
+                                e.target.value as ShippingStatus,
+                                e.target.value === 'Kargoya verildi' ||
+                                  e.target.value === 'Tamamlandı',
+                                s.tracking_number
+                              )
+                            }
+                            className="px-2.5 py-1 text-xs rounded-md border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                          >
+                            {SHIPPING_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                          {!s.is_shipped && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateShipping(s.id, 'Tamamlandı', true, s.tracking_number)
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Kargoya Verildi / Tamamla</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <AttachmentList attachments={s.attachments} />
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: INVENTORY (THE WITCHES STORE) */}
+      {activeTab === 'inventory' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {canEdit && (
+              <form
+                onSubmit={handleCreateInventory}
+                className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+              >
+                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  Ürün Stoğu Ekle
+                </h3>
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Ürün Adı</label>
+                  <input
+                    type="text"
+                    required
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Kategori</label>
+                    <input
+                      type="text"
+                      value={prodCategory}
+                      onChange={(e) => setProdCategory(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Stok Giriş Tarihi</label>
+                    <input
+                      type="date"
+                      value={prodDate}
+                      onChange={(e) => setProdDate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Stok Miktarı</label>
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      value={prodQty}
+                      onChange={(e) => setProdQty(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BFB5AC] mb-1">Birim Fiyat (TL)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      required
+                      value={prodPrice}
+                      onChange={(e) => setProdPrice(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Açıklama</label>
+                  <textarea
+                    rows={2}
+                    value={prodDesc}
+                    onChange={(e) => setProdDesc(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <AttachmentUploader
+                  attachments={prodAttachments}
+                  onChange={setProdAttachments}
+                  category="stok"
+                  unitId={unit.id}
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+                >
+                  Stok Kaydet
+                </button>
+              </form>
+            )}
+
+            <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                Mevcut Ürün Stoğu ({inventory.length})
+              </h3>
+              {inventory.length === 0 ? (
+                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                  Stokta ürün bulunmamaktadır.
+                </div>
+              ) : (
+                <div className="border border-[#261F27] bg-[#110F14] rounded-xl overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#261F27] text-[#A89F97]">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Ürün</th>
+                        <th className="px-4 py-3 font-medium">Kategori</th>
+                        <th className="px-4 py-3 font-medium text-right">Birim Fiyat</th>
+                        <th className="px-4 py-3 font-medium text-right">Stok</th>
+                        {canEdit && <th className="px-4 py-3 font-medium text-right">Hızlı İşlem</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1E1920]">
+                      {inventory.map((item) => (
+                        <tr key={item.id} className="hover:bg-[#17131A]">
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-[#F3EFE8]">{item.product_name}</div>
+                            {item.description && (
+                              <div className="text-[11px] text-[#8E847C]">{item.description}</div>
+                            )}
+                            <AttachmentList attachments={item.attachments} />
+                          </td>
+                          <td className="px-4 py-3 text-[#BFB5AC]">{item.category || '-'}</td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#E2C483]">
+                            {formatCurrency(item.unit_price)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#F8F3EA]">
+                            {item.stock_quantity}
+                          </td>
+                          {canEdit && (
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await apiFetch(`/api/inventory/${item.id}/adjust`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ delta: 1, reason: 'Manuel +1 ekleme' }),
+                                    });
+                                    loadAll();
+                                  }}
+                                  className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-[#C8A45D] cursor-pointer"
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await apiFetch(`/api/inventory/${item.id}/adjust`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ delta: -1, reason: 'Manuel -1 düşüm' }),
+                                    });
+                                    loadAll();
+                                  }}
+                                  className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-rose-400 cursor-pointer"
+                                >
+                                  -1
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {invHistory.length > 0 && (
+                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2 mt-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#E2C483]">
+                    <Package className="w-4 h-4" />
+                    <span>Stok Hareket Tarihçesi</span>
+                  </div>
+                  <div className="divide-y divide-[#1E1920] max-h-60 overflow-y-auto text-xs">
+                    {invHistory.map((h) => (
+                      <div key={h.id} className="py-2 flex flex-wrap justify-between gap-2">
+                        <div>
+                          <span className="text-[#F3EFE8] font-medium">{h.product_name}</span>
+                          <span className="text-[#8E847C]"> · {h.reason} · {h.actor_name}</span>
+                        </div>
+                        <div className="font-mono tabular-nums">
+                          <span className={h.change_amount >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                            {h.change_amount >= 0 ? `+${h.change_amount}` : h.change_amount}
+                          </span>
+                          <span className="text-[#8E847C]">
+                            {' '}
+                            ({h.previous_qty} → {h.new_qty})
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: DENETİM & İCRA */}
+      {(activeTab === 'audit_reports' || activeTab === 'exec_reports') && (
+        <div className="space-y-6">
+          {activeTab === 'audit_reports' && canEdit && (
+            <form
+              onSubmit={handleCreateAuditReport}
+              className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-4"
+            >
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                Denetim Raporu Ekle ve Gönder
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Başlığı</label>
+                  <input
+                    type="text"
+                    required
+                    value={auditTitle}
+                    onChange={(e) => setAuditTitle(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Tarihi</label>
+                  <input
+                    type="date"
+                    required
+                    value={auditDate}
+                    onChange={(e) => setAuditDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Açıklaması</label>
+                <input
+                  type="text"
+                  value={auditDesc}
+                  onChange={(e) => setAuditDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Metni</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={auditBody}
+                  onChange={(e) => setAuditBody(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <AttachmentUploader
+                attachments={auditAttachments}
+                onChange={setAuditAttachments}
+                category="denetim"
+                unitId={unit.id}
+                councilId={unit.council_id}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Raporu Gönder (İcra + Yüksek İdare + Yüksek Konsey)
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Minute creation form when triggered by İcra Birimi */}
+          {minuteReportId && canEdit && (
+            <form
+              onSubmit={handleCreateMinute}
+              className="border border-[#C8A45D]/50 bg-[#171219] rounded-xl p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif text-xl font-semibold text-[#E2C483]">
+                  İlişkili Tutanak Oluştur (Rapor #{minuteReportId})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setMinuteReportId(null)}
+                  className="text-xs text-[#A89F97] hover:text-[#F3EFE8]"
+                >
+                  İptal
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Başlığı</label>
+                  <input
+                    type="text"
+                    required
+                    value={minuteTitle}
+                    onChange={(e) => setMinuteTitle(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Tarihi</label>
+                  <input
+                    type="date"
+                    required
+                    value={minuteDate}
+                    onChange={(e) => setMinuteDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Metni</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={minuteBody}
+                  onChange={(e) => setMinuteBody(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+              </div>
+              <AttachmentUploader
+                attachments={minuteAttachments}
+                onChange={setMinuteAttachments}
+                category="tutanak"
+                unitId={unit.id}
+                councilId={unit.council_id}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Tutanağı Gönder
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Reports List */}
+          <div className="space-y-4">
+            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              Denetim Raporları ve İlişkili İcra Tutanakları ({auditReports.length})
+            </h3>
+            {auditReports.length === 0 ? (
+              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                Henüz denetim raporu bulunmamaktadır.
+              </div>
+            ) : (
+              auditReports.map((rep) => (
+                <div
+                  key={rep.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-[#A89F97] space-x-2">
+                        <span className="font-mono text-[#C8A45D]">Rapor #{rep.id}</span>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">{rep.report_date}</span>
+                        <span>·</span>
+                        <span>{rep.author_name}</span>
+                      </div>
+                      <h4 className="font-serif text-xl font-semibold text-[#F8F3EA] mt-1">
+                        {rep.title}
+                      </h4>
+                      {rep.description && (
+                        <p className="text-xs text-[#BFB5AC] mt-1">{rep.description}</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveReportModal(rep)}
+                        className="px-3 py-1.5 text-xs rounded-lg border border-[#342931] bg-[#0B090D] text-[#E2C483] hover:border-[#C8A45D] cursor-pointer"
+                      >
+                        Raporu Görüntüle
+                      </button>
+                      {(panelType === 'executive_minutes' || currentUser.scope === 'top_executive') &&
+                        canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMinuteReportId(rep.id);
+                              setMinuteTitle(`${rep.title} - İcra Tutanağı`);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                          >
+                            <FilePlus2 className="w-3.5 h-3.5" />
+                            <span>Tutanak Oluştur</span>
+                          </button>
+                        )}
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap leading-relaxed">
+                    {rep.body_text}
+                  </p>
+                  <AttachmentList attachments={rep.attachments} />
+
+                  {/* Replies */}
+                  {rep.replies.length > 0 && (
+                    <div className="pt-3 border-t border-[#221C22] space-y-2">
+                      <div className="text-xs font-semibold text-[#C8A45D]">Rapor Yanıtları</div>
+                      {rep.replies.map((rp) => (
+                        <div
+                          key={rp.id}
+                          className="p-3 rounded-lg bg-[#0B090D] border border-[#221C22] text-xs space-y-1"
+                        >
+                          <div className="text-[#A89F97]">
+                            <span className="text-[#F3EFE8] font-medium">{rp.author_name}</span> ({rp.author_title}) ·{' '}
+                            <span className="font-mono">{rp.created_at.slice(0, 16)}</span>
+                          </div>
+                          <p className="text-[#E8DFD3]">{rp.reply_text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick reply box */}
+                  <div className="flex gap-2 pt-2">
+                    <input
+                      type="text"
+                      value={replyTexts[rep.id] || ''}
+                      onChange={(e) =>
+                        setReplyTexts((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                      }
+                      placeholder="Rapora yanıt yazın..."
+                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleReplyAuditReport(rep.id)}
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-[#342931] bg-[#161218] text-[#F3EFE8] hover:border-[#C8A45D] cursor-pointer whitespace-nowrap"
+                    >
+                      Rapora Yanıt Ver
+                    </button>
+                  </div>
+
+                  {/* Linked Minutes */}
+                  {rep.minutes.length > 0 && (
+                    <div className="pt-3 border-t border-[#221C22] space-y-2">
+                      <div className="text-xs font-semibold text-[#E2C483]">
+                        İlişkili İcra Tutanakları ({rep.minutes.length})
+                      </div>
+                      {rep.minutes.map((m) => (
+                        <div
+                          key={m.id}
+                          className="p-3.5 rounded-lg bg-[#161218] border border-[#C8A45D]/30 text-xs space-y-1.5"
+                        >
+                          <div className="flex flex-wrap justify-between gap-2 text-[#A89F97]">
+                            <span className="font-semibold text-[#F8F3EA]">{m.title}</span>
+                            <span className="font-mono">
+                              {m.minute_date} · {m.author_name}
+                            </span>
+                          </div>
+                          <p className="text-[#D8CFC4] whitespace-pre-wrap">{m.body_text}</p>
+                          <AttachmentList attachments={m.attachments} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {activeReportModal && (
+            <div
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setActiveReportModal(null)}
+            >
+              <div
+                className="max-w-2xl w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-4 border-b border-[#221C22] pb-3">
+                  <div>
+                    <div className="text-xs text-[#C8A45D] font-mono">
+                      Denetim Raporu #{activeReportModal.id} · {activeReportModal.report_date}
+                    </div>
+                    <h4 className="font-serif text-2xl font-semibold text-[#F8F3EA]">
+                      {activeReportModal.title}
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveReportModal(null)}
+                    className="px-3 py-1 text-xs rounded-md border border-[#342931] text-[#BFB5AC]"
+                  >
+                    Kapat
+                  </button>
+                </div>
+                <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap leading-relaxed">
+                  {activeReportModal.body_text}
+                </p>
+                <AttachmentList attachments={activeReportModal.attachments} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: MARKETING GOALS & STRATEGIES */}
+      {activeTab === 'mkt_goals' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div className="space-y-4">
+            {canEdit && (
+              <form
+                onSubmit={handleCreateGoal}
+                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+              >
+                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  Bu Ayın Hedefleri
+                </h3>
+                <input
+                  type="text"
+                  required
+                  placeholder="Hedef başlığı"
+                  value={goalTitle}
+                  onChange={(e) => setGoalTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <textarea
+                  rows={2}
+                  placeholder="Hedef açıklaması"
+                  value={goalDesc}
+                  onChange={(e) => setGoalDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="date"
+                    value={goalDate}
+                    onChange={(e) => setGoalDate(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                  <select
+                    value={goalStatus}
+                    onChange={(e) => setGoalStatus(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="Planlandı">Planlandı</option>
+                    <option value="Devam ediyor">Devam ediyor</option>
+                    <option value="Tamamlandı">Tamamlandı</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={goalRate}
+                    onChange={(e) => setGoalRate(Number(e.target.value))}
+                    placeholder="%"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Hedef Ekle
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-3">
+              {goals.map((g) => (
+                <div
+                  key={g.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs text-[#A89F97]">
+                    <span className="font-mono">{g.target_date}</span>
+                    <span className="text-[#E2C483] font-mono tabular-nums">
+                      {g.status} · %{g.completion_rate}
+                    </span>
+                  </div>
+                  <div className="font-serif text-lg font-semibold text-[#F8F3EA]">{g.title}</div>
+                  {g.description && <p className="text-xs text-[#BFB5AC]">{g.description}</p>}
+                  <div className="h-1.5 rounded-full bg-[#1F1922] overflow-hidden">
+                    <div
+                      className="h-full bg-[#C8A45D]"
+                      style={{ width: `${g.completion_rate}%` }}
+                    />
+                  </div>
+                  {canEdit && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiFetch(`/api/marketing/goals/${g.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                              status: 'Tamamlandı',
+                              completion_rate: 100,
+                            }),
+                          });
+                          loadAll();
+                        }}
+                        className="text-[11px] text-[#C8A45D] hover:underline cursor-pointer"
+                      >
+                        %100 Tamamlandı İşaretle
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {canEdit && (
+              <form
+                onSubmit={handleCreateStrategy}
+                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+              >
+                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  Reklam ve Kampanya Stratejileri
+                </h3>
+                <input
+                  type="text"
+                  required
+                  placeholder="Strateji başlığı"
+                  value={stratTitle}
+                  onChange={(e) => setStratTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <input
+                  type="date"
+                  value={stratDate}
+                  onChange={(e) => setStratDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <textarea
+                  rows={3}
+                  placeholder="Strateji açıklaması"
+                  value={stratDesc}
+                  onChange={(e) => setStratDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <AttachmentUploader
+                  attachments={stratAttachments}
+                  onChange={setStratAttachments}
+                  category="strateji"
+                  unitId={unit.id}
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Strateji Kaydet
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-3">
+              {strategies.map((s) => (
+                <div
+                  key={s.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2"
+                >
+                  <div className="text-xs text-[#A89F97] font-mono">
+                    {s.campaign_date} · {s.author_name}
+                  </div>
+                  <div className="font-serif text-lg font-semibold text-[#F8F3EA]">{s.title}</div>
+                  <p className="text-xs text-[#D8CFC4] whitespace-pre-wrap">{s.description}</p>
+                  <AttachmentList attachments={s.attachments} />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: BUDGET & FINANCIAL LEDGER */}
+      {activeTab === 'budget_ledger' && (
+        <div className="space-y-6">
+          {/* Period selector + Summary strip */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-[#261F27] bg-[#110F14] rounded-xl p-4">
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-[#BFB5AC]">Mali Dönem:</span>
+              <select
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] font-mono"
+              >
+                {financePeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-6 text-xs">
+              <div>
+                <span className="text-[#A89F97]">Toplam Gelir: </span>
+                <span className="font-mono tabular-nums font-semibold text-emerald-400">
+                  {formatCurrency(totalIncome)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[#A89F97]">Toplam Gider: </span>
+                <span className="font-mono tabular-nums font-semibold text-rose-400">
+                  {formatCurrency(totalExpense)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[#A89F97]">Net Bakiye: </span>
+                <span className="font-mono tabular-nums font-semibold text-[#E2C483]">
+                  {formatCurrency(netBalance)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {canEdit && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Gelir Ekle */}
+              <form
+                onSubmit={(e) => handleAddFinance('gelir', e)}
+                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+              >
+                <div className="flex items-center gap-2 text-emerald-400">
+                  <TrendingUp className="w-4 h-4" />
+                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gelir Ekle</h3>
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Gelirin kaynağı"
+                  value={incSource}
+                  onChange={(e) => setIncSource(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="0.01"
+                    required
+                    placeholder="Gelir tutarı (TL)"
+                    value={incAmount || ''}
+                    onChange={(e) => setIncAmount(Number(e.target.value))}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                  />
+                  <input
+                    type="date"
+                    required
+                    value={incDate}
+                    onChange={(e) => setIncDate(e.target.value)}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <select
+                    value={incCouncilId}
+                    onChange={(e) => setIncCouncilId(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="">İlgili Kurul (Opsiyonel)</option>
+                    {councils.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={incUnitId}
+                    onChange={(e) => setIncUnitId(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="">İlgili Birim (Opsiyonel)</option>
+                    {units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  placeholder="Gelir açıklaması"
+                  value={incDesc}
+                  onChange={(e) => setIncDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <AttachmentUploader
+                  attachments={incAttachments}
+                  onChange={setIncAttachments}
+                  category="gelir"
+                  unitId={unit.id}
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Geliri Kaydet
+                </button>
+              </form>
+
+              {/* Gider Ekle */}
+              <form
+                onSubmit={(e) => handleAddFinance('gider', e)}
+                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+              >
+                <div className="flex items-center gap-2 text-rose-400">
+                  <TrendingDown className="w-4 h-4" />
+                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gider Ekle</h3>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Giderin yapıldığı yer"
+                    value={expPlace}
+                    onChange={(e) => setExpPlace(e.target.value)}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Gider kategorisi"
+                    value={expCategory}
+                    onChange={(e) => setExpCategory(e.target.value)}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="0.01"
+                    required
+                    placeholder="Gider tutarı (TL)"
+                    value={expAmount || ''}
+                    onChange={(e) => setExpAmount(Number(e.target.value))}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                  />
+                  <input
+                    type="date"
+                    required
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <select
+                    value={expCouncilId}
+                    onChange={(e) => setExpCouncilId(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="">İlgili Kurul (Opsiyonel)</option>
+                    {councils.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={expUnitId}
+                    onChange={(e) => setExpUnitId(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  >
+                    <option value="">İlgili Birim (Opsiyonel)</option>
+                    {units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  placeholder="Gider açıklaması"
+                  value={expDesc}
+                  onChange={(e) => setExpDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <AttachmentUploader
+                  attachments={expAttachments}
+                  onChange={setExpAttachments}
+                  category="gider"
+                  unitId={unit.id}
+                  label="Fatura, Dekont veya Fotoğraf"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                >
+                  Gideri Kaydet
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Separate Income & Expense Lists */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-3">
+              <h4 className="font-serif text-lg font-semibold text-emerald-300">
+                Gelirler ({incomeRows.length})
+              </h4>
+              {incomeRows.length === 0 ? (
+                <p className="text-xs text-[#8E847C]">Bu dönem için gelir kaydı yok.</p>
+              ) : (
+                incomeRows.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="border border-[#221C22] bg-[#0B090D] rounded-lg p-3.5 space-y-1.5 text-xs"
+                  >
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold text-[#F3EFE8]">{entry.source_or_place}</span>
+                      <span className="font-mono tabular-nums text-emerald-400 font-semibold">
+                        +{formatCurrency(entry.amount)}
+                      </span>
+                    </div>
+                    <div className="text-[#8E847C]">
+                      {entry.entry_date} · {entry.related_unit_name || entry.related_council_name || 'Genel'}
+                    </div>
+                    {entry.description && <p className="text-[#BFB5AC]">{entry.description}</p>}
+                    <AttachmentList attachments={entry.attachments} />
+                    {entry.revisions.length > 0 && (
+                      <div className="pt-1.5 text-[11px] text-[#C8A45D]">
+                        Revizyon Geçmişi: Eski {formatCurrency(entry.revisions[0].previous_amount)} (
+                        {entry.revisions[0].editor_name})
+                      </div>
+                    )}
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEntry(entry);
+                          setEditAmount(entry.amount);
+                          setEditSource(entry.source_or_place);
+                          setEditCategory(entry.category);
+                          setEditDesc(entry.description);
+                          setEditReason('');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-[#A89F97] hover:text-[#E2C483] cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Düzenle (Denetim İzli)</span>
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-3">
+              <h4 className="font-serif text-lg font-semibold text-rose-300">
+                Giderler ({expenseRows.length})
+              </h4>
+              {expenseRows.length === 0 ? (
+                <p className="text-xs text-[#8E847C]">Bu dönem için gider kaydı yok.</p>
+              ) : (
+                expenseRows.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="border border-[#221C22] bg-[#0B090D] rounded-lg p-3.5 space-y-1.5 text-xs"
+                  >
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold text-[#F3EFE8]">
+                        {entry.source_or_place} ({entry.category})
+                      </span>
+                      <span className="font-mono tabular-nums text-rose-400 font-semibold">
+                        -{formatCurrency(entry.amount)}
+                      </span>
+                    </div>
+                    <div className="text-[#8E847C]">
+                      {entry.entry_date} · {entry.related_unit_name || entry.related_council_name || 'Genel'}
+                    </div>
+                    {entry.description && <p className="text-[#BFB5AC]">{entry.description}</p>}
+                    <AttachmentList attachments={entry.attachments} />
+                    {entry.revisions.length > 0 && (
+                      <div className="pt-1.5 text-[11px] text-[#C8A45D]">
+                        Revizyon Geçmişi: Eski {formatCurrency(entry.revisions[0].previous_amount)} (
+                        {entry.revisions[0].editor_name})
+                      </div>
+                    )}
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEntry(entry);
+                          setEditAmount(entry.amount);
+                          setEditSource(entry.source_or_place);
+                          setEditCategory(entry.category);
+                          setEditDesc(entry.description);
+                          setEditReason('');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-[#A89F97] hover:text-[#E2C483] cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Düzenle (Denetim İzli)</span>
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {editingEntry && (
+            <div
+              className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+              onClick={() => setEditingEntry(null)}
+            >
+              <form
+                onSubmit={handleSaveFinanceRevision}
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-md w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-3"
+              >
+                <h4 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  Mali Kayıt Revizyonu #{editingEntry.id}
+                </h4>
+                <p className="text-xs text-[#A89F97]">
+                  Önceki değerler değiştirilemez denetim geçmişinde korunacaktır.
+                </p>
+                <input
+                  type="text"
+                  required
+                  value={editSource}
+                  onChange={(e) => setEditSource(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <input
+                  type="text"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={editAmount}
+                  onChange={(e) => setEditAmount(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                />
+                <textarea
+                  rows={2}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Değişiklik nedeni"
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                />
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingEntry(null)}
+                    className="px-4 py-2 text-xs rounded-lg border border-[#342931] text-[#BFB5AC]"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA]"
+                  >
+                    Revizyonu Kaydet
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: INTELLIGENCE REPORTS */}
+      {activeTab === 'intel_reports' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {canEdit && (
+            <form
+              onSubmit={handleCreateIntelReport}
+              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+            >
+              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                İstihbarat Raporu Ekle
+              </h3>
+              <input
+                type="text"
+                required
+                placeholder="Rapor başlığı"
+                value={intelTitle}
+                onChange={(e) => setIntelTitle(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+              />
+              <input
+                type="date"
+                required
+                value={intelDate}
+                onChange={(e) => setIntelDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+              />
+              <textarea
+                rows={4}
+                required
+                placeholder="Rapor metni..."
+                value={intelBody}
+                onChange={(e) => setIntelBody(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+              />
+              {panelType !== 'crisis' && (
+                <div className="space-y-2 pt-1 text-xs">
+                  <label className="flex items-center gap-2 text-[#E8DFD3] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sendToCrisis}
+                      onChange={(e) => setSendToCrisis(e.target.checked)}
+                      className="accent-[#7C1D30]"
+                    />
+                    <span>Raporu Güvenlik ve Kriz Yönetim Birimine Gönder</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[#E8DFD3] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sendToChair}
+                      onChange={(e) => setSendToChair(e.target.checked)}
+                      className="accent-[#7C1D30]"
+                    />
+                    <span>Kurul Başkanına Özel Bildirim İlet</span>
+                  </label>
+                </div>
+              )}
+              <AttachmentUploader
+                attachments={intelAttachments}
+                onChange={setIntelAttachments}
+                category="istihbarat"
+                unitId={unit.id}
+                councilId={unit.council_id}
+              />
+              <button
+                type="submit"
+                className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+              >
+                Raporu Kaydet
+              </button>
+            </form>
+          )}
+
+          <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
+            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              Birim Rapor Arşivi ({intelReports.length})
+            </h3>
+            {intelReports.length === 0 ? (
+              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                Kayıtlı rapor bulunmamaktadır.
+              </div>
+            ) : (
+              intelReports.map((ir) => (
+                <div
+                  key={ir.id}
+                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+                >
+                  <div className="text-xs text-[#A89F97]">
+                    <span className="font-mono text-[#C8A45D]">{ir.report_date}</span> ·{' '}
+                    {ir.author_name}
+                    {ir.sent_to_crisis_unit ? ' · Kriz Birimine İletildi' : ''}
+                  </div>
+                  <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{ir.title}</h4>
+                  <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap">{ir.body_text}</p>
+                  <AttachmentList attachments={ir.attachments} />
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: CRISIS INBOX */}
+      {activeTab === 'crisis_inbox' && (
+        <div className="space-y-4">
+          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            Gelen İstihbarat Raporları ({crisisInbox.length})
+          </h3>
+          {crisisInbox.length === 0 ? (
+            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+              İç veya Dış İstihbarat birimlerinden iletilmiş rapor bulunmamaktadır.
+            </div>
+          ) : (
+            crisisInbox.map((ir) => (
+              <div
+                key={ir.id}
+                className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+              >
+                <div className="text-xs text-[#C8A45D]">
+                  {ir.source_unit_name} · <span className="font-mono">{ir.report_date}</span> ·{' '}
+                  {ir.author_name}
+                </div>
+                <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{ir.title}</h4>
+                <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap">{ir.body_text}</p>
+                <AttachmentList attachments={ir.attachments} />
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB: EMERGENCY PUBLISH */}
+      {activeTab === 'emergency_publish' && (
+        <form
+          onSubmit={handlePublishEmergency}
+          className="border border-rose-500/40 bg-[#180C10] rounded-xl p-6 space-y-4 max-w-2xl"
+        >
+          <div className="flex items-center gap-2 text-rose-300">
+            <ShieldAlert className="w-5 h-5" />
+            <h3 className="font-serif text-2xl font-semibold text-[#FFF4F4]">
+              Acil Durum Bildirisi Gönder
+            </h3>
+          </div>
+          <p className="text-xs text-rose-200/80">
+            Bu bildiri yayınlandığı anda sistemdeki tüm kullanıcıların ekranında doğrudan görüntülenir
+            ve siz sona erdirene kadar aktif kalır.
+          </p>
+          <input
+            type="text"
+            required
+            placeholder="Bildiri başlığı"
+            value={emTitle}
+            onChange={(e) => setEmTitle(e.target.value)}
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#09080A] text-[#F3EFE8]"
+          />
+          <textarea
+            rows={4}
+            required
+            placeholder="Acil durum bildirisi metni..."
+            value={emBody}
+            onChange={(e) => setEmBody(e.target.value)}
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#09080A] text-[#F3EFE8]"
+          />
+          <AttachmentUploader
+            attachments={emAttachments}
+            onChange={setEmAttachments}
+            category="acil"
+            visibility="all"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-rose-700 hover:bg-rose-600 text-white cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Acil Durum Bildirisini Yayınla</span>
+          </button>
+        </form>
+      )}
+
+      {/* TAB: DIRECTIVES */}
+      {activeTab === 'directives' && (
+        <DirectiveComposer councils={councils} units={units} onSent={onDataChanged} />
+      )}
+
+      {/* TAB: UNIT TO CHAIR NOTE */}
+      {activeTab === 'chair_note' && (
+        <form
+          onSubmit={handleSendChairNote}
+          className="border border-[#2A2229] bg-[#110F14] rounded-xl p-6 space-y-4 max-w-2xl"
+        >
+          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            Kurul Başkanına Yazı ve Fotoğraf Gönder
+          </h3>
+          <p className="text-xs text-[#A89F97]">
+            Alıcı Kurul: <span className="text-[#E2C483]">{unit.council_name}</span>
+          </p>
+          <input
+            type="text"
+            required
+            placeholder="Yazı başlığı"
+            value={chairMsgTitle}
+            onChange={(e) => setChairMsgTitle(e.target.value)}
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+          />
+          <textarea
+            rows={4}
+            required
+            placeholder="Mesajınız..."
+            value={chairMsgBody}
+            onChange={(e) => setChairMsgBody(e.target.value)}
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+          />
+          <AttachmentUploader
+            attachments={chairMsgAttachments}
+            onChange={setChairMsgAttachments}
+            category="yazisma"
+            visibility="council"
+            councilId={unit.council_id}
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Kurul Başkanına Gönder</span>
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
