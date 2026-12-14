@@ -29,8 +29,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
+
   const handleGoogleLogin = async () => {
     setLocalError(null);
+    setUnauthorizedHost(null);
     setSubmitting(true);
     try {
       const fbUser = await signInWithGooglePopup();
@@ -47,8 +51,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       // If needs_bootstrap, onAuthStateChanged in App.tsx sets bootstrapFbUser automatically
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google ile giriş yapılamadı.';
-      if (msg.includes('popup-closed-by-user')) {
+      if (msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedHost(host);
+        setLocalError(
+          `Bu alan adı (${host}) Firebase Authentication yetkili alan adları listesinde kayıtlı değil. Firebase Console → Authentication → Settings → Authorized domains bölümüne bu adresi eklemeniz gerekir.`
+        );
+      } else if (msg.includes('popup-closed-by-user')) {
         setLocalError('Giriş penceresi kapatıldı. Lütfen tekrar deneyin.');
+      } else if (msg.includes('popup-blocked')) {
+        setLocalError(
+          'Tarayıcı Google giriş penceresini engelledi. Lütfen bu site için açılır pencerelere (pop-up) izin verip tekrar deneyin.'
+        );
       } else {
         setLocalError(msg);
       }
@@ -176,8 +190,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
 
             {activeError && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed">
-                {activeError}
+              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed space-y-2">
+                <div>{activeError}</div>
+                {unauthorizedHost && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-rose-500/25">
+                    <span className="font-mono text-[11px] text-[#E2C483] truncate">
+                      {unauthorizedHost}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(unauthorizedHost);
+                          setCopiedHost(true);
+                          setTimeout(() => setCopiedHost(false), 2500);
+                        } catch {
+                          // clipboard fallback ignored
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded border border-[#C8A45D]/40 bg-[#1B1216] text-[11px] text-[#F8F3EA] hover:bg-[#2A1820] shrink-0 cursor-pointer"
+                    >
+                      {copiedHost ? 'Kopyalandı' : 'Alan Adını Kopyala'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
