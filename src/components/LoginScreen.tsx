@@ -8,6 +8,7 @@ import {
   signInWithGooglePopup,
 } from '../lib/portalStore';
 import type { PortalUser } from '../types/portal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   onAuthenticated: (user: PortalUser) => void;
@@ -232,6 +233,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </p>
           </div>
         )}
+
+        <div className="mt-5">
+          <PWAInstallButton variant="card" />
+        </div>
       </div>
     </div>
   );

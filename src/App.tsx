@@ -30,6 +30,8 @@ import { ExamResultsView } from './components/ExamResultsView';
 import { HighCouncilCenter } from './components/HighCouncilCenter';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagementRosterView } from './components/ManagementRosterView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SystemMovementsView } from './components/SystemMovementsView';
 import { TasksAndArchive } from './components/TasksAndArchive';
 import { UnitWorkspace } from './components/UnitWorkspace';
@@ -594,7 +596,8 @@ function PortalShell() {
             </span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={() => navigate({ type: 'notifications' })}
@@ -823,6 +826,7 @@ export default function App() {
   return (
     <PortalErrorBoundary>
       <PortalShell />
+      <OfflineIndicator />
     </PortalErrorBoundary>
   );
 }

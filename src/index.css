@@ -11,6 +11,14 @@
     font-family: var(--font-sans);
     background-color: #09080a;
     color: #f3efe8;
+    min-height: 100dvh;
+  }
+
+  body {
+    min-height: 100dvh;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   input,
