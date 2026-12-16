@@ -23,6 +23,9 @@ import {
   createMarketingStrategy,
   createSale,
   formatCurrency,
+  getScopeRank,
+  hasUnitAuditPermission,
+  isRestrictedUnitMember,
   listAuditReports,
   listDevelopments,
   listFinancialEntries,
@@ -81,8 +84,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   readOnly = false,
   onDataChanged,
 }) => {
+  const isRestrictedMember = isRestrictedUnitMember(currentUser);
+  const canViewAuditExtension = isRestrictedMember && hasUnitAuditPermission(currentUser);
+  const effectiveReadOnly = readOnly || isRestrictedMember;
+
   const canEdit =
-    !readOnly &&
+    !effectiveReadOnly &&
     (currentUser.scope === 'top_executive' ||
       (currentUser.scope === 'unit_head' && currentUser.unit_id === unit.id));
 
@@ -242,7 +249,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         setInventory(inv.items);
         setInvHistory(inv.history);
       }
-      if (panelType === 'audit' || panelType === 'executive_minutes') {
+      if (panelType === 'audit' || panelType === 'executive_minutes' || canViewAuditExtension) {
         const reps = await listAuditReports(currentUser);
         setAuditReports(reps);
       }
@@ -278,7 +285,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         text: err instanceof Error ? err.message : 'Veriler yüklenemedi.',
       });
     }
-  }, [currentUser, unit.id, unit.council_id, panelType, selectedPeriod, currentMonth]);
+  }, [currentUser, unit.id, unit.council_id, panelType, selectedPeriod, currentMonth, canViewAuditExtension]);
 
   useEffect(() => {
     loadAll();
@@ -678,11 +685,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       }
       if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
     }
+    if (canViewAuditExtension && panelType !== 'audit' && panelType !== 'executive_minutes') {
+      list.push({ id: 'audit_reports', label: 'Birim / Kurul Denetim Raporları' });
+    }
     if (canEdit && currentUser.scope === 'unit_head') {
       list.push({ id: 'chair_note', label: 'Kurul Başkanına Yazı Gönder' });
     }
     return list;
-  }, [panelType, canEdit, currentUser.scope]);
+  }, [panelType, canEdit, currentUser.scope, canViewAuditExtension]);
 
   // Finance computed totals
   const incomeRows = financeEntries.filter((e) => e.entry_type === 'gelir');
@@ -724,6 +734,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           <p className="text-sm text-[#B8BDC7] mt-1">{unit.description}</p>
         </div>
       </div>
+
+      {effectiveReadOnly && isRestrictedMember && (
+        <div className="rounded-xl border border-[#C4C9D4]/30 bg-[#0E0C12] px-4 py-3 text-xs text-[#E5E7EB]">
+          <span className="font-semibold text-white">Salt Okunur Denetim Erişimi:</span> Ekstra izin ile yalnızca kendi biriminizin denetim ve faaliyet kayıtlarını görüntüleyebilirsiniz.
+        </div>
+      )}
 
       {/* Academy KPI Strip */}
       {panelType === 'academy' && (
@@ -1703,25 +1719,31 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     </div>
                   )}
 
-                  {/* Quick reply box */}
-                  <div className="flex gap-2 pt-2">
-                    <input
-                      type="text"
-                      value={replyTexts[rep.id] || ''}
-                      onChange={(e) =>
-                        setReplyTexts((prev) => ({ ...prev, [rep.id]: e.target.value }))
-                      }
-                      placeholder="Rapora yanıt yazın..."
-                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleReplyAuditReport(rep)}
-                      className="px-4 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white hover:border-white hover:bg-[#17131E] cursor-pointer whitespace-nowrap"
-                    >
-                      Rapora Yanıt Ver
-                    </button>
-                  </div>
+                  {/* Quick reply box (only authorized audit/executive editors, never read-only) */}
+                  {!effectiveReadOnly &&
+                    (currentUser.scope === 'top_executive' ||
+                      (getScopeRank(currentUser.scope) >= 2 &&
+                        (currentUser.unit_slug === 'denetim-birimi' ||
+                          currentUser.unit_slug === 'icra-birimi'))) && (
+                      <div className="flex gap-2 pt-2">
+                        <input
+                          type="text"
+                          value={replyTexts[rep.id] || ''}
+                          onChange={(e) =>
+                            setReplyTexts((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                          }
+                          placeholder="Rapora yanıt yazın..."
+                          className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleReplyAuditReport(rep)}
+                          className="px-4 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white hover:border-white hover:bg-[#17131E] cursor-pointer whitespace-nowrap"
+                        >
+                          Rapora Yanıt Ver
+                        </button>
+                      </div>
+                    )}
 
                   {/* Linked Minutes */}
                   {rep.minutes.length > 0 && (

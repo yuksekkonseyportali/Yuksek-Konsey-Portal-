@@ -9,6 +9,7 @@ import {
   UserX,
 } from 'lucide-react';
 import {
+  UNIT_AUDIT_VIEW_PERMISSION,
   createCouncil,
   createRoleDef,
   createUnit,
@@ -76,6 +77,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [newUnitId, setNewUnitId] = useState<string>('');
   const [newCustomTitle, setNewCustomTitle] = useState(roles[0]?.title || '');
   const [newSeniority, setNewSeniority] = useState<'' | 'kidemli' | 'kidemsiz'>('');
+  const [newExtraUnitAudit, setNewExtraUnitAudit] = useState(false);
 
   // Edit user modal
   const [editingUser, setEditingUser] = useState<PortalUser | null>(null);
@@ -83,6 +85,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editCouncilId, setEditCouncilId] = useState<string>('');
   const [editUnitId, setEditUnitId] = useState<string>('');
   const [editTitle, setEditTitle] = useState('');
+  const [editExtraUnitAudit, setEditExtraUnitAudit] = useState(false);
 
   // New council & unit forms
   const [councilName, setCouncilName] = useState('');
@@ -127,6 +130,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     loadAdmin();
   }, [loadAdmin]);
 
+  const selectedCreateRole = roles.find((r) => r.role_key === newRoleKey);
+  const isCreateMemberRole =
+    selectedCreateRole?.scope === 'unit_member' || selectedCreateRole?.scope === 'custom';
+
+  const selectedEditRole = roles.find((r) => r.role_key === editRoleKey);
+  const isEditMemberRole =
+    selectedEditRole?.scope === 'unit_member' ||
+    selectedEditRole?.scope === 'custom' ||
+    editingUser?.scope === 'unit_member' ||
+    editingUser?.scope === 'custom';
+
   const handleRoleChangeInCreate = (rk: string) => {
     setNewRoleKey(rk);
     const found = roles.find((r) => r.role_key === rk);
@@ -134,6 +148,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setNewCouncilId(found.council_id || '');
       setNewUnitId(found.unit_id || '');
       setNewCustomTitle(found.title);
+      if (found.scope !== 'unit_member' && found.scope !== 'custom') {
+        setNewExtraUnitAudit(false);
+      }
     }
   };
 
@@ -150,11 +167,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         unit_id: newUnitId,
         custom_title: newCustomTitle,
         seniority: newSeniority,
+        extra_unit_audit: isCreateMemberRole ? newExtraUnitAudit : false,
       });
       setNewEmail('');
       setNewUsername('');
       setNewFullName('');
       setNewSeniority('');
+      setNewExtraUnitAudit(false);
       await loadAdmin();
       onStructureChanged();
       setFeedback({
@@ -196,6 +215,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         council_id: editCouncilId || '',
         unit_id: editUnitId || '',
         custom_title: editTitle,
+        extra_unit_audit: isEditMemberRole ? editExtraUnitAudit : false,
       });
       setEditingUser(null);
       await loadAdmin();
@@ -485,15 +505,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <label className="block text-xs text-[#D1D5DB] mb-1">Bağlı Birim</label>
                     <select
                       value={newUnitId}
-                      onChange={(e) => setNewUnitId(e.target.value)}
+                      required={isCreateMemberRole}
+                      onChange={(e) => {
+                        const uid = e.target.value;
+                        setNewUnitId(uid);
+                        const uObj = units.find((u) => u.id === uid);
+                        if (uObj) {
+                          setNewCouncilId(uObj.council_id);
+                          if (selectedCreateRole?.scope === 'unit_member') {
+                            setNewCustomTitle(`${uObj.name} Birim Üyesi`);
+                          }
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     >
-                      <option value="">Birim Yok</option>
-                      {units.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}
-                        </option>
-                      ))}
+                      <option value="">{isCreateMemberRole ? 'Birim Seçiniz (Zorunlu)' : 'Birim Yok'}</option>
+                      {units
+                        .filter((u) => !newCouncilId || u.council_id === newCouncilId)
+                        .map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
@@ -523,6 +556,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {isCreateMemberRole && (
+                  <label className="flex items-start gap-2.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] p-3 text-xs text-[#E5E7EB] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newExtraUnitAudit}
+                      onChange={(e) => setNewExtraUnitAudit(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-white cursor-pointer"
+                    />
+                    <span>
+                      <strong className="block text-white">
+                        Ekstra İzin: Kendi Biriminin Denetim Kısmını Görebilsin
+                      </strong>
+                      <span className="text-[11px] text-[#9CA3AF]">
+                        Açılmazsa birim üyesi yalnızca kendisine atanan görevleri görür. Açılırsa kendi
+                        biriminin denetim ve inceleme kayıtlarını salt okunur görebilir.
+                      </span>
+                    </span>
+                  </label>
+                )}
 
                 <button
                   type="submit"
@@ -564,6 +617,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               {u.council_name || 'Üst Yönetim'}
                               {u.unit_name ? ` / ${u.unit_name}` : ''}
                             </div>
+                            {(u.scope === 'unit_member' || u.scope === 'custom') && (
+                              <div className="mt-1 text-[10px] font-medium text-[#D1D5DB]">
+                                {Array.isArray(u.permissions) &&
+                                u.permissions.includes(UNIT_AUDIT_VIEW_PERMISSION)
+                                  ? 'Ekstra İzin: Birim Denetimi Açık'
+                                  : 'Salt Görev Erişimi'}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 space-y-0.5">
                             <div
@@ -593,6 +654,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   setEditCouncilId(u.council_id || '');
                                   setEditUnitId(u.unit_id || '');
                                   setEditTitle(u.custom_title || u.role_title);
+                                  setEditExtraUnitAudit(
+                                    Array.isArray(u.permissions) &&
+                                      u.permissions.includes(UNIT_AUDIT_VIEW_PERMISSION)
+                                  );
                                 }}
                                 className="px-2.5 py-1 rounded border border-[#C4C9D4]/35 bg-[#070609] text-white hover:border-white cursor-pointer"
                               >
@@ -687,6 +752,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   {inv.council_name || 'Üst Yönetim'}
                                   {inv.unit_name ? ` / ${inv.unit_name}` : ''}
                                 </div>
+                                {(inv.scope === 'unit_member' || inv.scope === 'custom') && (
+                                  <div className="mt-0.5 text-[10px] text-[#D1D5DB]">
+                                    {Array.isArray(inv.permissions) &&
+                                    inv.permissions.includes(UNIT_AUDIT_VIEW_PERMISSION)
+                                      ? 'Ekstra İzin: Birim Denetimi Açık'
+                                      : 'Salt Görev Erişimi'}
+                                  </div>
+                                )}
                               </td>
                               <td className={`px-4 py-3 font-medium ${statusColor}`}>
                                 {statusLabel}
@@ -847,10 +920,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   <option value="unit_head">Birim Kapsamı</option>
+                  <option value="unit_member">Birim Üyesi</option>
                   <option value="council_chair">Kurul Kapsamı</option>
                   <option value="high_council">Yüksek Konsey Gözetimi</option>
                   <option value="top_executive">Üst Düzey Tam Erişim</option>
-                  <option value="custom">Birim Üyesi / Özel Görev</option>
+                  <option value="custom">Özel Görev</option>
                 </select>
                 <button
                   type="submit"
@@ -989,6 +1063,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
               />
             </div>
+            {isEditMemberRole && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] p-3 text-xs text-[#E5E7EB] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editExtraUnitAudit}
+                  onChange={(e) => setEditExtraUnitAudit(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-white cursor-pointer"
+                />
+                <span>
+                  <strong className="block text-white">
+                    Ekstra İzin: Kendi Biriminin Denetim Kısmını Görebilsin
+                  </strong>
+                  <span className="text-[11px] text-[#9CA3AF]">
+                    Açıkken bu üye kendi biriminin denetim ve inceleme kayıtlarını salt okunur
+                    görüntüleyebilir.
+                  </span>
+                </span>
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

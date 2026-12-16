@@ -65,13 +65,28 @@ service cloud.firestore {
         (isActiveUser() && currentUserData().scope == 'high_council');
     }
 
+    function scopeRank(s) {
+      return s == 'top_executive' ? 5 :
+        (s == 'high_council' ? 4 :
+          (s == 'council_chair' ? 3 :
+            (s == 'unit_head' ? 2 : 1)));
+    }
+
+    function hasUnitAuditPermission() {
+      return isActiveUser() && (
+        scopeRank(currentUserData().scope) >= 2 ||
+        (('permissions' in currentUserData()) && 'unit_audit_view' in currentUserData().permissions)
+      );
+    }
+
     function isHighAdminCouncil() {
       return isTopExecutive() ||
-        (isActiveUser() && (
-          currentUserData().council_id == 'yuksek-idare' ||
-          currentUserData().unit_slug == 'denetim-birimi' ||
-          currentUserData().unit_slug == 'icra-birimi'
-        ));
+        (isActiveUser() &&
+          scopeRank(currentUserData().scope) >= 2 && (
+            currentUserData().council_id == 'yuksek-idare' ||
+            currentUserData().unit_slug == 'denetim-birimi' ||
+            currentUserData().unit_slug == 'icra-birimi'
+          ));
     }
 
     function isCouncilChairOf(councilId) {
@@ -83,13 +98,13 @@ service cloud.firestore {
 
     function isCouncilMember(councilId) {
       return isFullViewer() ||
-        (isActiveUser() && currentUserData().council_id == councilId);
+        (hasUnitAuditPermission() && currentUserData().council_id == councilId);
     }
 
     function isUnitMember(unitId, councilId) {
       return isFullViewer() ||
         isCouncilChairOf(councilId) ||
-        (isActiveUser() && currentUserData().unit_id == unitId);
+        (hasUnitAuditPermission() && currentUserData().unit_id == unitId);
     }
 
     function canEditUnit(unitId) {
@@ -97,6 +112,27 @@ service cloud.firestore {
         (isActiveUser() &&
           currentUserData().scope == 'unit_head' &&
           currentUserData().unit_id == unitId);
+    }
+
+    function canManageTaskPool() {
+      return isActiveUser() && scopeRank(currentUserData().scope) >= 2;
+    }
+
+    function canAccessTaskPoolUnit(councilId, unitId) {
+      return isFullViewer() ||
+        isCouncilChairOf(councilId) ||
+        (isActiveUser() && currentUserData().scope == 'unit_head' && currentUserData().unit_id == unitId);
+    }
+
+    function canAssignTaskToUser(assigneeData) {
+      return canManageTaskPool() &&
+        assigneeData.is_active == 1 &&
+        assigneeData.is_archived == 0 &&
+        scopeRank(assigneeData.scope) < scopeRank(currentUserData().scope) && (
+          isFullViewer() ||
+          (currentUserData().scope == 'council_chair' && assigneeData.council_id == currentUserData().council_id) ||
+          (currentUserData().scope == 'unit_head' && assigneeData.unit_id == currentUserData().unit_id)
+        );
     }
 
     function isStr(val, minLen, maxLen) {
@@ -130,7 +166,7 @@ service cloud.firestore {
     }
 
     function isValidScope(s) {
-      return s in ['top_executive', 'high_council', 'council_chair', 'unit_head', 'custom'];
+      return s in ['top_executive', 'high_council', 'council_chair', 'unit_head', 'unit_member', 'custom'];
     }
 
     function sameOptionalField(a, b, field) {
@@ -401,13 +437,17 @@ service cloud.firestore {
       return isFullViewer() ||
         data.uploader_uid == request.auth.uid ||
         data.visibility == 'all' ||
-        (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' && isCouncilMember(data.council_id)) ||
-        (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' && isUnitMember(data.unit_id, data.council_id)) ||
+        (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
+          (isCouncilMember(data.council_id) ||
+           (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
+        (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
+          (isUnitMember(data.unit_id, data.council_id) ||
+           (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
         (data.visibility == 'exam' && isHighAdminCouncil()) ||
         (data.visibility == 'executive' && isTopExecutive()) ||
         (data.visibility == 'roster' && isTopExecutive()) ||
-        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
-        (isActiveUser() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat');
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
+        (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat');
     }
 
     function isValidDevelopment(data, docId) {
@@ -961,6 +1001,39 @@ service cloud.firestore {
         data.created_at is timestamp;
     }
 
+    function isValidTaskPoolItem(data, docId) {
+      return data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'title', 'priority', 'sort_order',
+          'status', 'assigned_count', 'created_by_uid', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'title', 'description', 'priority', 'sort_order', 'status',
+          'assigned_count', 'last_assigned_at', 'last_assigned_to_name',
+          'last_task_id', 'created_by_uid', 'created_by_name',
+          'created_by_title', 'created_at', 'updated_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.council_id) &&
+        isValidId(data.unit_id) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_name', 150) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'description', 3000) &&
+        data.priority in ['Normal', 'Öncelikli', 'Acil'] &&
+        isNum(data.sort_order, 0, 1000000) &&
+        data.status in ['havuzda', 'atandi', 'arsivlendi'] &&
+        isNum(data.assigned_count, 0, 100000) &&
+        isOptStr(data, 'last_assigned_at', 40) &&
+        isOptStr(data, 'last_assigned_to_name', 120) &&
+        isOptStr(data, 'last_task_id', 128) &&
+        isStr(data.created_by_uid, 1, 128) &&
+        isOptStr(data, 'created_by_name', 120) &&
+        isOptStr(data, 'created_by_title', 150) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION MATCH BLOCKS (Every collection in firebase-blueprint.json)
     // Zero hard-deletes enforced on EVERY collection: allow delete: if false;
@@ -1015,7 +1088,8 @@ service cloud.firestore {
             incoming().role_key == get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.role_key &&
             incoming().role_title == get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data.role_title &&
             sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'council_id') &&
-            sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'unit_id'))
+            sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'unit_id') &&
+            sameOptionalField(incoming(), get(/databases/$(database)/documents/invites/$(emailKey(request.auth.token.email))).data, 'permissions'))
         );
 
       allow update: if isValidId(userId) && isSignedIn() &&
@@ -1244,19 +1318,20 @@ service cloud.firestore {
     match /audit_reports/{docId} {
       allow get: if isValidId(docId) && (
         isFullViewer() ||
-        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
-        currentUserData().unit_slug == 'denetim-birimi' ||
-        currentUserData().unit_slug == 'icra-birimi' ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
         isValidAuditReport(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
-        (isTopExecutive() || currentUserData().unit_slug == 'denetim-birimi') &&
+        (isTopExecutive() || (scopeRank(currentUserData().scope) >= 2 && currentUserData().unit_slug == 'denetim-birimi')) &&
         isCreatedNow(incoming());
       allow update, delete: if false;
     }
@@ -1264,20 +1339,21 @@ service cloud.firestore {
     match /audit_report_replies/{docId} {
       allow get: if isValidId(docId) && (
         isFullViewer() ||
-        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
-        currentUserData().unit_slug == 'denetim-birimi' ||
-        currentUserData().unit_slug == 'icra-birimi' ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
         isValidAuditReply(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
-        (isTopExecutive() || currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') &&
+        (isTopExecutive() || (scopeRank(currentUserData().scope) >= 2 && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi'))) &&
         isCreatedNow(incoming());
       allow update, delete: if false;
     }
@@ -1285,20 +1361,21 @@ service cloud.firestore {
     match /audit_minutes/{docId} {
       allow get: if isValidId(docId) && (
         isFullViewer() ||
-        (isActiveUser() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
-        currentUserData().unit_slug == 'denetim-birimi' ||
-        currentUserData().unit_slug == 'icra-birimi' ||
-        isCouncilChairOf(existing().council_id)
+        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
+        isCouncilChairOf(existing().council_id) ||
+        (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
         isValidAuditMinute(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
-        (isTopExecutive() || currentUserData().unit_slug == 'icra-birimi') &&
+        (isTopExecutive() || (scopeRank(currentUserData().scope) >= 2 && currentUserData().unit_slug == 'icra-birimi')) &&
         isCreatedNow(incoming());
       allow update, delete: if false;
     }
@@ -1365,14 +1442,14 @@ service cloud.firestore {
     match /intelligence_reports/{docId} {
       allow get: if isValidId(docId) && isActiveUser() && (
         isFullViewer() ||
-        existing().source_unit_id == currentUserData().unit_id ||
-        (currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
+        (hasUnitAuditPermission() && existing().source_unit_id == currentUserData().unit_id) ||
+        (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
         (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
-        existing().source_unit_id == currentUserData().unit_id ||
-        (currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
+        (hasUnitAuditPermission() && existing().source_unit_id == currentUserData().unit_id) ||
+        (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
         (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
@@ -1490,27 +1567,29 @@ service cloud.firestore {
         isFullViewer() ||
         existing().assignee_uid == request.auth.uid ||
         existing().created_by_uid == request.auth.uid ||
-        isCouncilChairOf(existing().council_id)
+        isCouncilChairOf(existing().council_id) ||
+        (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
         existing().assignee_uid == request.auth.uid ||
         existing().created_by_uid == request.auth.uid ||
-        isCouncilChairOf(existing().council_id)
+        isCouncilChairOf(existing().council_id) ||
+        (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
         isValidTask(incoming(), docId) &&
         incoming().created_by_uid == request.auth.uid &&
         exists(userDocPath(incoming().assignee_uid)) &&
-        (isTopExecutive() || currentUserData().scope == 'council_chair') &&
+        canAssignTaskToUser(get(userDocPath(incoming().assignee_uid)).data) &&
         isCreatedNow(incoming());
       allow update: if isValidId(docId) && isActiveUser() &&
         isValidTask(incoming(), docId) &&
         incoming().created_by_uid == existing().created_by_uid &&
         incoming().created_at == existing().created_at &&
         incoming().assignee_uid == existing().assignee_uid && (
-          // Tier 1: Top exec, task creator, or council chair can modify details, items, status, & response fields
-          ((isTopExecutive() || existing().created_by_uid == request.auth.uid || isCouncilChairOf(existing().council_id)) &&
+          // Tier 1: Top exec, task creator, council chair, or unit head of that unit can modify details, items, status, & response fields
+          ((isTopExecutive() || existing().created_by_uid == request.auth.uid || isCouncilChairOf(existing().council_id) || (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'task_mode', 'items', 'due_date', 'status',
               'response_text', 'response_attachment_ids', 'has_response',
@@ -1526,18 +1605,49 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /task_pool/{docId} {
+      allow get: if isValidId(docId) && canManageTaskPool() &&
+        canAccessTaskPoolUnit(existing().council_id, existing().unit_id);
+      allow list: if canManageTaskPool() &&
+        canAccessTaskPoolUnit(existing().council_id, existing().unit_id);
+      allow create: if isValidId(docId) && canManageTaskPool() &&
+        isValidTaskPoolItem(incoming(), docId) &&
+        canAccessTaskPoolUnit(incoming().council_id, incoming().unit_id) &&
+        incoming().created_by_uid == request.auth.uid &&
+        incoming().status == 'havuzda' &&
+        incoming().assigned_count == 0 &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(docId) && canManageTaskPool() &&
+        isValidTaskPoolItem(incoming(), docId) &&
+        canAccessTaskPoolUnit(existing().council_id, existing().unit_id) &&
+        incoming().council_id == existing().council_id &&
+        incoming().unit_id == existing().unit_id &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'priority', 'sort_order', 'status',
+          'assigned_count', 'last_assigned_at', 'last_assigned_to_name',
+          'last_task_id', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
     match /task_responses/{docId} {
       allow get: if isValidId(docId) && isActiveUser() && (
         isFullViewer() ||
         existing().responder_uid == request.auth.uid ||
         existing().task_creator_uid == request.auth.uid ||
-        isCouncilChairOf(existing().council_id)
+        isCouncilChairOf(existing().council_id) ||
+        (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
       allow list: if isActiveUser() && (
         isFullViewer() ||
         existing().responder_uid == request.auth.uid ||
         existing().task_creator_uid == request.auth.uid ||
-        isCouncilChairOf(existing().council_id)
+        isCouncilChairOf(existing().council_id) ||
+        (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
       allow create: if isValidId(docId) && isActiveUser() &&
         isValidTaskResponse(incoming(), docId) &&
@@ -1547,7 +1657,8 @@ service cloud.firestore {
           get(/databases/$(database)/documents/tasks/$(incoming().task_id)).data.assignee_uid == request.auth.uid ||
           get(/databases/$(database)/documents/tasks/$(incoming().task_id)).data.created_by_uid == request.auth.uid ||
           isFullViewer() ||
-          isCouncilChairOf(incoming().council_id)
+          isCouncilChairOf(incoming().council_id) ||
+          (currentUserData().scope == 'unit_head' && currentUserData().unit_id == incoming().unit_id)
         ) &&
         isCreatedNow(incoming());
       allow update, delete: if false;

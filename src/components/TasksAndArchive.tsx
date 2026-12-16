@@ -11,9 +11,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  canUserManageTaskPool,
   createArchiveDocument,
   createTask,
   formatDateTime,
+  getAssignableSubordinates,
   listArchiveDocuments,
   listTasks,
   softDeleteArchiveDocument,
@@ -78,13 +80,12 @@ export const TasksAndArchive: React.FC<TasksAndArchiveProps> = ({
   const [documents, setDocuments] = useState<ArchiveDocument[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Task creation form
-  const canCreateTask =
-    currentUser.scope === 'top_executive' || currentUser.scope === 'council_chair';
-  const assignableUsers = useMemo(() => {
-    if (currentUser.scope === 'top_executive') return directory;
-    return directory.filter((u) => u.council_id === currentUser.council_id);
-  }, [directory, currentUser]);
+  // Task creation form (Birim Başkanı ve üstü -> yalnızca alt yetkililere)
+  const canCreateTask = canUserManageTaskPool(currentUser);
+  const assignableUsers = useMemo(
+    () => getAssignableSubordinates(currentUser, directory),
+    [directory, currentUser]
+  );
 
   const [assignMode, setAssignMode] = useState<'single' | 'multi'>('single');
   const [taskTitle, setTaskTitle] = useState('');
@@ -443,18 +444,26 @@ export const TasksAndArchive: React.FC<TasksAndArchiveProps> = ({
               />
 
               <div>
-                <label className="block text-xs text-[#D1D5DB] mb-1">Görevlendirilen Kişi</label>
-                <select
-                  value={assigneeUid}
-                  onChange={(e) => setAssigneeUid(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                >
-                  {assignableUsers.map((u) => (
-                    <option key={u.uid} value={u.uid}>
-                      {u.full_name} — {u.custom_title || u.role_title}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-xs text-[#D1D5DB] mb-1">
+                  Görevlendirilen Kişi (Sizden Alt Yetkili / Üye)
+                </label>
+                {assignableUsers.length === 0 ? (
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-950/30 p-2.5 text-xs text-amber-200">
+                    Yetki alanınızda sizden alt kademede aktif bir yetkili veya birim üyesi bulunmuyor.
+                  </div>
+                ) : (
+                  <select
+                    value={assigneeUid}
+                    onChange={(e) => setAssigneeUid(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
+                  >
+                    {assignableUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.full_name} — {u.custom_title || u.role_title}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -541,19 +550,27 @@ export const TasksAndArchive: React.FC<TasksAndArchiveProps> = ({
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
               />
 
-              <AttachmentUploader
-                attachments={taskAttachments}
-                onChange={setTaskAttachments}
-                currentUser={currentUser}
-                category="gorev"
-                visibility="council"
-                councilId={currentUser.council_id || null}
-                unitId={currentUser.unit_id || null}
-              />
+              {(() => {
+                const targetObj = assignableUsers.find((u) => u.uid === assigneeUid);
+                const targetUnitId = targetObj?.unit_id || currentUser.unit_id || null;
+                const targetCouncilId = targetObj?.council_id || currentUser.council_id || null;
+                const targetVis = targetUnitId ? 'unit' : targetCouncilId ? 'council' : 'all';
+                return (
+                  <AttachmentUploader
+                    attachments={taskAttachments}
+                    onChange={setTaskAttachments}
+                    currentUser={currentUser}
+                    category="gorev"
+                    visibility={targetVis}
+                    councilId={targetCouncilId}
+                    unitId={targetUnitId}
+                  />
+                );
+              })()}
 
               <button
                 type="submit"
-                disabled={submittingTask}
+                disabled={submittingTask || !assigneeUid}
                 className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer disabled:opacity-60"
               >
                 {submittingTask
@@ -574,7 +591,7 @@ export const TasksAndArchive: React.FC<TasksAndArchiveProps> = ({
                 {[
                   { id: 'all', label: 'Tümü' },
                   { id: 'mine', label: 'Bana Atananlar' },
-                  { id: 'created', label: 'Atadıklarım' },
+                  ...(canCreateTask ? [{ id: 'created', label: 'Atadıklarım' }] : []),
                   { id: 'answered', label: 'Yanıtlananlar' },
                 ].map((tab) => (
                   <button
@@ -605,11 +622,12 @@ export const TasksAndArchive: React.FC<TasksAndArchiveProps> = ({
                   t.assignee_uid === currentUser.uid ||
                   t.created_by_uid === currentUser.uid ||
                   currentUser.scope === 'top_executive' ||
-                  (currentUser.scope === 'council_chair' && currentUser.council_id === t.council_id);
+                  (currentUser.scope === 'council_chair' && currentUser.council_id === t.council_id) ||
+                  (currentUser.scope === 'unit_head' && currentUser.unit_id === t.unit_id);
                 const isResponding =
                   expandedResponseTaskId === t.id || t.assignee_uid === currentUser.uid;
                 const fileCouncilId = t.council_id || currentUser.council_id || null;
-                const fileVisibility = fileCouncilId ? 'council' : 'executive';
+                const fileVisibility = t.unit_id ? 'unit' : fileCouncilId ? 'council' : 'all';
                 const completedCount = draft.items.filter((it) => it.completed).length;
 
                 return (

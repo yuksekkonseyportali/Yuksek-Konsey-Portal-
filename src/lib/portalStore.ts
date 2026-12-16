@@ -48,6 +48,9 @@ import type {
   SecurityEventRecord,
   ShippingStatus,
   TaskItem,
+  TaskPoolItem,
+  TaskPoolPriority,
+  TaskPoolStatus,
   TaskRecord,
   TaskResponseRecord,
   Unit,
@@ -112,16 +115,63 @@ export function generateDocId(prefix = ''): string {
   return prefix ? `${prefix}_${rand}` : rand;
 }
 
+export const UNIT_AUDIT_VIEW_PERMISSION = 'unit_audit_view';
+
+export function getScopeRank(scope: RoleScope | string | undefined): number {
+  if (scope === 'top_executive') return 5;
+  if (scope === 'high_council') return 4;
+  if (scope === 'council_chair') return 3;
+  if (scope === 'unit_head') return 2;
+  return 1;
+}
+
 export function isFullViewerUser(user: PortalUser): boolean {
   return user.scope === 'top_executive' || user.scope === 'high_council';
+}
+
+export function isRestrictedUnitMember(user: PortalUser): boolean {
+  return user.scope === 'unit_member' || user.scope === 'custom';
+}
+
+export function hasUnitAuditPermission(user: PortalUser): boolean {
+  return (
+    getScopeRank(user.scope) >= 2 ||
+    (Array.isArray(user.permissions) && user.permissions.includes(UNIT_AUDIT_VIEW_PERMISSION))
+  );
+}
+
+export function canUserManageTaskPool(user: PortalUser): boolean {
+  return getScopeRank(user.scope) >= 2;
+}
+
+export function getAssignableSubordinates(
+  actor: PortalUser,
+  directory: DirectoryUser[]
+): DirectoryUser[] {
+  const actorRank = getScopeRank(actor.scope);
+  if (actorRank < 2) return [];
+  return directory
+    .filter((target) => {
+      if (Number(target.is_active) !== 1 || Number(target.is_archived) !== 0) return false;
+      if (getScopeRank(target.scope) >= actorRank) return false;
+      if (actor.scope === 'council_chair') {
+        return Boolean(actor.council_id) && target.council_id === actor.council_id;
+      }
+      if (actor.scope === 'unit_head') {
+        return Boolean(actor.unit_id) && target.unit_id === actor.unit_id;
+      }
+      return true;
+    })
+    .sort((a, b) => a.full_name.localeCompare(b.full_name, 'tr'));
 }
 
 export function isHighAdminUser(user: PortalUser): boolean {
   return (
     user.scope === 'top_executive' ||
-    user.council_id === 'yuksek-idare' ||
-    user.unit_slug === 'denetim-birimi' ||
-    user.unit_slug === 'icra-birimi'
+    (getScopeRank(user.scope) >= 2 &&
+      (user.council_id === 'yuksek-idare' ||
+        user.unit_slug === 'denetim-birimi' ||
+        user.unit_slug === 'icra-birimi'))
   );
 }
 
@@ -494,6 +544,16 @@ async function ensureSeedStructure(user: PortalUser): Promise<void> {
         permissions: ['unit_manage', 'correspondence_to_chair'],
         is_system: 1,
       })),
+      {
+        id: 'unit_member',
+        role_key: 'unit_member',
+        title: 'Birim Üyesi',
+        scope: 'unit_member',
+        council_id: '',
+        unit_id: '',
+        permissions: [],
+        is_system: 1,
+      },
     ];
 
     for (const r of baseRoles) {
@@ -1169,6 +1229,18 @@ export async function fetchStructure(): Promise<{
       .filter((u) => Number(u.is_active) === 1);
 
     const roles = rSnap.docs.map((d) => d.data() as RoleDefinition);
+    if (!roles.some((r) => r.role_key === 'unit_member')) {
+      roles.push({
+        id: 'unit_member',
+        role_key: 'unit_member',
+        title: 'Birim Üyesi',
+        scope: 'unit_member',
+        council_id: '',
+        unit_id: '',
+        permissions: [],
+        is_system: 1,
+      });
+    }
     const directory = dSnap.docs
       .map((d) => d.data() as DirectoryUser)
       .filter((u) => Number(u.is_active) === 1 && Number(u.is_archived) === 0);
@@ -1198,13 +1270,19 @@ export interface DashboardPayload {
 
 export async function fetchDashboard(user: PortalUser): Promise<DashboardPayload> {
   const currentMonth = new Date().toISOString().slice(0, 7);
+  const canReadUnitStats = hasUnitAuditPermission(user);
   try {
     const [ntfSnap, emSnap, taskList, devList, saleList] = await Promise.all([
       getDocs(query(collection(db, 'notifications'), where('user_uid', '==', user.uid))),
       getDocs(query(collection(db, 'emergency_broadcasts'), where('status', '==', 'aktif'))),
       listTasks(user),
-      listDevelopments(user, { unitId: user.unit_id || undefined, councilId: !user.unit_id ? user.council_id || undefined : undefined }),
-      user.unit_id ? listSales(user, user.unit_id) : Promise.resolve([]),
+      canReadUnitStats
+        ? listDevelopments(user, {
+            unitId: user.unit_id || undefined,
+            councilId: !user.unit_id ? user.council_id || undefined : undefined,
+          })
+        : Promise.resolve([]),
+      canReadUnitStats && user.unit_id ? listSales(user, user.unit_id) : Promise.resolve([]),
     ]);
 
     const unreadNotifications = ntfSnap.docs.filter((d) => Number(d.data().is_read) === 0).length;
@@ -1682,14 +1760,14 @@ export async function updateSaleShipping(
 
 export async function listAuditReports(user: PortalUser): Promise<AuditReport[]> {
   try {
+    const hasAuditAccess = hasUnitAuditPermission(user);
     const canSeeAll =
       isFullViewerUser(user) ||
-      user.unit_slug === 'denetim-birimi' ||
-      user.unit_slug === 'icra-birimi';
+      (hasAuditAccess && (user.unit_slug === 'denetim-birimi' || user.unit_slug === 'icra-birimi'));
 
     const qReports = canSeeAll
       ? query(collection(db, 'audit_reports'), limit(500))
-      : user.scope === 'council_chair' && user.council_id
+      : hasAuditAccess && user.council_id
         ? query(collection(db, 'audit_reports'), where('council_id', '==', user.council_id), limit(500))
         : null;
     if (!qReports) return [];
@@ -2751,6 +2829,11 @@ export async function listTasks(user: PortalUser): Promise<TaskRecord[]> {
     if (isFullViewerUser(user)) {
       const snap = await getDocs(query(collection(db, 'tasks'), limit(500)));
       snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else if (isRestrictedUnitMember(user)) {
+      const snap = await getDocs(
+        query(collection(db, 'tasks'), where('assignee_uid', '==', user.uid), limit(250))
+      );
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
     } else {
       const queries = [
         query(collection(db, 'tasks'), where('assignee_uid', '==', user.uid), limit(250)),
@@ -2758,6 +2841,9 @@ export async function listTasks(user: PortalUser): Promise<TaskRecord[]> {
       ];
       if (user.scope === 'council_chair' && user.council_id) {
         queries.push(query(collection(db, 'tasks'), where('council_id', '==', user.council_id), limit(250)));
+      }
+      if (user.scope === 'unit_head' && user.unit_id) {
+        queries.push(query(collection(db, 'tasks'), where('unit_id', '==', user.unit_id), limit(250)));
       }
       const snaps = await Promise.all(queries.map((q) => getDocs(q)));
       snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
@@ -2975,6 +3061,11 @@ export async function listTaskResponses(user: PortalUser): Promise<TaskResponseR
     if (isFullViewerUser(user)) {
       const snap = await getDocs(query(collection(db, 'task_responses'), limit(500)));
       snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else if (isRestrictedUnitMember(user)) {
+      const snap = await getDocs(
+        query(collection(db, 'task_responses'), where('responder_uid', '==', user.uid), limit(250))
+      );
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
     } else {
       const queries = [
         query(collection(db, 'task_responses'), where('responder_uid', '==', user.uid), limit(250)),
@@ -2983,6 +3074,11 @@ export async function listTaskResponses(user: PortalUser): Promise<TaskResponseR
       if (user.scope === 'council_chair' && user.council_id) {
         queries.push(
           query(collection(db, 'task_responses'), where('council_id', '==', user.council_id), limit(250))
+        );
+      }
+      if (user.scope === 'unit_head' && user.unit_id) {
+        queries.push(
+          query(collection(db, 'task_responses'), where('unit_id', '==', user.unit_id), limit(250))
         );
       }
       const snaps = await Promise.all(queries.map((q) => getDocs(q)));
@@ -3158,6 +3254,17 @@ export async function listInvites(): Promise<UserInvite[]> {
   }
 }
 
+const BUILTIN_UNIT_MEMBER_ROLE: RoleDefinition = {
+  id: 'unit_member',
+  role_key: 'unit_member',
+  title: 'Birim Üyesi',
+  scope: 'unit_member',
+  council_id: '',
+  unit_id: '',
+  permissions: [],
+  is_system: 1,
+};
+
 export async function createUserInvite(
   actor: PortalUser,
   roles: RoleDefinition[],
@@ -3172,6 +3279,7 @@ export async function createUserInvite(
     unit_id: string;
     custom_title: string;
     seniority?: '' | 'kidemli' | 'kidemsiz';
+    extra_unit_audit?: boolean;
   }
 ): Promise<void> {
   const cleanEmail = data.email.trim().toLowerCase();
@@ -3181,7 +3289,9 @@ export async function createUserInvite(
     throw new Error('Geçerli bir Google e-postası, en az 2 karakterli kullanıcı adı ve ad soyad zorunludur.');
   }
 
-  const roleDef = roles.find((r) => r.role_key === data.role_key);
+  const roleDef =
+    roles.find((r) => r.role_key === data.role_key) ||
+    (data.role_key === 'unit_member' ? BUILTIN_UNIT_MEMBER_ROLE : undefined);
   if (!roleDef) {
     throw new Error('Geçersiz rol seçimi.');
   }
@@ -3190,6 +3300,19 @@ export async function createUserInvite(
   const unitObj = units.find((u) => u.id === unitId);
   const councilId = data.council_id || unitObj?.council_id || roleDef.council_id || '';
   const councilObj = councils.find((c) => c.id === councilId);
+
+  if (roleDef.scope === 'unit_member' && !unitId) {
+    throw new Error('Birim Üyesi rolü için bağlı birim seçilmelidir.');
+  }
+
+  const basePermissions = [...(roleDef.permissions || [])];
+  if (
+    (roleDef.scope === 'unit_member' || roleDef.scope === 'custom') &&
+    data.extra_unit_audit &&
+    !basePermissions.includes(UNIT_AUDIT_VIEW_PERMISSION)
+  ) {
+    basePermissions.push(UNIT_AUDIT_VIEW_PERMISSION);
+  }
 
   const invKey = emailToInviteKey(cleanEmail);
   try {
@@ -3207,7 +3330,7 @@ export async function createUserInvite(
       unit_name: unitObj?.name || '',
       unit_slug: unitObj?.slug || '',
       custom_title: data.custom_title.trim() || roleDef.title,
-      permissions: roleDef.permissions || [],
+      permissions: basePermissions,
       seniority: data.seniority || '',
       is_active: 1,
       consumed_uid: '',
@@ -3218,7 +3341,9 @@ export async function createUserInvite(
     await recordHighCouncilLog({
       actor,
       actionType: 'Yeni Yetkili Daveti Oluşturuldu',
-      description: `${cleanName} (${cleanEmail}) — Rol: ${data.custom_title || roleDef.title}`,
+      description: `${cleanName} (${cleanEmail}) — Rol: ${data.custom_title || roleDef.title}${
+        data.extra_unit_audit ? ' [Ekstra İzin: Birim Denetim Görünümü]' : ''
+      }`,
       councilName: councilObj?.name || 'Üst Yönetim',
       unitName: unitObj?.name || 'Merkez',
       relatedEntityType: 'invite',
@@ -3258,9 +3383,13 @@ export async function updateUserAccount(
     custom_title?: string;
     is_active?: number;
     is_archived?: number;
+    extra_unit_audit?: boolean;
   }
 ): Promise<void> {
-  const nextRoleDef = patch.role_key ? roles.find((r) => r.role_key === patch.role_key) : undefined;
+  const nextRoleDef = patch.role_key
+    ? roles.find((r) => r.role_key === patch.role_key) ||
+      (patch.role_key === 'unit_member' ? BUILTIN_UNIT_MEMBER_ROLE : undefined)
+    : undefined;
   const nextUnitId = patch.unit_id !== undefined ? patch.unit_id : nextRoleDef ? nextRoleDef.unit_id : target.unit_id;
   const unitObj = units.find((u) => u.id === nextUnitId);
   const nextCouncilId =
@@ -3280,6 +3409,23 @@ export async function updateUserAccount(
   const nextScope = nextRoleDef ? nextRoleDef.scope : target.scope;
   const nextCustomTitle = patch.custom_title !== undefined ? patch.custom_title.trim() : target.custom_title;
 
+  let nextPermissions = nextRoleDef
+    ? [...(nextRoleDef.permissions || [])]
+    : [...(target.permissions || [])];
+  if (patch.extra_unit_audit !== undefined) {
+    nextPermissions = nextPermissions.filter((p) => p !== UNIT_AUDIT_VIEW_PERMISSION);
+    if (patch.extra_unit_audit) {
+      nextPermissions.push(UNIT_AUDIT_VIEW_PERMISSION);
+    }
+  } else if (
+    (nextScope === 'unit_member' || nextScope === 'custom') &&
+    Array.isArray(target.permissions) &&
+    target.permissions.includes(UNIT_AUDIT_VIEW_PERMISSION) &&
+    !nextPermissions.includes(UNIT_AUDIT_VIEW_PERMISSION)
+  ) {
+    nextPermissions.push(UNIT_AUDIT_VIEW_PERMISSION);
+  }
+
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'users', target.uid), {
@@ -3292,7 +3438,7 @@ export async function updateUserAccount(
       unit_name: unitObj?.name || '',
       unit_slug: unitObj?.slug || '',
       custom_title: nextCustomTitle || nextTitle,
-      permissions: nextRoleDef ? nextRoleDef.permissions : target.permissions,
+      permissions: nextPermissions,
       is_active: nextActive,
       is_archived: nextArchived,
     });
@@ -3310,7 +3456,9 @@ export async function updateUserAccount(
     await recordHighCouncilLog({
       actor,
       actionType: nextArchived ? 'Kullanıcı Arşivlendi (Silindi İşareti)' : 'Kullanıcı Yetki/Durum Güncelleme',
-      description: `${target.full_name} (@${target.username}) güncellendi. Rol: ${nextCustomTitle || nextTitle} | Aktif: ${nextActive ? 'Evet' : 'Hayır'}, Arşiv: ${nextArchived ? 'Evet' : 'Hayır'}`,
+      description: `${target.full_name} (@${target.username}) güncellendi. Rol: ${nextCustomTitle || nextTitle} | Ekstra Birim Denetim İzni: ${
+        nextPermissions.includes(UNIT_AUDIT_VIEW_PERMISSION) ? 'Açık' : 'Kapalı'
+      } | Aktif: ${nextActive ? 'Evet' : 'Hayır'}, Arşiv: ${nextArchived ? 'Evet' : 'Hayır'}`,
       relatedEntityType: 'user',
       relatedEntityId: target.uid,
     });
@@ -4393,3 +4541,242 @@ export async function softArchiveExamResult(
     handleFirestoreError(err, OperationType.UPDATE, `exam_results/${exam.id}`);
   }
 }
+
+// =========================================================================
+// MODULE 3: GÖREV HAVUZU (BİRİM BAZLI HAVUZ & SIRALI ALT YETKİLİ ATAMA)
+// =========================================================================
+
+export async function listTaskPool(user: PortalUser): Promise<TaskPoolItem[]> {
+  if (!canUserManageTaskPool(user)) return [];
+  try {
+    const qPool = isFullViewerUser(user)
+      ? query(collection(db, 'task_pool'), limit(1000))
+      : user.scope === 'council_chair' && user.council_id
+        ? query(collection(db, 'task_pool'), where('council_id', '==', user.council_id), limit(1000))
+        : user.scope === 'unit_head' && user.unit_id
+          ? query(collection(db, 'task_pool'), where('unit_id', '==', user.unit_id), limit(1000))
+          : null;
+    if (!qPool) return [];
+
+    const snap = await getDocs(qPool);
+    const items: TaskPoolItem[] = snap.docs.map((d) => {
+      const raw = d.data();
+      return {
+        ...(raw as Omit<TaskPoolItem, 'created_at' | 'updated_at'>),
+        created_at: tsToIso(raw.created_at),
+        updated_at: tsToIso(raw.updated_at),
+      };
+    });
+    return items.sort(
+      (a, b) =>
+        Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
+        a.created_at.localeCompare(b.created_at)
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'task_pool');
+  }
+}
+
+export async function createTaskPoolItems(
+  actor: PortalUser,
+  unit: Unit,
+  items: Array<{ title: string; description?: string; priority?: TaskPoolPriority }>,
+  baseOrder = 1
+): Promise<number> {
+  const cleaned = items
+    .map((it) => ({
+      title: String(it.title || '').trim().slice(0, 200),
+      description: String(it.description || '').trim().slice(0, 3000),
+      priority: (it.priority || 'Normal') as TaskPoolPriority,
+    }))
+    .filter((it) => it.title.length > 0);
+
+  if (cleaned.length === 0) {
+    throw new Error('Havuza eklemek için en az bir görev maddesi yazmalısınız.');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    cleaned.forEach((it, idx) => {
+      const id = generateDocId('tpool');
+      batch.set(doc(db, 'task_pool', id), {
+        id,
+        council_id: unit.council_id,
+        council_name: unit.council_name || '',
+        unit_id: unit.id,
+        unit_name: unit.name,
+        title: it.title,
+        description: it.description,
+        priority: it.priority,
+        sort_order: baseOrder + idx,
+        status: 'havuzda',
+        assigned_count: 0,
+        last_assigned_at: '',
+        last_assigned_to_name: '',
+        last_task_id: '',
+        created_by_uid: actor.uid,
+        created_by_name: actor.full_name,
+        created_by_title: actor.custom_title || actor.role_title,
+        created_at: serverTimestamp(),
+        updated_at: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Görev Havuzuna Madde Eklendi',
+      description: `${unit.name} görev havuzuna ${cleaned.length} adet görev maddesi eklendi.`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'task_pool',
+      relatedEntityId: unit.id,
+    });
+    return cleaned.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `task_pool/${unit.id}`);
+  }
+}
+
+export async function updateTaskPoolItemStatus(
+  actor: PortalUser,
+  item: TaskPoolItem,
+  status: TaskPoolStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'task_pool', item.id), {
+      status,
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: status === 'arsivlendi' ? 'Görev Havuzu Maddesi Arşivlendi' : 'Görev Havuzu Maddesi Güncellendi',
+      description: `${item.unit_name} — "${item.title}" durumu: ${status}`,
+      councilName: item.council_name,
+      unitName: item.unit_name,
+      relatedEntityType: 'task_pool',
+      relatedEntityId: item.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `task_pool/${item.id}`);
+  }
+}
+
+export async function assignFromTaskPool(
+  actor: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  unit: Unit,
+  selectedPoolItems: TaskPoolItem[],
+  assignee: DirectoryUser,
+  options: {
+    title: string;
+    description: string;
+    start_date: string;
+    due_date: string;
+    attachment_ids: string[];
+  }
+): Promise<string> {
+  if (selectedPoolItems.length === 0) {
+    throw new Error('Lütfen havuzdan sırayla en az bir görev maddesi seçin.');
+  }
+  const actorRank = getScopeRank(actor.scope);
+  const targetRank = getScopeRank(assignee.scope);
+  if (actorRank < 2 || targetRank >= actorRank) {
+    throw new Error('Yalnızca sizden alt yetkideki yetkili veya birim üyelerine görev atayabilirsiniz.');
+  }
+  if (actor.scope === 'council_chair' && assignee.council_id !== actor.council_id) {
+    throw new Error('Kurul Başkanı olarak yalnızca kendi kurulunuzdaki alt yetkililere görev atayabilirsiniz.');
+  }
+  if (actor.scope === 'unit_head' && assignee.unit_id !== actor.unit_id) {
+    throw new Error('Birim Başkanı olarak yalnızca kendi biriminizdeki üyelere görev atayabilirsiniz.');
+  }
+
+  const taskId = generateDocId('task');
+  const nowIso = new Date().toISOString();
+  const cObj = councils.find((c) => c.id === (assignee.council_id || unit.council_id));
+  const uObj = units.find((u) => u.id === (assignee.unit_id || unit.id));
+
+  const serializedItems = selectedPoolItems.slice(0, 50).map((it, idx) => ({
+    id: `m_${idx + 1}`,
+    text: `${it.title}${it.description ? ` — ${it.description}` : ''}`.slice(0, 500),
+    selected: false,
+    completed: false,
+    response_text: '',
+    attachment_ids: [] as string[],
+  }));
+
+  const resolvedTitle =
+    options.title.trim() ||
+    (selectedPoolItems.length === 1
+      ? selectedPoolItems[0].title
+      : `${unit.name} — Sıralı Görev Paketi (${selectedPoolItems.length} Madde)`);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'tasks', taskId), {
+      id: taskId,
+      title: resolvedTitle.slice(0, 200),
+      description: options.description.trim().slice(0, 3000),
+      task_mode: 'multi',
+      items: serializedItems,
+      assignee_uid: assignee.uid,
+      assignee_name: assignee.full_name,
+      assignee_title: assignee.custom_title || assignee.role_title,
+      council_id: assignee.council_id || unit.council_id || '',
+      council_name: cObj?.name || unit.council_name || '',
+      unit_id: assignee.unit_id || unit.id || '',
+      unit_name: uObj?.name || unit.name || '',
+      start_date: options.start_date,
+      due_date: options.due_date,
+      status: 'Yeni',
+      response_text: '',
+      response_attachment_ids: [],
+      has_response: 0,
+      submitted_at: '',
+      submitted_by_uid: '',
+      submitted_by_name: '',
+      created_by_uid: actor.uid,
+      created_by_name: actor.full_name,
+      attachment_ids: options.attachment_ids,
+      created_at: serverTimestamp(),
+    });
+
+    for (const poolItem of selectedPoolItems) {
+      batch.update(doc(db, 'task_pool', poolItem.id), {
+        status: 'atandi',
+        assigned_count: Number(poolItem.assigned_count || 0) + 1,
+        last_assigned_at: nowIso,
+        last_assigned_to_name: assignee.full_name,
+        last_task_id: taskId,
+        updated_at: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    await sendNotifications(
+      [assignee.uid],
+      'gorev',
+      `Görev Havuzundan Atandı: ${resolvedTitle}`,
+      `${unit.name} havuzundan sırayla seçilen ${serializedItems.length} madde atandı · Atayan: ${actor.full_name} · Son Teslim: ${options.due_date}`,
+      'tasks'
+    );
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Görev Havuzundan Sıralı Görev Atandı',
+      description: `${unit.name} havuzundan ${serializedItems.length} madde -> ${assignee.full_name} (${resolvedTitle})`,
+      councilName: unit.council_name || '',
+      unitName: unit.name,
+      relatedEntityType: 'task',
+      relatedEntityId: taskId,
+      attachmentIds: options.attachment_ids,
+    });
+
+    return taskId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `tasks/${taskId}`);
+  }
+}
+

@@ -14,6 +14,7 @@ import {
   Crown,
   FileCheck2,
   FolderArchive,
+  Layers,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -34,17 +35,21 @@ import { ManagementRosterView } from './components/ManagementRosterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SystemMovementsView } from './components/SystemMovementsView';
+import { TaskPoolView } from './components/TaskPoolView';
 import { TaskResponsesView } from './components/TaskResponsesView';
 import { TasksAndArchive } from './components/TasksAndArchive';
 import { UnitWorkspace } from './components/UnitWorkspace';
 import { auth, PortalErrorBoundary } from './lib/firebase';
 import {
+  canUserManageTaskPool,
   type DashboardPayload,
   fetchDashboard,
   fetchStructure,
   formatCurrency,
+  hasUnitAuditPermission,
   isFullViewerUser,
   isHighAdminUser,
+  isRestrictedUnitMember,
   resolveSignedInSession,
   signOutPortal,
   subscribeEmergencies,
@@ -67,6 +72,7 @@ type NavView =
   | { type: 'correspondence' }
   | { type: 'tasks' }
   | { type: 'task_responses' }
+  | { type: 'task_pool' }
   | { type: 'archive' }
   | { type: 'high_council' }
   | { type: 'system_movements' }
@@ -93,7 +99,9 @@ function PortalShell() {
   const applyInitialViewForUser = useCallback((loggedUser: PortalUser) => {
     if (initializedViewUidRef.current === loggedUser.uid) return;
     initializedViewUidRef.current = loggedUser.uid;
-    if (loggedUser.scope === 'unit_head' && loggedUser.unit_id) {
+    if (isRestrictedUnitMember(loggedUser)) {
+      setView({ type: 'tasks' });
+    } else if (loggedUser.scope === 'unit_head' && loggedUser.unit_id) {
       setView({ type: 'unit', unitId: loggedUser.unit_id });
     } else if (loggedUser.scope === 'council_chair' && loggedUser.council_id) {
       setView({ type: 'council', councilId: loggedUser.council_id });
@@ -214,6 +222,7 @@ function PortalShell() {
   const visibleCouncils = useMemo(() => {
     if (!user) return [];
     if (isFullViewerUser(user)) return councils;
+    if (isRestrictedUnitMember(user) && !hasUnitAuditPermission(user)) return [];
     if (user.council_id) return councils.filter((c) => c.id === user.council_id);
     return [];
   }, [user, councils]);
@@ -221,6 +230,7 @@ function PortalShell() {
   const visibleUnits = useMemo(() => {
     if (!user) return [];
     if (isFullViewerUser(user)) return units;
+    if (isRestrictedUnitMember(user) && !hasUnitAuditPermission(user)) return [];
     if (user.scope === 'council_chair' && user.council_id) {
       return units.filter((u) => u.council_id === user.council_id);
     }
@@ -243,6 +253,7 @@ function PortalShell() {
     if (view.type === 'correspondence') return 'Kurullar Arası Yazışma';
     if (view.type === 'tasks') return 'Görev Takibi';
     if (view.type === 'task_responses') return 'Görev Cevapları';
+    if (view.type === 'task_pool') return 'Görev Havuzu';
     if (view.type === 'archive') return 'Dijital Arşiv';
     if (view.type === 'high_council') return 'Yüksek Konsey Arşivi';
     if (view.type === 'system_movements') return 'Sistem Hareketleri';
@@ -267,6 +278,9 @@ function PortalShell() {
   const isTopExecutive = user.scope === 'top_executive';
   const isFullViewer = isFullViewerUser(user);
   const canViewExams = isHighAdminUser(user);
+  const isUnitMemberRole = isRestrictedUnitMember(user);
+  const canManageTaskPool = canUserManageTaskPool(user);
+  const canViewMyUnitAudit = hasUnitAuditPermission(user);
   const myUnit = user.unit_id ? units.find((u) => u.id === user.unit_id) : undefined;
 
   const navigate = (next: NavView) => {
@@ -362,31 +376,35 @@ function PortalShell() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => navigate({ type: 'directives' })}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                view.type === 'directives'
-                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-              }`}
-            >
-              <Send className="w-4 h-4 shrink-0" />
-              <span>Talimatlar</span>
-            </button>
+            {!isUnitMemberRole && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'directives' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'directives'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                  }`}
+                >
+                  <Send className="w-4 h-4 shrink-0" />
+                  <span>Talimatlar</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => navigate({ type: 'correspondence' })}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                view.type === 'correspondence'
-                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-              }`}
-            >
-              <Mail className="w-4 h-4 shrink-0" />
-              <span>Yazışma Sistemi</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'correspondence' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'correspondence'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>Yazışma Sistemi</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -421,25 +439,42 @@ function PortalShell() {
               <span>Görev Cevapları</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => navigate({ type: 'archive' })}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                view.type === 'archive'
-                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-              }`}
-            >
-              <FolderArchive className="w-4 h-4 shrink-0" />
-              <span>Dijital Arşiv</span>
-            </button>
+            {canManageTaskPool && (
+              <button
+                type="button"
+                onClick={() => navigate({ type: 'task_pool' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'task_pool'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                }`}
+              >
+                <Layers className="w-4 h-4 shrink-0" />
+                <span>Görev Havuzu</span>
+              </button>
+            )}
+
+            {!isUnitMemberRole && (
+              <button
+                type="button"
+                onClick={() => navigate({ type: 'archive' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'archive'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                }`}
+              >
+                <FolderArchive className="w-4 h-4 shrink-0" />
+                <span>Dijital Arşiv</span>
+              </button>
+            )}
           </div>
 
           {/* Scoped Unit Workspace */}
-          {myUnit && (
+          {myUnit && (!isUnitMemberRole || canViewMyUnitAudit) && (
             <div className="space-y-1">
               <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
-                BİRİM PANELİM
+                {isUnitMemberRole ? 'BİRİM DENETİM PANELİM' : 'BİRİM PANELİM'}
               </div>
               <button
                 type="button"
@@ -663,89 +698,122 @@ function PortalShell() {
                     {dashboard?.myOpenTasks ?? 0}
                   </div>
                 </div>
-                {user.unit_id ? (
-                  <>
-                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-                      <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Gelişmeleri</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-                        {dashboard?.unitMonthlyDevelopments ?? 0}
+                {!isUnitMemberRole && (
+                  user.unit_id ? (
+                    <>
+                      <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                        <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Gelişmeleri</div>
+                        <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+                          {dashboard?.unitMonthlyDevelopments ?? 0}
+                        </div>
                       </div>
-                    </div>
-                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-                      <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Geliri</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-                        {formatCurrency(dashboard?.unitMonthlyRevenue ?? 0)}
+                      <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                        <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Geliri</div>
+                        <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+                          {formatCurrency(dashboard?.unitMonthlyRevenue ?? 0)}
+                        </div>
                       </div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-                      <div className="text-xs text-[#D1D5DB]">Yetkili Kurullar</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-                        {visibleCouncils.length}
+                    </>
+                  ) : (
+                    <>
+                      <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                        <div className="text-xs text-[#D1D5DB]">Yetkili Kurullar</div>
+                        <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+                          {visibleCouncils.length}
+                        </div>
                       </div>
-                    </div>
-                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-                      <div className="text-xs text-[#D1D5DB]">Yetkili Birimler</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-                        {visibleUnits.length}
+                      <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                        <div className="text-xs text-[#D1D5DB]">Yetkili Birimler</div>
+                        <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+                          {visibleUnits.length}
+                        </div>
                       </div>
-                    </div>
-                  </>
+                    </>
+                  )
                 )}
               </div>
 
-              {/* Scoped Quick Access */}
-              <div className="space-y-3">
-                <h2 className="font-serif text-xl font-semibold text-white">
-                  Yetki Alanınızdaki Kurul ve Birimler
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {visibleUnits.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => navigate({ type: 'unit', unitId: u.id })}
-                      className="text-left border border-[#C4C9D4]/25 bg-[#0E0C12] hover:border-white/70 rounded-xl p-5 transition-colors cursor-pointer"
-                    >
-                      <div className="text-xs text-[#D1D5DB] mb-1">{u.council_name}</div>
-                      <div className="font-serif text-xl font-semibold text-white">{u.name}</div>
-                      <p className="text-xs text-[#B8BDC7] mt-1 line-clamp-2">{u.description}</p>
-                    </button>
-                  ))}
+              {isUnitMemberRole && (
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="font-serif text-xl font-semibold text-white">
+                      Size Atanan Görevler
+                    </div>
+                    <p className="text-xs text-[#B8BDC7]">
+                      Birim üyesi hesabınızla yalnızca size atanan görevleri takip edebilir ve yanıt gönderebilirsiniz.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ type: 'tasks' })}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
+                  >
+                    Görevlerime Git
+                  </button>
                 </div>
-              </div>
+              )}
 
-              {/* Recent Developments */}
-              {dashboard && dashboard.recentDevelopments.length > 0 && (
+              {/* Scoped Quick Access */}
+              {(!isUnitMemberRole || canViewMyUnitAudit) && visibleUnits.length > 0 && (
                 <div className="space-y-3">
                   <h2 className="font-serif text-xl font-semibold text-white">
-                    Son Faaliyet ve Gelişmeler
+                    {isUnitMemberRole ? 'Birim Denetim Erişiminiz (Salt Okunur)' : 'Yetki Alanınızdaki Kurul ve Birimler'}
                   </h2>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {dashboard.recentDevelopments.map((d) => (
-                      <div
-                        key={d.id}
-                        className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-1.5"
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {visibleUnits.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => navigate({ type: 'unit', unitId: u.id })}
+                        className="text-left border border-[#C4C9D4]/25 bg-[#0E0C12] hover:border-white/70 rounded-xl p-5 transition-colors cursor-pointer"
                       >
-                        <div className="text-xs text-[#B8BDC7]">
-                          <span className="text-[#E5E7EB] font-medium">{d.unit_name}</span> ·{' '}
-                          <span className="font-mono">{d.event_date}</span> · {d.author_name}
-                        </div>
-                        <div className="font-serif text-lg font-semibold text-white">
-                          {d.title}
-                        </div>
-                        {d.description && <p className="text-xs text-[#D1D5DB]">{d.description}</p>}
-                      </div>
+                        <div className="text-xs text-[#D1D5DB] mb-1">{u.council_name}</div>
+                        <div className="font-serif text-xl font-semibold text-white">{u.name}</div>
+                        <p className="text-xs text-[#B8BDC7] mt-1 line-clamp-2">{u.description}</p>
+                      </button>
                     ))}
                   </div>
                 </div>
               )}
+
+              {/* Recent Developments */}
+              {(!isUnitMemberRole || canViewMyUnitAudit) &&
+                dashboard &&
+                dashboard.recentDevelopments.length > 0 && (
+                  <div className="space-y-3">
+                    <h2 className="font-serif text-xl font-semibold text-white">
+                      Son Faaliyet ve Gelişmeler
+                    </h2>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {dashboard.recentDevelopments.map((d) => (
+                        <div
+                          key={d.id}
+                          className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-1.5"
+                        >
+                          <div className="text-xs text-[#B8BDC7]">
+                            <span className="text-[#E5E7EB] font-medium">{d.unit_name}</span> ·{' '}
+                            <span className="font-mono">{d.event_date}</span> · {d.author_name}
+                          </div>
+                          <div className="font-serif text-lg font-semibold text-white">
+                            {d.title}
+                          </div>
+                          {d.description && <p className="text-xs text-[#D1D5DB]">{d.description}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
             </div>
           )}
 
           {view.type === 'unit' && (() => {
+            if (isUnitMemberRole && (!canViewMyUnitAudit || view.unitId !== user.unit_id)) {
+              return (
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#D1D5DB]">
+                  Bu birim paneline erişim yetkiniz bulunmamaktadır.
+                </div>
+              );
+            }
             const targetUnit = units.find((u) => u.id === view.unitId);
             if (!targetUnit) return null;
             return (
@@ -754,12 +822,13 @@ function PortalShell() {
                 councils={councils}
                 units={units}
                 currentUser={user}
+                readOnly={isUnitMemberRole}
                 onDataChanged={() => loadStructureAndDashboard(user)}
               />
             );
           })()}
 
-          {view.type === 'council' && (() => {
+          {view.type === 'council' && !isUnitMemberRole && (() => {
             const targetCouncil = councils.find((c) => c.id === view.councilId);
             if (!targetCouncil) return null;
             return (
@@ -774,8 +843,7 @@ function PortalShell() {
           })()}
 
           {(view.type === 'notifications' ||
-            view.type === 'directives' ||
-            view.type === 'correspondence') && (
+            (!isUnitMemberRole && (view.type === 'directives' || view.type === 'correspondence'))) && (
             <CommunicationsCenter
               initialSection={view.type}
               councils={councils}
@@ -785,7 +853,7 @@ function PortalShell() {
             />
           )}
 
-          {(view.type === 'tasks' || view.type === 'archive') && (
+          {(view.type === 'tasks' || (view.type === 'archive' && !isUnitMemberRole)) && (
             <TasksAndArchive
               mode={view.type}
               councils={councils}
@@ -800,6 +868,17 @@ function PortalShell() {
           {view.type === 'task_responses' && (
             <TaskResponsesView
               currentUser={user}
+              onOpenTasks={() => navigate({ type: 'tasks' })}
+            />
+          )}
+
+          {view.type === 'task_pool' && canManageTaskPool && (
+            <TaskPoolView
+              councils={councils}
+              units={units}
+              directory={directory}
+              currentUser={user}
+              onDataChanged={() => loadStructureAndDashboard(user)}
               onOpenTasks={() => navigate({ type: 'tasks' })}
             />
           )}

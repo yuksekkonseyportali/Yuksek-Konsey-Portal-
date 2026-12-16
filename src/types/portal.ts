@@ -3,6 +3,7 @@ export type RoleScope =
   | 'high_council'
   | 'council_chair'
   | 'unit_head'
+  | 'unit_member'
   | 'custom';
 
 export interface Council {
@@ -591,4 +592,29 @@ export interface ExamResult {
   archived_at?: string;
   archive_reason?: string;
   created_at: string;
+}
+
+export type TaskPoolPriority = 'Normal' | 'Öncelikli' | 'Acil';
+export type TaskPoolStatus = 'havuzda' | 'atandi' | 'arsivlendi';
+
+export interface TaskPoolItem {
+  id: string;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
+  title: string;
+  description: string;
+  priority: TaskPoolPriority;
+  sort_order: number;
+  status: TaskPoolStatus;
+  assigned_count: number;
+  last_assigned_at: string;
+  last_assigned_to_name: string;
+  last_task_id: string;
+  created_by_uid: string;
+  created_by_name: string;
+  created_by_title: string;
+  created_at: string;
+  updated_at: string;
 }

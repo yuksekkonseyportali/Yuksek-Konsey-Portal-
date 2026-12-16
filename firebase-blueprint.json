@@ -24,7 +24,7 @@
         "full_name": { "type": "string", "maxLength": 120 },
         "role_key": { "type": "string", "maxLength": 100 },
         "role_title": { "type": "string", "maxLength": 120 },
-        "scope": { "type": "string", "enum": ["top_executive", "high_council", "council_chair", "unit_head", "custom"] },
+        "scope": { "type": "string", "enum": ["top_executive", "high_council", "council_chair", "unit_head", "unit_member", "custom"] },
         "council_id": { "type": "string", "maxLength": 128 },
         "council_name": { "type": "string", "maxLength": 150 },
         "unit_id": { "type": "string", "maxLength": 128 },
@@ -699,6 +699,33 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "user_uid", "event_type", "detail", "created_at"]
+    },
+    "TaskPoolItem": {
+      "title": "TaskPoolItem",
+      "description": "Reusable/queued unit task pool item assignable sequentially downward.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "council_id": { "type": "string", "maxLength": 128 },
+        "council_name": { "type": "string", "maxLength": 150 },
+        "unit_id": { "type": "string", "maxLength": 128 },
+        "unit_name": { "type": "string", "maxLength": 150 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "priority": { "type": "string", "enum": ["Normal", "Öncelikli", "Acil"] },
+        "sort_order": { "type": "number" },
+        "status": { "type": "string", "enum": ["havuzda", "atandi", "arsivlendi"] },
+        "assigned_count": { "type": "number" },
+        "last_assigned_at": { "type": "string", "maxLength": 40 },
+        "last_assigned_to_name": { "type": "string", "maxLength": 120 },
+        "last_task_id": { "type": "string", "maxLength": 128 },
+        "created_by_uid": { "type": "string", "maxLength": 128 },
+        "created_by_name": { "type": "string", "maxLength": 120 },
+        "created_by_title": { "type": "string", "maxLength": 150 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "council_id", "unit_id", "title", "priority", "sort_order", "status", "assigned_count", "created_by_uid", "created_at", "updated_at"]
     }
   },
   "firestore": {
@@ -730,6 +757,7 @@
     "/correspondence/{docId}": { "schema": { "$ref": "#/entities/CorrespondenceRecord" }, "description": "Correspondence" },
     "/notifications/{docId}": { "schema": { "$ref": "#/entities/NotificationRecord" }, "description": "User notifications" },
     "/tasks/{docId}": { "schema": { "$ref": "#/entities/TaskRecord" }, "description": "Tasks" },
+    "/task_pool/{docId}": { "schema": { "$ref": "#/entities/TaskPoolItem" }, "description": "Per-unit task pool items for sequential downward assignment" },
     "/task_responses/{docId}": { "schema": { "$ref": "#/entities/TaskResponse" }, "description": "Submitted task responses and completion proofs" },
     "/archive_documents/{docId}": { "schema": { "$ref": "#/entities/ArchiveDocument" }, "description": "Digital archive documents" },
     "/high_council_logs/{docId}": { "schema": { "$ref": "#/entities/HighCouncilLog" }, "description": "System movement logs" },
