@@ -61,10 +61,10 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-[#BFB5AC]">{label}</span>
-        <label className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#342931] bg-[#161218] text-[#E2C483] hover:border-[#C8A45D]/60 cursor-pointer transition-colors whitespace-nowrap">
+        <span className="text-xs font-medium text-[#D1D5DB]">{label}</span>
+        <label className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C4C9D4]/40 bg-[#070609] text-white hover:border-white cursor-pointer transition-colors whitespace-nowrap">
           <Upload className="w-3.5 h-3.5" />
-          <span>{uploading ? 'Yükleniyor...' : 'Dosya / Fotoğraf Seç'}</span>
+          <span>{uploading ? 'Yükleniyor...' : 'Dosya / PDF Seç'}</span>
           <input
             type="file"
             multiple
@@ -81,19 +81,19 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
           {attachments.map((file) => (
             <div
               key={file.id}
-              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-[#261F27] bg-[#0E0C10] text-xs"
+              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] text-xs"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <Paperclip className="w-3.5 h-3.5 text-[#C8A45D] shrink-0" />
-                <span className="truncate text-[#F3EFE8]">{file.original_name}</span>
-                <span className="text-[#8E847C] font-mono tabular-nums shrink-0">
+                <Paperclip className="w-3.5 h-3.5 text-[#D1D5DB] shrink-0" />
+                <span className="truncate text-white">{file.original_name}</span>
+                <span className="text-[#9CA3AF] font-mono tabular-nums shrink-0">
                   {(file.size_bytes / 1024).toFixed(1)} KB
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => onChange(attachments.filter((a) => a.id !== file.id))}
-                className="p-1 text-[#8E847C] hover:text-rose-400 transition-colors"
+                className="p-1 text-[#9CA3AF] hover:text-rose-400 transition-colors cursor-pointer"
                 title="Eki kaldır"
               >
                 <X className="w-3.5 h-3.5" />
@@ -147,19 +147,19 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
           return (
             <div
               key={file.id}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#2A2229] bg-[#120F14] text-xs"
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-xs"
             >
               {isImage ? (
-                <ImageIcon className="w-3.5 h-3.5 text-[#C8A45D] shrink-0" />
+                <ImageIcon className="w-3.5 h-3.5 text-[#D1D5DB] shrink-0" />
               ) : (
-                <FileText className="w-3.5 h-3.5 text-[#C8A45D] shrink-0" />
+                <FileText className="w-3.5 h-3.5 text-[#D1D5DB] shrink-0" />
               )}
-              <span className="max-w-[180px] truncate text-[#E8E1D8]">{file.original_name}</span>
+              <span className="max-w-[180px] truncate text-white">{file.original_name}</span>
               {(isImage || isPdf) && (
                 <button
                   type="button"
                   onClick={() => handlePreview(file)}
-                  className="text-[#C8A45D] hover:text-[#F3EFE8] transition-colors"
+                  className="text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                   title="Görüntüle"
                 >
                   <Eye className="w-3.5 h-3.5" />
@@ -168,7 +168,7 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
               <button
                 type="button"
                 onClick={() => handleDownload(file)}
-                className="text-[#BFB5AC] hover:text-[#F3EFE8] transition-colors"
+                className="text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                 title="İndir"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -184,22 +184,22 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
           onClick={() => setPreviewFile(null)}
         >
           <div
-            className="max-w-4xl w-full max-h-[88vh] bg-[#120F14] border border-[#342931] rounded-xl overflow-hidden flex flex-col"
+            className="max-w-4xl w-full max-h-[88vh] bg-[#0E0C12] border border-[#C4C9D4]/40 rounded-xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#261F27]">
-              <span className="text-sm font-medium text-[#F3EFE8] truncate">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#C4C9D4]/25">
+              <span className="text-sm font-medium text-white truncate">
                 {previewFile.file.original_name}
               </span>
               <button
                 type="button"
                 onClick={() => setPreviewFile(null)}
-                className="px-3 py-1 text-xs rounded-md border border-[#342931] text-[#BFB5AC] hover:text-[#F3EFE8]"
+                className="px-3 py-1 text-xs rounded-md border border-[#C4C9D4]/35 text-[#D1D5DB] hover:text-white cursor-pointer"
               >
                 Kapat
               </button>
             </div>
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-[#09080A]">
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-[#070609]">
               {previewFile.file.mime_type.startsWith('image/') ? (
                 <img
                   src={previewFile.url}

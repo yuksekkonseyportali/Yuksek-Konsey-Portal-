@@ -47,7 +47,9 @@ import type {
   SaleRecord,
   SecurityEventRecord,
   ShippingStatus,
+  TaskItem,
   TaskRecord,
+  TaskResponseRecord,
   Unit,
   UserInvite,
 } from '../types/portal';
@@ -2705,6 +2707,44 @@ export async function markCorrespondenceRead(id: string): Promise<void> {
 // TASKS & DIGITAL ARCHIVE (ZERO HARD-DELETES)
 // =========================================================================
 
+async function hydrateTaskItems(rawItems: unknown): Promise<TaskItem[]> {
+  if (!Array.isArray(rawItems)) return [];
+  return Promise.all(
+    rawItems.map(async (entry, idx) => {
+      const obj = (entry || {}) as Record<string, unknown>;
+      const attIds = Array.isArray(obj.attachment_ids) ? obj.attachment_ids.map(String) : [];
+      return {
+        id: String(obj.id || `item_${idx + 1}`),
+        text: String(obj.text || ''),
+        selected: Boolean(obj.selected),
+        completed: Boolean(obj.completed),
+        response_text: String(obj.response_text || ''),
+        attachment_ids: attIds,
+        attachments: await hydrateAttachments(attIds),
+      };
+    })
+  );
+}
+
+function serializeTaskItems(items: TaskItem[] | undefined): Array<{
+  id: string;
+  text: string;
+  selected: boolean;
+  completed: boolean;
+  response_text: string;
+  attachment_ids: string[];
+}> {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 50).map((it, idx) => ({
+    id: String(it.id || `item_${idx + 1}`),
+    text: String(it.text || '').trim().slice(0, 500),
+    selected: Boolean(it.selected),
+    completed: Boolean(it.completed),
+    response_text: String(it.response_text || '').trim().slice(0, 4000),
+    attachment_ids: Array.isArray(it.attachment_ids) ? it.attachment_ids.map(String).slice(0, 20) : [],
+  }));
+}
+
 export async function listTasks(user: PortalUser): Promise<TaskRecord[]> {
   try {
     const docsMap = new Map<string, Record<string, unknown>>();
@@ -2724,11 +2764,18 @@ export async function listTasks(user: PortalUser): Promise<TaskRecord[]> {
     }
 
     const list = await Promise.all(
-      [...docsMap.values()].map(async (raw) => ({
-        ...(raw as Omit<TaskRecord, 'attachments' | 'created_at'>),
-        attachments: await hydrateAttachments(raw.attachment_ids),
-        created_at: tsToIso(raw.created_at),
-      }))
+      [...docsMap.values()].map(async (raw) => {
+        const items = await hydrateTaskItems(raw.items);
+        const responseAttachments = await hydrateAttachments(raw.response_attachment_ids);
+        return {
+          ...(raw as Omit<TaskRecord, 'attachments' | 'created_at' | 'items' | 'response_attachments'>),
+          task_mode: (raw.task_mode as 'single' | 'multi') || (items.length > 0 ? 'multi' : 'single'),
+          items,
+          response_attachments: responseAttachments,
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          created_at: tsToIso(raw.created_at),
+        };
+      })
     );
     return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
   } catch (err) {
@@ -2747,16 +2794,39 @@ export async function createTask(
     start_date: string;
     due_date: string;
     attachment_ids: string[];
+    task_mode?: 'single' | 'multi';
+    items?: Array<{ id?: string; text: string }>;
   }
 ): Promise<void> {
   const id = generateDocId('task');
   const cObj = councils.find((c) => c.id === assignee.council_id);
   const uObj = units.find((u) => u.id === assignee.unit_id);
+  const taskMode: 'single' | 'multi' =
+    data.task_mode === 'multi' && Array.isArray(data.items) && data.items.length > 0
+      ? 'multi'
+      : 'single';
+  const serializedItems =
+    taskMode === 'multi'
+      ? (data.items || [])
+          .map((it, idx) => ({
+            id: String(it.id || `m_${idx + 1}`),
+            text: String(it.text || '').trim().slice(0, 500),
+            selected: false,
+            completed: false,
+            response_text: '',
+            attachment_ids: [] as string[],
+          }))
+          .filter((it) => it.text.length > 0)
+          .slice(0, 50)
+      : [];
+
   try {
     await setDoc(doc(db, 'tasks', id), {
       id,
       title: data.title.trim(),
       description: data.description.trim(),
+      task_mode: taskMode,
+      items: serializedItems,
       assignee_uid: assignee.uid,
       assignee_name: assignee.full_name,
       assignee_title: assignee.custom_title || assignee.role_title,
@@ -2767,6 +2837,12 @@ export async function createTask(
       start_date: data.start_date,
       due_date: data.due_date,
       status: 'Yeni',
+      response_text: '',
+      response_attachment_ids: [],
+      has_response: 0,
+      submitted_at: '',
+      submitted_by_uid: '',
+      submitted_by_name: '',
       created_by_uid: user.uid,
       created_by_name: user.full_name,
       attachment_ids: data.attachment_ids,
@@ -2777,14 +2853,14 @@ export async function createTask(
       [assignee.uid],
       'gorev',
       `Yeni Görev Atandı: ${data.title}`,
-      `Atayan: ${user.full_name} · Son Teslim: ${data.due_date}`,
+      `${taskMode === 'multi' ? `${serializedItems.length} maddelik çoklu görev · ` : ''}Atayan: ${user.full_name} · Son Teslim: ${data.due_date}`,
       'tasks'
     );
 
     await recordHighCouncilLog({
       actor: user,
-      actionType: 'Görev Atandı',
-      description: `${assignee.full_name} -> ${data.title} (Son tarih: ${data.due_date})`,
+      actionType: taskMode === 'multi' ? 'Çoklu Görev Atandı' : 'Görev Atandı',
+      description: `${assignee.full_name} -> ${data.title}${taskMode === 'multi' ? ` (${serializedItems.length} madde)` : ''} (Son tarih: ${data.due_date})`,
       relatedEntityType: 'task',
       relatedEntityId: id,
       attachmentIds: data.attachment_ids,
@@ -2810,6 +2886,124 @@ export async function updateTaskStatus(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `tasks/${taskId}`);
+  }
+}
+
+export async function submitTaskResponse(
+  user: PortalUser,
+  task: TaskRecord,
+  payload: {
+    statusAfter: TaskRecord['status'];
+    summaryNote: string;
+    items: TaskItem[];
+    attachmentIds: string[];
+  }
+): Promise<void> {
+  const respId = generateDocId('tresp');
+  const submittedAt = new Date().toISOString();
+  const serializedItems = serializeTaskItems(payload.items);
+  const combinedAttachmentIds = Array.from(
+    new Set([
+      ...payload.attachmentIds,
+      ...serializedItems.flatMap((it) => it.attachment_ids),
+    ])
+  ).slice(0, 30);
+
+  try {
+    await updateDoc(doc(db, 'tasks', task.id), {
+      status: payload.statusAfter,
+      items: serializedItems,
+      response_text: payload.summaryNote.trim().slice(0, 6000),
+      response_attachment_ids: payload.attachmentIds.slice(0, 30),
+      has_response: 1,
+      submitted_at: submittedAt,
+      submitted_by_uid: user.uid,
+      submitted_by_name: user.full_name,
+    });
+
+    await setDoc(doc(db, 'task_responses', respId), {
+      id: respId,
+      task_id: task.id,
+      task_title: task.title,
+      task_mode: task.task_mode || (serializedItems.length > 0 ? 'multi' : 'single'),
+      responder_uid: user.uid,
+      responder_name: user.full_name,
+      responder_title: user.custom_title || user.role_title,
+      task_creator_uid: task.created_by_uid,
+      task_creator_name: task.created_by_name,
+      council_id: task.council_id || '',
+      council_name: task.council_name || '',
+      unit_id: task.unit_id || '',
+      unit_name: task.unit_name || '',
+      status_after: payload.statusAfter,
+      summary_note: payload.summaryNote.trim().slice(0, 6000),
+      items: serializedItems,
+      attachment_ids: combinedAttachmentIds,
+      submitted_at: submittedAt,
+      created_at: serverTimestamp(),
+    });
+
+    if (task.created_by_uid && task.created_by_uid !== user.uid) {
+      await sendNotifications(
+        [task.created_by_uid],
+        'gorev_cevabi',
+        `Görev Cevabı Gönderildi: ${task.title}`,
+        `Yanıtlayan: ${user.full_name} · Durum: ${payload.statusAfter}`,
+        'task_responses'
+      );
+    }
+
+    const completedCount = serializedItems.filter((it) => it.completed).length;
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Görev Cevabı Gönderildi',
+      description: `${task.title} — Durum: ${payload.statusAfter}${
+        serializedItems.length > 0 ? ` (${completedCount}/${serializedItems.length} madde tamamlandı)` : ''
+      }`,
+      relatedEntityType: 'task_response',
+      relatedEntityId: respId,
+      attachmentIds: combinedAttachmentIds,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `task_responses/${respId}`);
+  }
+}
+
+export async function listTaskResponses(user: PortalUser): Promise<TaskResponseRecord[]> {
+  try {
+    const docsMap = new Map<string, Record<string, unknown>>();
+    if (isFullViewerUser(user)) {
+      const snap = await getDocs(query(collection(db, 'task_responses'), limit(500)));
+      snap.docs.forEach((d) => docsMap.set(d.id, d.data()));
+    } else {
+      const queries = [
+        query(collection(db, 'task_responses'), where('responder_uid', '==', user.uid), limit(250)),
+        query(collection(db, 'task_responses'), where('task_creator_uid', '==', user.uid), limit(250)),
+      ];
+      if (user.scope === 'council_chair' && user.council_id) {
+        queries.push(
+          query(collection(db, 'task_responses'), where('council_id', '==', user.council_id), limit(250))
+        );
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      snaps.forEach((s) => s.docs.forEach((d) => docsMap.set(d.id, d.data())));
+    }
+
+    const list = await Promise.all(
+      [...docsMap.values()].map(async (raw) => {
+        const items = await hydrateTaskItems(raw.items);
+        const attachments = await hydrateAttachments(raw.attachment_ids);
+        return {
+          ...(raw as Omit<TaskResponseRecord, 'attachments' | 'created_at' | 'items'>),
+          items,
+          attachments,
+          created_at: tsToIso(raw.created_at),
+        };
+      })
+    );
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'task_responses');
   }
 }
 

@@ -323,16 +323,16 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="border-b border-[#261F27] pb-4 flex flex-wrap items-end justify-between gap-4">
+      <div className="border-b border-[#C4C9D4]/25 pb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-[#C8A45D] mb-1">
-            <Crown className="w-4 h-4" />
+          <div className="flex items-center gap-2 text-xs text-[#E5E7EB] mb-1">
+            <Crown className="w-4 h-4 text-[#EAECEF]" />
             <span>KURUL VE BİRİM KAYIT ARŞİVİ</span>
           </div>
-          <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">
+          <h2 className="font-serif text-3xl font-semibold text-white">
             Yüksek Konsey Arşivi
           </h2>
-          <p className="text-sm text-[#A89F97] mt-1">
+          <p className="text-sm text-[#B8BDC7] mt-1">
             Yalnızca kurulların ve birimlerin yüklediği raporlar, satışlar, gelişmeler, mali
             kayıtlar ve belgeler burada toplanır; birim, kurul veya tümünü toplu olarak
             indirebilirsiniz.
@@ -343,7 +343,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] font-mono"
+            className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono"
           >
             <option value="all">Tüm Dönemler</option>
             {availableMonths.map((m) => (
@@ -359,7 +359,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             onClick={() =>
               handleDownload('pdf', { label: 'Tum_Kurullar_Toplu', key: 'bulk-pdf' })
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
           >
             <FileText className="w-3.5 h-3.5" />
             <span>
@@ -373,7 +373,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             onClick={() =>
               handleDownload('zip', { label: 'Tum_Kurullar_Toplu', key: 'bulk-zip' })
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1A151C] hover:bg-[#231B26] text-[#E2C483] border border-[#C8A45D]/40 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#0B090E] hover:bg-[#17131E] text-white border border-[#C4C9D4]/35 hover:border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
           >
             <Archive className="w-3.5 h-3.5" />
             <span>
@@ -384,19 +384,19 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200">
+        <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/50 text-xs text-rose-200">
           {error}
         </div>
       )}
 
       {/* Scope Selector & Custom Download Bar */}
-      <div className="border border-[#C8A45D]/30 bg-[#120F15] rounded-xl p-5 space-y-4">
+      <div className="border border-[#C4C9D4]/30 bg-[#0E0C12] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-xs text-[#C8A45D] font-semibold">
+            <div className="text-xs text-[#D1D5DB] font-semibold">
               KAPSAM SEÇİMİ VE ÖZEL İNDİRME
             </div>
-            <div className="font-serif text-xl font-semibold text-[#F8F3EA] mt-0.5">
+            <div className="font-serif text-xl font-semibold text-white mt-0.5">
               {archive?.scopeLabel || 'Tüm Kurullar ve Birimler'}
             </div>
           </div>
@@ -409,7 +409,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 setSelectedCouncilId(cid);
                 setSelectedUnitId(null);
               }}
-              className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8]"
+              className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
             >
               <option value="">Tüm Kurullar</option>
               {councilStats.map((c) => (
@@ -429,7 +429,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                   if (found) setSelectedCouncilId(found.id);
                 }
               }}
-              className="px-3 py-2 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8]"
+              className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
             >
               <option value="">Tüm Birimler</option>
               {availableUnitsForDropdown.map((u) => (
@@ -452,7 +452,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                       key: 'scoped-pdf',
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>
@@ -470,7 +470,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                       key: 'scoped-zip',
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#1A151C] text-[#E2C483] border border-[#C8A45D]/40 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#0B090E] hover:bg-[#17131E] text-white border border-[#C4C9D4]/35 hover:border-white cursor-pointer"
                 >
                   <Archive className="w-3.5 h-3.5" />
                   <span>
@@ -485,39 +485,39 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
         {/* Summary Counters */}
         {archive && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Gelişmeler</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">Gelişmeler</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.developments.length}
               </div>
             </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Satışlar</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">Satışlar</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.sales.length}
               </div>
             </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Denetim &amp; Tutanak</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">Denetim &amp; Tutanak</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.auditReports.length + archive.auditMinutes.length}
               </div>
             </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">İstihbarat &amp; Acil</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">İstihbarat &amp; Acil</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.intelligenceReports.length + archive.emergencies.length}
               </div>
             </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Mali &amp; Stok</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">Mali &amp; Stok</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.financialEntries.length + archive.inventoryItems.length}
               </div>
             </div>
-            <div className="p-3 rounded-lg border border-[#261F27] bg-[#0B090D]">
-              <div className="text-[#8E847C]">Arşiv &amp; Ek Dosyalar</div>
-              <div className="font-mono tabular-nums text-lg text-[#F8F3EA] mt-0.5">
+            <div className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609]">
+              <div className="text-[#B8BDC7]">Arşiv &amp; Ek Dosyalar</div>
+              <div className="font-mono tabular-nums text-lg text-white mt-0.5">
                 {archive.archiveDocuments.length + archive.files.length}
               </div>
             </div>
@@ -528,7 +528,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       {/* Councils Direct Access & Per-Council / Per-Unit Download Directory */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+          <h3 className="font-serif text-xl font-semibold text-white">
             Kurullar ve Birimler — Doğrudan Giriş ve Ayrı İndirme
           </h3>
           {(selectedCouncilId || selectedUnitId) && (
@@ -538,7 +538,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 setSelectedCouncilId(null);
                 setSelectedUnitId(null);
               }}
-              className="text-xs text-[#C8A45D] hover:underline cursor-pointer"
+              className="text-xs text-[#E5E7EB] hover:text-white hover:underline cursor-pointer"
             >
               Tüm Kurulları Göster
             </button>
@@ -551,15 +551,15 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             .map((c) => (
               <div
                 key={c.id}
-                className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-4"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2 text-xs text-[#C8A45D]">
+                    <div className="flex items-center gap-2 text-xs text-[#D1D5DB]">
                       <Building2 className="w-3.5 h-3.5" />
                       <span>{c.chair_role_title}</span>
                     </div>
-                    <h4 className="font-serif text-xl font-semibold text-[#F8F3EA] mt-0.5">
+                    <h4 className="font-serif text-xl font-semibold text-white mt-0.5">
                       {c.name}
                     </h4>
                   </div>
@@ -571,7 +571,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                         setSelectedCouncilId(c.id);
                         setSelectedUnitId(null);
                       }}
-                      className="px-2.5 py-1 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] hover:border-[#C8A45D] cursor-pointer"
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-white cursor-pointer"
                     >
                       Arşivde Filtrele
                     </button>
@@ -579,7 +579,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenCouncil(c.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] cursor-pointer"
                         title="Kurul Paneline Doğrudan Gir"
                       >
                         <span>Kurula Gir</span>
@@ -596,7 +596,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                           key: `c-pdf-${c.id}`,
                         })
                       }
-                      className="px-2.5 py-1 text-xs rounded-lg border border-[#C8A45D]/40 text-[#E2C483] cursor-pointer"
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-[#EAECEF] hover:border-white cursor-pointer"
                     >
                       Kurul PDF
                     </button>
@@ -610,7 +610,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                           key: `c-zip-${c.id}`,
                         })
                       }
-                      className="px-2.5 py-1 text-xs rounded-lg border border-[#342931] text-[#BFB5AC] cursor-pointer"
+                      className="px-2.5 py-1 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] text-[#D1D5DB] hover:border-white cursor-pointer"
                     >
                       Kurul ZIP
                     </button>
@@ -618,17 +618,17 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 </div>
 
                 {/* Units inside this council */}
-                <div className="divide-y divide-[#1E1920] border border-[#221B23] rounded-lg bg-[#0B090D]">
+                <div className="divide-y divide-[#C4C9D4]/15 border border-[#C4C9D4]/20 rounded-lg bg-[#070609]">
                   {c.units.map((u) => (
                     <div
                       key={u.id}
                       className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-                        selectedUnitId === u.id ? 'bg-[#1D1318]' : ''
+                        selectedUnitId === u.id ? 'bg-[#17131E]' : ''
                       }`}
                     >
                       <div>
-                        <div className="font-medium text-[#F3EFE8]">{u.name}</div>
-                        <div className="text-[11px] text-[#8E847C] font-mono tabular-nums">
+                        <div className="font-medium text-white">{u.name}</div>
+                        <div className="text-[11px] text-[#9CA3AF] font-mono tabular-nums">
                           Toplam {u.counts.total} kayıt · {u.counts.sales} satış ·{' '}
                           {u.counts.reports} rapor · {u.counts.files} dosya
                         </div>
@@ -640,7 +640,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                             setSelectedCouncilId(c.id);
                             setSelectedUnitId(u.id);
                           }}
-                          className="px-2 py-1 rounded border border-[#342931] text-[#E2C483] hover:border-[#C8A45D] cursor-pointer"
+                          className="px-2 py-1 rounded border border-[#C4C9D4]/30 bg-[#0E0C12] text-white hover:border-white cursor-pointer"
                         >
                           Göster
                         </button>
@@ -648,7 +648,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenUnit(u.id)}
-                            className="px-2 py-1 rounded border border-[#342931] text-[#BFB5AC] hover:text-[#F8F3EA] cursor-pointer"
+                            className="px-2 py-1 rounded border border-[#C4C9D4]/30 bg-[#0E0C12] text-[#D1D5DB] hover:text-white cursor-pointer"
                             title="Birim Paneline Gir"
                           >
                             Gir
@@ -665,7 +665,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                               key: `u-pdf-${u.id}`,
                             })
                           }
-                          className="px-2 py-1 rounded bg-[#7C1D30]/80 hover:bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                          className="px-2 py-1 rounded bg-[#EAECEF] hover:bg-white text-[#09080C] font-semibold cursor-pointer"
                         >
                           PDF
                         </button>
@@ -680,7 +680,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                               key: `u-zip-${u.id}`,
                             })
                           }
-                          className="px-2 py-1 rounded border border-[#C8A45D]/35 text-[#C8A45D] cursor-pointer"
+                          className="px-2 py-1 rounded border border-[#C4C9D4]/35 bg-[#0E0C12] text-[#E5E7EB] hover:border-white cursor-pointer"
                         >
                           ZIP
                         </button>
@@ -712,10 +712,10 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 key={tabKey}
                 type="button"
                 onClick={() => setRecordTab(tabKey)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
                   recordTab === tabKey
-                    ? 'bg-[#7C1D30] border-[#C8A45D]/40 text-[#F8F3EA]'
-                    : 'bg-[#110F14] border-[#261F27] text-[#A89F97]'
+                    ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                    : 'bg-[#0B090E] border-[#C4C9D4]/25 text-[#D1D5DB] hover:text-white'
                 }`}
               >
                 {label}
@@ -724,19 +724,19 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#8E847C] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Rapor, satış, ürün veya dosya ara..."
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#110F14] text-[#F3EFE8] w-64"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] w-64"
             />
           </div>
         </div>
 
         {unifiedRecords.length === 0 ? (
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
             <Layers className="w-6 h-6 mx-auto mb-2 opacity-50" />
             Seçili kapsama ve filtrelere uygun birim veya kurul kaydı bulunamadı.
           </div>
@@ -747,36 +747,36 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 key={item.uid}
                 className={`border rounded-xl p-4 space-y-1.5 ${
                   item.isDeleted
-                    ? 'border-rose-500/40 bg-rose-950/15'
-                    : 'border-[#261F27] bg-[#110F14]'
+                    ? 'border-rose-500/40 bg-rose-950/20'
+                    : 'border-[#C4C9D4]/25 bg-[#0E0C12]'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A89F97]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B8BDC7]">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`px-2 py-0.5 rounded text-[11px] font-medium ${
                         item.isDeleted
                           ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
-                          : 'bg-[#1D151B] border border-[#342931] text-[#E2C483]'
+                          : 'bg-[#17131E] border border-[#C4C9D4]/30 text-[#EAECEF]'
                       }`}
                     >
                       {item.badge}
                     </span>
-                    <span className="text-[#C8A45D]">{item.source}</span>
+                    <span className="text-[#D1D5DB]">{item.source}</span>
                   </div>
-                  <div className="font-mono tabular-nums">
+                  <div className="font-mono tabular-nums text-[#D1D5DB]">
                     {item.date} · {item.author}
                   </div>
                 </div>
-                <div className="font-serif text-lg font-semibold text-[#F8F3EA]">
+                <div className="font-serif text-lg font-semibold text-white">
                   {item.title}
                 </div>
                 {item.deleteNote && (
-                  <div className="text-[11px] text-rose-200 bg-rose-950/30 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                  <div className="text-[11px] text-rose-200 bg-rose-950/35 border border-rose-500/35 rounded-lg px-2.5 py-1.5">
                     {item.deleteNote}
                   </div>
                 )}
-                {item.detail && <p className="text-xs text-[#BFB5AC]">{item.detail}</p>}
+                {item.detail && <p className="text-xs text-[#E5E7EB]">{item.detail}</p>}
                 {item.attachments && item.attachments.length > 0 && (
                   <AttachmentList attachments={item.attachments} />
                 )}

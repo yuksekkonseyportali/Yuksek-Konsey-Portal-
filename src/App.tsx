@@ -12,6 +12,7 @@ import {
   Building2,
   CheckSquare,
   Crown,
+  FileCheck2,
   FolderArchive,
   LayoutDashboard,
   LogOut,
@@ -33,6 +34,7 @@ import { ManagementRosterView } from './components/ManagementRosterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SystemMovementsView } from './components/SystemMovementsView';
+import { TaskResponsesView } from './components/TaskResponsesView';
 import { TasksAndArchive } from './components/TasksAndArchive';
 import { UnitWorkspace } from './components/UnitWorkspace';
 import { auth, PortalErrorBoundary } from './lib/firebase';
@@ -64,6 +66,7 @@ type NavView =
   | { type: 'directives' }
   | { type: 'correspondence' }
   | { type: 'tasks' }
+  | { type: 'task_responses' }
   | { type: 'archive' }
   | { type: 'high_council' }
   | { type: 'system_movements' }
@@ -239,6 +242,7 @@ function PortalShell() {
     if (view.type === 'directives') return 'Talimatlar';
     if (view.type === 'correspondence') return 'Kurullar Arası Yazışma';
     if (view.type === 'tasks') return 'Görev Takibi';
+    if (view.type === 'task_responses') return 'Görev Cevapları';
     if (view.type === 'archive') return 'Dijital Arşiv';
     if (view.type === 'high_council') return 'Yüksek Konsey Arşivi';
     if (view.type === 'system_movements') return 'Sistem Hareketleri';
@@ -271,7 +275,7 @@ function PortalShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09080A] text-[#F3EFE8] flex">
+    <div className="min-h-screen bg-[#680571] text-white flex">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -282,23 +286,23 @@ function PortalShell() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-[272px] bg-[#0E0C10] border-r border-[#241D25] flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[272px] bg-[#46034D] border-r border-[#C4C9D4]/25 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="px-5 py-5 border-b border-[#241D25] flex items-center justify-between gap-3">
+        <div className="px-5 py-5 border-b border-[#C4C9D4]/20 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/assets/aistudio/WhatsApp_Image_2026-12-11_at_8.21.11_PM_81aeca6a.jpeg"
               alt="The Witches Community"
               referrerPolicy="no-referrer"
-              className="w-10 h-10 rounded-lg object-cover border border-[#C8A45D]/40 shrink-0"
+              className="w-10 h-10 rounded-lg object-cover border border-[#C4C9D4]/50 shrink-0"
             />
             <div className="min-w-0">
-              <div className="font-serif text-sm font-semibold tracking-wide text-[#F8F3EA] truncate">
+              <div className="font-serif text-sm font-semibold tracking-wide text-white truncate">
                 THE WITCHES
               </div>
-              <div className="text-[10px] tracking-[0.16em] text-[#C8A45D] truncate">
+              <div className="text-[10px] tracking-[0.16em] text-[#D1D5DB] truncate">
                 COMMUNITY PORTAL
               </div>
             </div>
@@ -306,17 +310,17 @@ function PortalShell() {
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden p-1 text-[#A89F97]"
+            className="lg:hidden p-1 text-[#D1D5DB] hover:text-white"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* User Identity Block */}
-        <div className="px-5 py-4 border-b border-[#1E1820] text-xs space-y-1">
-          <div className="font-semibold text-[#F8F3EA] truncate">{user.full_name}</div>
-          <div className="text-[#E2C483] truncate">{user.custom_title || user.role_title}</div>
-          <div className="text-[#8E847C] truncate">
+        <div className="px-5 py-4 border-b border-[#C4C9D4]/20 text-xs space-y-1">
+          <div className="font-semibold text-white truncate">{user.full_name}</div>
+          <div className="text-[#E5E7EB] truncate">{user.custom_title || user.role_title}</div>
+          <div className="text-[#D1D5DB] truncate">
             {user.council_name || 'Üst Yönetim'}
             {user.unit_name ? ` · ${user.unit_name}` : ''}
           </div>
@@ -330,8 +334,8 @@ function PortalShell() {
               onClick={() => navigate({ type: 'dashboard' })}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'dashboard'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -343,8 +347,8 @@ function PortalShell() {
               onClick={() => navigate({ type: 'notifications' })}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'notifications'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <span className="flex items-center gap-2.5">
@@ -352,7 +356,7 @@ function PortalShell() {
                 <span>Ortak Bildirimler</span>
               </span>
               {dashboard && dashboard.unreadNotifications > 0 && (
-                <span className="font-mono tabular-nums text-[#E2C483]">
+                <span className="font-mono tabular-nums font-semibold">
                   {dashboard.unreadNotifications}
                 </span>
               )}
@@ -363,8 +367,8 @@ function PortalShell() {
               onClick={() => navigate({ type: 'directives' })}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'directives'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <Send className="w-4 h-4 shrink-0" />
@@ -376,8 +380,8 @@ function PortalShell() {
               onClick={() => navigate({ type: 'correspondence' })}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'correspondence'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <Mail className="w-4 h-4 shrink-0" />
@@ -389,8 +393,8 @@ function PortalShell() {
               onClick={() => navigate({ type: 'tasks' })}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'tasks'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <span className="flex items-center gap-2.5">
@@ -398,7 +402,7 @@ function PortalShell() {
                 <span>Görev Takibi</span>
               </span>
               {dashboard && dashboard.myOpenTasks > 0 && (
-                <span className="font-mono tabular-nums text-[#C8A45D]">
+                <span className="font-mono tabular-nums font-semibold">
                   {dashboard.myOpenTasks}
                 </span>
               )}
@@ -406,11 +410,24 @@ function PortalShell() {
 
             <button
               type="button"
+              onClick={() => navigate({ type: 'task_responses' })}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                view.type === 'task_responses'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+              }`}
+            >
+              <FileCheck2 className="w-4 h-4 shrink-0" />
+              <span>Görev Cevapları</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigate({ type: 'archive' })}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                 view.type === 'archive'
-                  ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                  : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
               }`}
             >
               <FolderArchive className="w-4 h-4 shrink-0" />
@@ -421,7 +438,7 @@ function PortalShell() {
           {/* Scoped Unit Workspace */}
           {myUnit && (
             <div className="space-y-1">
-              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#8E847C]">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
                 BİRİM PANELİM
               </div>
               <button
@@ -429,8 +446,8 @@ function PortalShell() {
                 onClick={() => navigate({ type: 'unit', unitId: myUnit.id })}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                   view.type === 'unit' && view.unitId === myUnit.id
-                    ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                    : 'text-[#E2C483] hover:bg-[#17131A]'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                 }`}
               >
                 <Building2 className="w-4 h-4 shrink-0" />
@@ -442,7 +459,7 @@ function PortalShell() {
           {/* Councils & Units Hierarchy */}
           {(isFullViewer || user.scope === 'council_chair') && (
             <div className="space-y-2">
-              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#8E847C]">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
                 KURULLAR VE BİRİMLER
               </div>
               {visibleCouncils.map((c) => {
@@ -454,8 +471,8 @@ function PortalShell() {
                       onClick={() => navigate({ type: 'council', councilId: c.id })}
                       className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
                         view.type === 'council' && view.councilId === c.id
-                          ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                          : 'text-[#E2C483] hover:bg-[#17131A]'
+                          ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                          : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                       }`}
                     >
                       <Building2 className="w-3.5 h-3.5 shrink-0" />
@@ -469,8 +486,8 @@ function PortalShell() {
                           onClick={() => navigate({ type: 'unit', unitId: u.id })}
                           className={`w-full px-2.5 py-1.5 rounded-md text-left truncate transition-colors cursor-pointer ${
                             view.type === 'unit' && view.unitId === u.id
-                              ? 'bg-[#25161D] text-[#F8F3EA] border border-[#C8A45D]/40'
-                              : 'text-[#A89F97] hover:text-[#F3EFE8] hover:bg-[#151118]'
+                              ? 'bg-[#0B090E] text-white border border-white/60 font-medium'
+                              : 'text-[#D1D5DB] hover:text-white hover:bg-[#0E0C12]'
                           }`}
                         >
                           {u.name}
@@ -485,8 +502,8 @@ function PortalShell() {
 
           {/* Executive Roster & Exam Results (Strictly Role-Scoped) */}
           {(isTopExecutive || canViewExams) && (
-            <div className="space-y-1 pt-2 border-t border-[#1E1820]">
-              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#8E847C]">
+            <div className="space-y-1 pt-2 border-t border-[#C4C9D4]/20">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
                 ÜST YÖNETİM & SINAVLAR
               </div>
               {isTopExecutive && (
@@ -495,8 +512,8 @@ function PortalShell() {
                   onClick={() => navigate({ type: 'management_roster' })}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                     view.type === 'management_roster'
-                      ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                      : 'text-[#E2C483] hover:bg-[#17131A]'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                   }`}
                 >
                   <Users className="w-4 h-4 shrink-0" />
@@ -509,8 +526,8 @@ function PortalShell() {
                   onClick={() => navigate({ type: 'exam_results' })}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                     view.type === 'exam_results'
-                      ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                      : 'text-[#E2C483] hover:bg-[#17131A]'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                   }`}
                 >
                   <Award className="w-4 h-4 shrink-0" />
@@ -522,8 +539,8 @@ function PortalShell() {
 
           {/* High Council & Admin */}
           {isFullViewer && (
-            <div className="space-y-1 pt-2 border-t border-[#1E1820]">
-              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#8E847C]">
+            <div className="space-y-1 pt-2 border-t border-[#C4C9D4]/20">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
                 YÜKSEK KONSEY VE YÖNETİM
               </div>
               <button
@@ -531,8 +548,8 @@ function PortalShell() {
                 onClick={() => navigate({ type: 'high_council' })}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                   view.type === 'high_council'
-                    ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                    : 'text-[#E2C483] hover:bg-[#17131A]'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                 }`}
               >
                 <Crown className="w-4 h-4 shrink-0" />
@@ -543,8 +560,8 @@ function PortalShell() {
                 onClick={() => navigate({ type: 'system_movements' })}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                   view.type === 'system_movements'
-                    ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                    : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                 }`}
               >
                 <Activity className="w-4 h-4 shrink-0" />
@@ -555,8 +572,8 @@ function PortalShell() {
                 onClick={() => navigate({ type: 'admin' })}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
                   view.type === 'admin'
-                    ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                    : 'text-[#BFB5AC] hover:bg-[#17131A] hover:text-[#F3EFE8]'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
                 }`}
               >
                 <Shield className="w-4 h-4 shrink-0" />
@@ -567,11 +584,11 @@ function PortalShell() {
         </nav>
 
         {/* Bottom Actions */}
-        <div className="p-3 border-t border-[#241D25]">
+        <div className="p-3 border-t border-[#C4C9D4]/20">
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg border border-rose-500/30 bg-[#1B0E13] text-rose-200 hover:bg-rose-950/60 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white hover:border-white cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Çıkış</span>
@@ -580,18 +597,18 @@ function PortalShell() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 bg-[#680571]">
         {/* Top Bar Contract */}
-        <header className="h-16 px-4 sm:px-8 border-b border-[#241D25] bg-[#0C0A0E] flex items-center justify-between gap-6 shrink-0">
+        <header className="h-16 px-4 sm:px-8 border-b border-[#C4C9D4]/25 bg-[#46034D] flex items-center justify-between gap-6 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-[#2A2229] text-[#F3EFE8]"
+              className="lg:hidden p-2 rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-xs sm:text-sm font-medium text-[#BFB5AC] truncate">
+            <span className="text-xs sm:text-sm font-medium text-[#E5E7EB] truncate">
               {breadcrumb}
             </span>
           </div>
@@ -601,7 +618,7 @@ function PortalShell() {
             <button
               type="button"
               onClick={() => navigate({ type: 'notifications' })}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#2D232A] bg-[#120F14] text-[#E2C483] hover:border-[#C8A45D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white hover:border-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Bell className="w-3.5 h-3.5" />
               <span>Bildirimler ({dashboard?.unreadNotifications ?? 0})</span>
@@ -621,57 +638,57 @@ function PortalShell() {
 
           {view.type === 'dashboard' && (
             <div className="space-y-6">
-              <div className="border-b border-[#261F27] pb-5">
-                <div className="text-xs text-[#C8A45D] mb-1">
+              <div className="border-b border-[#C4C9D4]/25 pb-5">
+                <div className="text-xs text-[#E5E7EB] mb-1">
                   {user.custom_title || user.role_title}
                 </div>
-                <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#F8F3EA]">
+                <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white">
                   Hoş Geldiniz, {user.full_name}
                 </h1>
-                <p className="text-sm text-[#A89F97] mt-1">
+                <p className="text-sm text-[#D1D5DB] mt-1">
                   The Witches Community kalıcı kurumsal çalışma merkeziniz.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                  <div className="text-xs text-[#A89F97]">Okunmamış Bildirimler</div>
-                  <div className="font-mono tabular-nums text-2xl font-semibold text-[#E2C483] mt-1">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                  <div className="text-xs text-[#D1D5DB]">Okunmamış Bildirimler</div>
+                  <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                     {dashboard?.unreadNotifications ?? 0}
                   </div>
                 </div>
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                  <div className="text-xs text-[#A89F97]">Açık Görevlerim</div>
-                  <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                  <div className="text-xs text-[#D1D5DB]">Açık Görevlerim</div>
+                  <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                     {dashboard?.myOpenTasks ?? 0}
                   </div>
                 </div>
                 {user.unit_id ? (
                   <>
-                    <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                      <div className="text-xs text-[#A89F97]">Bu Ay Birim Gelişmeleri</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                      <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Gelişmeleri</div>
+                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                         {dashboard?.unitMonthlyDevelopments ?? 0}
                       </div>
                     </div>
-                    <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                      <div className="text-xs text-[#A89F97]">Bu Ay Birim Geliri</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-[#E2C483] mt-1">
+                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                      <div className="text-xs text-[#D1D5DB]">Bu Ay Birim Geliri</div>
+                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                         {formatCurrency(dashboard?.unitMonthlyRevenue ?? 0)}
                       </div>
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                      <div className="text-xs text-[#A89F97]">Yetkili Kurullar</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                      <div className="text-xs text-[#D1D5DB]">Yetkili Kurullar</div>
+                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                         {visibleCouncils.length}
                       </div>
                     </div>
-                    <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-                      <div className="text-xs text-[#A89F97]">Yetkili Birimler</div>
-                      <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+                    <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+                      <div className="text-xs text-[#D1D5DB]">Yetkili Birimler</div>
+                      <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
                         {visibleUnits.length}
                       </div>
                     </div>
@@ -681,7 +698,7 @@ function PortalShell() {
 
               {/* Scoped Quick Access */}
               <div className="space-y-3">
-                <h2 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h2 className="font-serif text-xl font-semibold text-white">
                   Yetki Alanınızdaki Kurul ve Birimler
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -690,11 +707,11 @@ function PortalShell() {
                       key={u.id}
                       type="button"
                       onClick={() => navigate({ type: 'unit', unitId: u.id })}
-                      className="text-left border border-[#261F27] bg-[#110F14] hover:border-[#C8A45D]/50 rounded-xl p-5 transition-colors cursor-pointer"
+                      className="text-left border border-[#C4C9D4]/25 bg-[#0E0C12] hover:border-white/70 rounded-xl p-5 transition-colors cursor-pointer"
                     >
-                      <div className="text-xs text-[#C8A45D] mb-1">{u.council_name}</div>
-                      <div className="font-serif text-xl font-semibold text-[#F8F3EA]">{u.name}</div>
-                      <p className="text-xs text-[#A89F97] mt-1 line-clamp-2">{u.description}</p>
+                      <div className="text-xs text-[#D1D5DB] mb-1">{u.council_name}</div>
+                      <div className="font-serif text-xl font-semibold text-white">{u.name}</div>
+                      <p className="text-xs text-[#B8BDC7] mt-1 line-clamp-2">{u.description}</p>
                     </button>
                   ))}
                 </div>
@@ -703,23 +720,23 @@ function PortalShell() {
               {/* Recent Developments */}
               {dashboard && dashboard.recentDevelopments.length > 0 && (
                 <div className="space-y-3">
-                  <h2 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <h2 className="font-serif text-xl font-semibold text-white">
                     Son Faaliyet ve Gelişmeler
                   </h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {dashboard.recentDevelopments.map((d) => (
                       <div
                         key={d.id}
-                        className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-1.5"
+                        className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-1.5"
                       >
-                        <div className="text-xs text-[#A89F97]">
-                          <span className="text-[#C8A45D]">{d.unit_name}</span> ·{' '}
+                        <div className="text-xs text-[#B8BDC7]">
+                          <span className="text-[#E5E7EB] font-medium">{d.unit_name}</span> ·{' '}
                           <span className="font-mono">{d.event_date}</span> · {d.author_name}
                         </div>
-                        <div className="font-serif text-lg font-semibold text-[#F8F3EA]">
+                        <div className="font-serif text-lg font-semibold text-white">
                           {d.title}
                         </div>
-                        {d.description && <p className="text-xs text-[#BFB5AC]">{d.description}</p>}
+                        {d.description && <p className="text-xs text-[#D1D5DB]">{d.description}</p>}
                       </div>
                     ))}
                   </div>
@@ -776,6 +793,14 @@ function PortalShell() {
               directory={directory}
               currentUser={user}
               onDataChanged={() => loadStructureAndDashboard(user)}
+              onOpenTaskResponses={() => navigate({ type: 'task_responses' })}
+            />
+          )}
+
+          {view.type === 'task_responses' && (
+            <TaskResponsesView
+              currentUser={user}
+              onOpenTasks={() => navigate({ type: 'tasks' })}
             />
           )}
 

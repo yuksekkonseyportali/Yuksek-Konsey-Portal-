@@ -79,17 +79,17 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="border border-[#2A2229] bg-[#110F14] rounded-xl p-6 space-y-5"
+      className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-6 space-y-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#221C22] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C4C9D4]/20 pb-4">
         <div>
-          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Talimat Gönder</h3>
-          <p className="text-xs text-[#A89F97] mt-0.5">
+          <h3 className="font-serif text-xl font-semibold text-white">Talimat Gönder</h3>
+          <p className="text-xs text-[#B8BDC7] mt-0.5">
             Seçilen kurul veya birimin Gelen Talimatlar alanına doğrudan teslim edilir.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#09080A] border border-[#261F27]">
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#070609] border border-[#C4C9D4]/25">
           <button
             type="button"
             onClick={() => {
@@ -98,8 +98,8 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               targetType === 'council'
-                ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                : 'text-[#A89F97] hover:text-[#F3EFE8]'
+                ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                : 'text-[#B8BDC7] hover:text-white'
             }`}
           >
             Kurul Başkanına Talimat
@@ -112,8 +112,8 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               targetType === 'unit'
-                ? 'bg-[#7C1D30] text-[#F8F3EA]'
-                : 'text-[#A89F97] hover:text-[#F3EFE8]'
+                ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                : 'text-[#B8BDC7] hover:text-white'
             }`}
           >
             Birim Başkanına Talimat
@@ -123,10 +123,10 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-medium text-[#BFB5AC]">
+          <span className="text-xs font-medium text-[#D1D5DB]">
             {targetType === 'council' ? 'Hedef Kurul Seçimi' : 'Hedef Birim Seçimi'}
           </span>
-          <label className="inline-flex items-center gap-2 text-xs text-[#C8A45D] cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-[#E5E7EB] cursor-pointer">
             <input
               type="checkbox"
               checked={multiMode}
@@ -136,7 +136,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
                   setSelectedIds([selectedIds[0]]);
                 }
               }}
-              className="accent-[#7C1D30]"
+              className="accent-white"
             />
             <span>Çoklu hedef seç (her hedefe ayrı teslimat)</span>
           </label>
@@ -152,12 +152,12 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
                 onClick={() => toggleTarget(t.id)}
                 className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors cursor-pointer ${
                   active
-                    ? 'border-[#C8A45D] bg-[#211319] text-[#F8F3EA]'
-                    : 'border-[#261F27] bg-[#0B090D] text-[#BFB5AC] hover:border-[#3E3039]'
+                    ? 'border-white bg-[#1B1722] text-white'
+                    : 'border-[#C4C9D4]/25 bg-[#070609] text-[#D1D5DB] hover:border-white/60'
                 }`}
               >
                 <div className="font-medium truncate">{t.label}</div>
-                {t.sub && <div className="text-[11px] text-[#8E847C] truncate mt-0.5">{t.sub}</div>}
+                {t.sub && <div className="text-[11px] text-[#9CA3AF] truncate mt-0.5">{t.sub}</div>}
               </button>
             );
           })}
@@ -166,7 +166,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
 
       <div className="grid grid-cols-1 gap-4">
         <div>
-          <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
+          <label className="block text-xs font-medium text-[#D1D5DB] mb-1.5">
             Talimat Başlığı
           </label>
           <input
@@ -175,18 +175,18 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Talimat konusu..."
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] focus:outline-none focus:border-white"
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">Talimat Metni</label>
+          <label className="block text-xs font-medium text-[#D1D5DB] mb-1.5">Talimat Metni</label>
           <textarea
             rows={4}
             required
             value={bodyText}
             onChange={(e) => setBodyText(e.target.value)}
             placeholder="Gönderilecek resmi talimatın ayrıntıları..."
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] focus:outline-none focus:border-white"
           />
         </div>
 
@@ -204,8 +204,8 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
         <div
           className={`p-3 rounded-lg border text-xs ${
             feedback.type === 'ok'
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+              ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+              : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
           }`}
         >
           {feedback.text}
@@ -216,7 +216,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
         >
           <Send className="w-3.5 h-3.5" />
           <span>{submitting ? 'Gönderiliyor...' : 'Talimatı Gönder'}</span>

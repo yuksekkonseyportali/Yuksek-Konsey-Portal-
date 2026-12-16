@@ -407,7 +407,8 @@ export interface PortalNotification {
     | 'acil'
     | 'gorev'
     | 'kargo'
-    | 'duyuru';
+    | 'duyuru'
+    | 'gorev_cevabi';
   title: string;
   body: string;
   link_section: string;
@@ -415,10 +416,22 @@ export interface PortalNotification {
   created_at: string;
 }
 
+export interface TaskItem {
+  id: string;
+  text: string;
+  selected?: boolean;
+  completed: boolean;
+  response_text: string;
+  attachment_ids: string[];
+  attachments?: FileAttachment[];
+}
+
 export interface TaskRecord {
   id: string;
   title: string;
   description: string;
+  task_mode?: 'single' | 'multi';
+  items?: TaskItem[];
   assignee_uid: string;
   assignee_name: string;
   assignee_title: string;
@@ -429,10 +442,40 @@ export interface TaskRecord {
   start_date: string;
   due_date: string;
   status: 'Yeni' | 'Devam ediyor' | 'Tamamlandı' | 'Gecikti';
+  response_text?: string;
+  response_attachment_ids?: string[];
+  response_attachments?: FileAttachment[];
+  has_response?: number;
+  submitted_at?: string;
+  submitted_by_uid?: string;
+  submitted_by_name?: string;
   created_by_uid: string;
   created_by_name: string;
   attachment_ids?: string[];
   attachments: FileAttachment[];
+  created_at: string;
+}
+
+export interface TaskResponseRecord {
+  id: string;
+  task_id: string;
+  task_title: string;
+  task_mode: 'single' | 'multi';
+  responder_uid: string;
+  responder_name: string;
+  responder_title: string;
+  task_creator_uid: string;
+  task_creator_name: string;
+  council_id: string;
+  council_name: string;
+  unit_id: string;
+  unit_name: string;
+  status_after: TaskRecord['status'];
+  summary_note: string;
+  items: TaskItem[];
+  attachment_ids?: string[];
+  attachments: FileAttachment[];
+  submitted_at: string;
   created_at: string;
 }
 

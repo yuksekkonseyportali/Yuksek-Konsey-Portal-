@@ -807,18 +807,38 @@ service cloud.firestore {
         data.created_at is timestamp;
     }
 
+    function isValidTaskItemList(items) {
+      return items is list &&
+        items.size() <= 50 &&
+        (items.size() == 0 || (
+          items[0] is map &&
+          items[0].keys().hasAll(['id', 'text', 'completed']) &&
+          items[0].keys().hasOnly(['id', 'text', 'selected', 'completed', 'response_text', 'attachment_ids']) &&
+          isStr(items[0].id, 1, 128) &&
+          isStr(items[0].text, 1, 500) &&
+          (!('selected' in items[0]) || items[0].selected is bool) &&
+          items[0].completed is bool &&
+          isOptStr(items[0], 'response_text', 4000) &&
+          (!('attachment_ids' in items[0]) || isStrList(items[0].attachment_ids, 20, 128))
+        ));
+    }
+
     function isValidTask(data, docId) {
       return data.keys().hasAll([
           'id', 'title', 'assignee_uid', 'start_date', 'due_date', 'status', 'created_by_uid', 'created_at'
         ]) &&
         data.keys().hasOnly([
-          'id', 'title', 'description', 'assignee_uid', 'assignee_name', 'assignee_title',
-          'council_id', 'council_name', 'unit_id', 'unit_name', 'start_date', 'due_date',
-          'status', 'created_by_uid', 'created_by_name', 'attachment_ids', 'created_at'
+          'id', 'title', 'description', 'task_mode', 'items', 'assignee_uid', 'assignee_name',
+          'assignee_title', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'start_date', 'due_date', 'status', 'response_text', 'response_attachment_ids',
+          'has_response', 'submitted_at', 'submitted_by_uid', 'submitted_by_name',
+          'created_by_uid', 'created_by_name', 'attachment_ids', 'created_at'
         ]) &&
         data.id == docId &&
         isStr(data.title, 1, 200) &&
         isOptStr(data, 'description', 3000) &&
+        (!('task_mode' in data) || data.task_mode in ['single', 'multi']) &&
+        (!('items' in data) || isValidTaskItemList(data.items)) &&
         isValidId(data.assignee_uid) &&
         isOptStr(data, 'assignee_name', 120) &&
         isOptStr(data, 'assignee_title', 120) &&
@@ -829,9 +849,48 @@ service cloud.firestore {
         isStr(data.start_date, 4, 30) &&
         isStr(data.due_date, 4, 30) &&
         data.status in ['Yeni', 'Devam ediyor', 'Tamamlandı', 'Gecikti'] &&
+        isOptStr(data, 'response_text', 6000) &&
+        (!('response_attachment_ids' in data) || isStrList(data.response_attachment_ids, 30, 128)) &&
+        (!('has_response' in data) || isFlag(data.has_response)) &&
+        isOptStr(data, 'submitted_at', 40) &&
+        isOptStr(data, 'submitted_by_uid', 128) &&
+        isOptStr(data, 'submitted_by_name', 120) &&
         isStr(data.created_by_uid, 1, 128) &&
         isOptStr(data, 'created_by_name', 120) &&
         (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidTaskResponse(data, docId) {
+      return data.keys().hasAll([
+          'id', 'task_id', 'task_title', 'task_mode', 'responder_uid',
+          'responder_name', 'task_creator_uid', 'status_after', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'task_id', 'task_title', 'task_mode', 'responder_uid',
+          'responder_name', 'responder_title', 'task_creator_uid', 'task_creator_name',
+          'council_id', 'council_name', 'unit_id', 'unit_name',
+          'status_after', 'summary_note', 'items', 'attachment_ids',
+          'submitted_at', 'created_at'
+        ]) &&
+        data.id == docId &&
+        isValidId(data.task_id) &&
+        isStr(data.task_title, 1, 200) &&
+        data.task_mode in ['single', 'multi'] &&
+        isValidId(data.responder_uid) &&
+        isStr(data.responder_name, 1, 120) &&
+        isOptStr(data, 'responder_title', 120) &&
+        isValidId(data.task_creator_uid) &&
+        isOptStr(data, 'task_creator_name', 120) &&
+        isOptStr(data, 'council_id', 128) &&
+        isOptStr(data, 'council_name', 150) &&
+        isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'unit_name', 150) &&
+        data.status_after in ['Yeni', 'Devam ediyor', 'Tamamlandı', 'Gecikti'] &&
+        isOptStr(data, 'summary_note', 6000) &&
+        (!('items' in data) || isValidTaskItemList(data.items)) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 30, 128)) &&
+        isOptStr(data, 'submitted_at', 40) &&
         data.created_at is timestamp;
     }
 
@@ -1448,15 +1507,50 @@ service cloud.firestore {
       allow update: if isValidId(docId) && isActiveUser() &&
         isValidTask(incoming(), docId) &&
         incoming().created_by_uid == existing().created_by_uid &&
-        incoming().created_at == existing().created_at && (
-          // Tier 1: Top exec, task creator, or council chair can modify details & status
+        incoming().created_at == existing().created_at &&
+        incoming().assignee_uid == existing().assignee_uid && (
+          // Tier 1: Top exec, task creator, or council chair can modify details, items, status, & response fields
           ((isTopExecutive() || existing().created_by_uid == request.auth.uid || isCouncilChairOf(existing().council_id)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'due_date', 'status'])) ||
-          // Tier 2: Assignee can ONLY update status
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'task_mode', 'items', 'due_date', 'status',
+              'response_text', 'response_attachment_ids', 'has_response',
+              'submitted_at', 'submitted_by_uid', 'submitted_by_name'
+            ])) ||
+          // Tier 2: Assignee can update status, item selections/completions, response text, and response attachments
           (existing().assignee_uid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'items', 'response_text', 'response_attachment_ids',
+              'has_response', 'submitted_at', 'submitted_by_uid', 'submitted_by_name'
+            ]))
         );
       allow delete: if false;
+    }
+
+    match /task_responses/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isFullViewer() ||
+        existing().responder_uid == request.auth.uid ||
+        existing().task_creator_uid == request.auth.uid ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow list: if isActiveUser() && (
+        isFullViewer() ||
+        existing().responder_uid == request.auth.uid ||
+        existing().task_creator_uid == request.auth.uid ||
+        isCouncilChairOf(existing().council_id)
+      );
+      allow create: if isValidId(docId) && isActiveUser() &&
+        isValidTaskResponse(incoming(), docId) &&
+        incoming().responder_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/tasks/$(incoming().task_id)) &&
+        (
+          get(/databases/$(database)/documents/tasks/$(incoming().task_id)).data.assignee_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/tasks/$(incoming().task_id)).data.created_by_uid == request.auth.uid ||
+          isFullViewer() ||
+          isCouncilChairOf(incoming().council_id)
+        ) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
     }
 
     match /archive_documents/{docId} {

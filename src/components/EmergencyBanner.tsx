@@ -52,7 +52,7 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
         <div
           key={item.id}
           role="alert"
-          className="rounded-xl border border-rose-500/60 bg-[#230B12] p-5 shadow-lg"
+          className="rounded-xl border border-rose-500/60 bg-[#1B0B10] p-5 shadow-lg"
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -69,8 +69,8 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
                     {item.sender_name} ({item.sender_title})
                   </span>
                 </div>
-                <h3 className="font-serif text-xl font-semibold text-[#FFF4F4]">{item.title}</h3>
-                <p className="text-sm text-[#F5D6DA] mt-1.5 whitespace-pre-wrap leading-relaxed">
+                <h3 className="font-serif text-xl font-semibold text-white">{item.title}</h3>
+                <p className="text-sm text-rose-100 mt-1.5 whitespace-pre-wrap leading-relaxed">
                   {item.body_text}
                 </p>
                 <AttachmentList attachments={item.attachments} />
@@ -100,7 +100,7 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
                   type="button"
                   disabled={busyId === item.id}
                   onClick={() => handleClose(item.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-[#C8A45D]/50 bg-[#140B0E] text-[#E2C483] hover:bg-[#1E1015] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-[#C4C9D4]/45 bg-[#0B090E] text-white hover:bg-[#17131E] hover:border-white transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
                   <span>Bildiriyi Sona Erdir</span>

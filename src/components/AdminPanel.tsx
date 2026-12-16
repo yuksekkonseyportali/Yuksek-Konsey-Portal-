@@ -300,23 +300,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-[#261F27] pb-4 flex flex-wrap items-end justify-between gap-4">
+      <div className="border-b border-[#C4C9D4]/25 pb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-[#C8A45D] mb-1">
-            <Shield className="w-4 h-4" />
+          <div className="flex items-center gap-2 text-xs text-[#E5E7EB] mb-1">
+            <Shield className="w-4 h-4 text-[#D1D5DB]" />
             <span>ÜST YÖNETİM KONTROL MERKEZİ</span>
           </div>
-          <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">Yönetici Paneli</h2>
+          <h2 className="font-serif text-3xl font-semibold text-white">Yönetici Paneli</h2>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => setTab('users')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
               tab === 'users'
-                ? 'bg-[#7C1D30] border-[#C8A45D]/40 text-[#F8F3EA]'
-                : 'bg-[#110F14] border-[#261F27] text-[#A89F97]'
+                ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                : 'bg-[#0B090E] border-[#C4C9D4]/25 text-[#D1D5DB] hover:text-white'
             }`}
           >
             Yetkili & Google Davet Yönetimi
@@ -324,10 +324,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <button
             type="button"
             onClick={() => setTab('structure')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
               tab === 'structure'
-                ? 'bg-[#7C1D30] border-[#C8A45D]/40 text-[#F8F3EA]'
-                : 'bg-[#110F14] border-[#261F27] text-[#A89F97]'
+                ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                : 'bg-[#0B090E] border-[#C4C9D4]/25 text-[#D1D5DB] hover:text-white'
             }`}
           >
             Kurul, Birim & Rol Ekle
@@ -335,10 +335,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <button
             type="button"
             onClick={() => setTab('security')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
               tab === 'security'
-                ? 'bg-[#7C1D30] border-[#C8A45D]/40 text-[#F8F3EA]'
-                : 'bg-[#110F14] border-[#261F27] text-[#A89F97]'
+                ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                : 'bg-[#0B090E] border-[#C4C9D4]/25 text-[#D1D5DB] hover:text-white'
             }`}
           >
             Güvenlik & Sistem Yedeği ({securityEvents.length})
@@ -348,33 +348,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {stats && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-3.5">
-            <div className="text-[#8E847C]">Aktif Yetkili</div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-[#F8F3EA] mt-0.5">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-3.5">
+            <div className="text-[#B8BDC7]">Aktif Yetkili</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-white mt-0.5">
               {stats.activeUsers} / {stats.totalUsers}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-3.5">
-            <div className="text-[#8E847C]">Bekleyen Davet</div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-[#E2C483] mt-0.5">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-3.5">
+            <div className="text-[#B8BDC7]">Bekleyen Davet</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-[#EAECEF] mt-0.5">
               {stats.pendingInvites}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-3.5">
-            <div className="text-[#8E847C]">Kurul / Birim</div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-[#F8F3EA] mt-0.5">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-3.5">
+            <div className="text-[#B8BDC7]">Kurul / Birim</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-white mt-0.5">
               {stats.totalCouncils} / {stats.totalUnits}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-3.5">
-            <div className="text-[#8E847C]">Rapor & Gelişme</div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-[#F8F3EA] mt-0.5">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-3.5">
+            <div className="text-[#B8BDC7]">Rapor & Gelişme</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-white mt-0.5">
               {stats.totalReports + stats.totalDevelopments}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-3.5">
-            <div className="text-[#8E847C]">Satış & Arşiv</div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-[#F8F3EA] mt-0.5">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-3.5">
+            <div className="text-[#B8BDC7]">Satış & Arşiv</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-white mt-0.5">
               {stats.totalSales} / {stats.totalArchiveDocs}
             </div>
           </div>
@@ -385,8 +385,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div
           className={`p-3.5 rounded-xl border text-xs ${
             feedback.type === 'ok'
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+              ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+              : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
           }`}
         >
           {feedback.text}
@@ -400,62 +400,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {isExecutive && (
               <form
                 onSubmit={handleCreateInvite}
-                className="lg:col-span-4 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+                className="lg:col-span-4 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3.5"
               >
-                <div className="flex items-center gap-2 text-[#E2C483]">
+                <div className="flex items-center gap-2 text-[#EAECEF]">
                   <UserPlus className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <h3 className="font-serif text-xl font-semibold text-white">
                     Google E-posta Daveti Oluştur
                   </h3>
                 </div>
-                <p className="text-[11px] text-[#A89F97] leading-relaxed">
+                <p className="text-[11px] text-[#B8BDC7] leading-relaxed">
                   Yetkilinin giriş yapacağı Google e-posta adresini tanımlayın. Site güncellemelerinde
                   kullanıcı hesapları asla silinmez ve birden fazla cihazdan giriş yapılabilir.
                 </p>
 
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Google E-posta Adresi</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Google E-posta Adresi</label>
                   <input
                     type="email"
                     required
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     placeholder="yetkili@gmail.com"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Ad Soyad</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Ad Soyad</label>
                     <input
                       type="text"
                       required
                       value={newFullName}
                       onChange={(e) => setNewFullName(e.target.value)}
                       placeholder="Yetkili adı"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Kullanıcı Adı</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Kullanıcı Adı</label>
                     <input
                       type="text"
                       required
                       value={newUsername}
                       onChange={(e) => setNewUsername(e.target.value)}
                       placeholder="kullanici_adi"
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Rol Seçimi</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Rol Seçimi</label>
                   <select
                     value={newRoleKey}
                     onChange={(e) => handleRoleChangeInCreate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     {roles.map((r) => (
                       <option key={r.role_key} value={r.role_key}>
@@ -467,11 +467,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Bağlı Kurul</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Bağlı Kurul</label>
                     <select
                       value={newCouncilId}
                       onChange={(e) => setNewCouncilId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     >
                       <option value="">Kurul Yok / Üst Yönetim</option>
                       {councils.map((c) => (
@@ -482,11 +482,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Bağlı Birim</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Bağlı Birim</label>
                     <select
                       value={newUnitId}
                       onChange={(e) => setNewUnitId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     >
                       <option value="">Birim Yok</option>
                       {units.map((u) => (
@@ -500,22 +500,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Görev ve Unvan</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Görev ve Unvan</label>
                     <input
                       type="text"
                       value={newCustomTitle}
                       onChange={(e) => setNewCustomTitle(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Kıdem (Üyeler İçin)</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Kıdem (Üyeler İçin)</label>
                     <select
                       value={newSeniority}
                       onChange={(e) =>
                         setNewSeniority(e.target.value as '' | 'kidemli' | 'kidemsiz')
                       }
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     >
                       <option value="">Belirtilmemiş</option>
                       <option value="kidemli">Kıdemli</option>
@@ -526,7 +526,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer"
                 >
                   Google Yetkili Davetini Oluştur
                 </button>
@@ -535,12 +535,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <div className={`${isExecutive ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-6`}>
               <div className="space-y-3">
-                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   Kayıtlı Yetkili Hesapları ({users.length})
                 </h3>
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl overflow-x-auto">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#261F27] text-[#A89F97]">
+                    <thead className="border-b border-[#C4C9D4]/20 text-[#D1D5DB]">
                       <tr>
                         <th className="px-4 py-3 font-medium">Yetkili</th>
                         <th className="px-4 py-3 font-medium">Rol / Kurul / Birim</th>
@@ -548,19 +548,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         {isExecutive && <th className="px-4 py-3 font-medium text-right">İşlemler</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1E1920]">
+                    <tbody className="divide-y divide-[#C4C9D4]/15">
                       {users.map((u) => (
-                        <tr key={u.uid} className="hover:bg-[#16121A]">
+                        <tr key={u.uid} className="hover:bg-[#17131E]">
                           <td className="px-4 py-3">
-                            <div className="font-medium text-[#F3EFE8]">{u.full_name}</div>
-                            <div className="text-[11px] text-[#8E847C] font-mono">@{u.username}</div>
+                            <div className="font-medium text-white">{u.full_name}</div>
+                            <div className="text-[11px] text-[#9CA3AF] font-mono">@{u.username}</div>
                             {u.email && (
-                              <div className="text-[11px] text-[#C8A45D]/90">{u.email}</div>
+                              <div className="text-[11px] text-[#D1D5DB]">{u.email}</div>
                             )}
                           </td>
                           <td className="px-4 py-3">
-                            <div className="text-[#E2C483]">{u.custom_title || u.role_title}</div>
-                            <div className="text-[11px] text-[#8E847C]">
+                            <div className="text-[#EAECEF]">{u.custom_title || u.role_title}</div>
+                            <div className="text-[11px] text-[#9CA3AF]">
                               {u.council_name || 'Üst Yönetim'}
                               {u.unit_name ? ` / ${u.unit_name}` : ''}
                             </div>
@@ -569,7 +569,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <div
                               className={
                                 u.is_archived
-                                  ? 'text-[#8E847C]'
+                                  ? 'text-[#9CA3AF]'
                                   : u.is_active
                                     ? 'text-emerald-400'
                                     : 'text-rose-400'
@@ -578,7 +578,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               {u.is_archived ? 'Silindi (Arşivde)' : u.is_active ? 'Aktif' : 'Pasif'}
                             </div>
                             {u.last_login_at && (
-                              <div className="text-[10px] text-[#786F68] font-mono">
+                              <div className="text-[10px] text-[#9CA3AF] font-mono">
                                 Son giriş: {formatDateTime(u.last_login_at)}
                               </div>
                             )}
@@ -594,7 +594,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   setEditUnitId(u.unit_id || '');
                                   setEditTitle(u.custom_title || u.role_title);
                                 }}
-                                className="px-2.5 py-1 rounded border border-[#342931] bg-[#0B090D] text-[#E2C483] cursor-pointer"
+                                className="px-2.5 py-1 rounded border border-[#C4C9D4]/35 bg-[#070609] text-white hover:border-white cursor-pointer"
                               >
                                 Düzenle
                               </button>
@@ -605,7 +605,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     onClick={() =>
                                       handleToggleUserFlag(u, { is_active: u.is_active ? 0 : 1 })
                                     }
-                                    className="px-2 py-1 rounded border border-[#342931] text-[#BFB5AC] cursor-pointer"
+                                    className="px-2 py-1 rounded border border-[#C4C9D4]/35 bg-[#070609] text-[#D1D5DB] hover:text-white cursor-pointer"
                                     title={u.is_active ? 'Pasif Yap' : 'Aktif Yap'}
                                   >
                                     {u.is_active ? (
@@ -617,7 +617,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleToggleUserFlag(u, { is_archived: 1 })}
-                                    className="px-2.5 py-1 rounded border border-rose-500/30 text-rose-300 cursor-pointer"
+                                    className="px-2.5 py-1 rounded border border-rose-500/40 bg-rose-950/30 text-rose-200 hover:bg-rose-900/40 cursor-pointer"
                                   >
                                     Arşivle
                                   </button>
@@ -635,19 +635,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {/* Invites table */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-[#C8A45D]" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <Mail className="w-4 h-4 text-[#D1D5DB]" />
+                  <h3 className="font-serif text-xl font-semibold text-white">
                     Bekleyen ve Geçmiş Google Davetleri ({invites.length})
                   </h3>
                 </div>
                 {invites.length === 0 ? (
-                  <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 text-xs text-[#8E847C]">
+                  <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 text-xs text-[#9CA3AF]">
                     Henüz tanımlanmış e-posta daveti bulunmamaktadır.
                   </div>
                 ) : (
-                  <div className="border border-[#261F27] bg-[#110F14] rounded-xl overflow-x-auto">
+                  <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#261F27] text-[#A89F97]">
+                      <thead className="border-b border-[#C4C9D4]/20 text-[#D1D5DB]">
                         <tr>
                           <th className="px-4 py-3 font-medium">E-posta / Ad Soyad</th>
                           <th className="px-4 py-3 font-medium">Hedef Rol / Birim</th>
@@ -655,7 +655,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           {isExecutive && <th className="px-4 py-3 font-medium text-right">İşlem</th>}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#1E1920]">
+                      <tbody className="divide-y divide-[#C4C9D4]/15">
                         {invites.map((inv) => {
                           const statusLabel = inv.consumed_uid
                             ? 'Katıldı'
@@ -665,25 +665,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           const statusColor = inv.consumed_uid
                             ? 'text-emerald-400'
                             : inv.is_active
-                              ? 'text-[#E2C483]'
+                              ? 'text-[#EAECEF]'
                               : 'text-rose-400';
 
                           return (
-                            <tr key={inv.id} className="hover:bg-[#16121A]">
+                            <tr key={inv.id} className="hover:bg-[#17131E]">
                               <td className="px-4 py-3">
-                                <div className="font-medium text-[#F3EFE8]">{inv.email}</div>
-                                <div className="text-[11px] text-[#8E847C]">
+                                <div className="font-medium text-white">{inv.email}</div>
+                                <div className="text-[11px] text-[#9CA3AF]">
                                   {inv.full_name} (@{inv.username})
                                 </div>
                               </td>
                               <td className="px-4 py-3">
-                                <div className="text-[#E2C483]">
+                                <div className="text-[#EAECEF]">
                                   {inv.custom_title || inv.role_title}
                                   {inv.seniority
                                     ? ` · ${inv.seniority === 'kidemli' ? 'Kıdemli' : 'Kıdemsiz'}`
                                     : ''}
                                 </div>
-                                <div className="text-[11px] text-[#8E847C]">
+                                <div className="text-[11px] text-[#9CA3AF]">
                                   {inv.council_name || 'Üst Yönetim'}
                                   {inv.unit_name ? ` / ${inv.unit_name}` : ''}
                                 </div>
@@ -697,7 +697,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => handleToggleInvite(inv)}
-                                      className="px-2.5 py-1 rounded border border-[#342931] bg-[#0B090D] text-[#BFB5AC] hover:border-[#C8A45D] cursor-pointer"
+                                      className="px-2.5 py-1 rounded border border-[#C4C9D4]/35 bg-[#070609] text-[#E5E7EB] hover:border-white cursor-pointer"
                                     >
                                       {inv.is_active ? 'Pasifleştir' : 'Aktifleştir'}
                                     </button>
@@ -724,11 +724,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <>
               <form
                 onSubmit={handleAddCouncil}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
-                <div className="flex items-center gap-2 text-[#E2C483]">
+                <div className="flex items-center gap-2 text-[#EAECEF]">
                   <Plus className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <h3 className="font-serif text-xl font-semibold text-white">
                     Yeni Kurul Ekle
                   </h3>
                 </div>
@@ -738,25 +738,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   placeholder="Kurul adı"
                   value={councilName}
                   onChange={(e) => setCouncilName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <input
                   type="text"
                   placeholder="Kurul başkanı unvanı"
                   value={councilChairTitle}
                   onChange={(e) => setCouncilChairTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <textarea
                   rows={2}
                   placeholder="Kurul açıklaması"
                   value={councilDesc}
                   onChange={(e) => setCouncilDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Kurul Ekle
                 </button>
@@ -764,18 +764,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               <form
                 onSubmit={handleAddUnit}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
-                <div className="flex items-center gap-2 text-[#E2C483]">
+                <div className="flex items-center gap-2 text-[#EAECEF]">
                   <Plus className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <h3 className="font-serif text-xl font-semibold text-white">
                     Yeni Birim Ekle
                   </h3>
                 </div>
                 <select
                   value={unitCouncilId}
                   onChange={(e) => setUnitCouncilId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   {councils.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -789,19 +789,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   placeholder="Birim adı"
                   value={unitName}
                   onChange={(e) => setUnitName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <input
                   type="text"
                   placeholder="Birim başkanı unvanı"
                   value={unitHeadTitle}
                   onChange={(e) => setUnitHeadTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <select
                   value={unitPanelType}
                   onChange={(e) => setUnitPanelType(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   <option value="advisory">Danışmanlık & Satış Paneli</option>
                   <option value="academy">Eğitim & Satış Paneli</option>
@@ -813,11 +813,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   placeholder="Birim açıklaması"
                   value={unitDesc}
                   onChange={(e) => setUnitDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Birim Ekle
                 </button>
@@ -825,11 +825,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               <form
                 onSubmit={handleAddCustomRole}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
-                <div className="flex items-center gap-2 text-[#E2C483]">
+                <div className="flex items-center gap-2 text-[#EAECEF]">
                   <Plus className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                  <h3 className="font-serif text-xl font-semibold text-white">
                     Yeni Rol Tanımla
                   </h3>
                 </div>
@@ -839,12 +839,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   placeholder="Rol unvanı (ör. Kıdemli Birim Üyesi)"
                   value={customRoleTitle}
                   onChange={(e) => setCustomRoleTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <select
                   value={customRoleScope}
                   onChange={(e) => setCustomRoleScope(e.target.value as RoleScope)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   <option value="unit_head">Birim Kapsamı</option>
                   <option value="council_chair">Kurul Kapsamı</option>
@@ -854,7 +854,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </select>
                 <button
                   type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Rol Ekle
                 </button>
@@ -868,12 +868,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {tab === 'security' && (
         <div className="space-y-6">
           {isExecutive && (
-            <div className="border border-[#C8A45D]/40 bg-[#120F15] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="border border-[#C4C9D4]/40 bg-[#0E0C12] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h3 className="font-serif text-xl font-semibold text-[#E2C483]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   Kalıcı Bulut Veritabanı Tam Yedeği
                 </h3>
-                <p className="text-xs text-[#A89F97] mt-0.5">
+                <p className="text-xs text-[#B8BDC7] mt-0.5">
                   Tüm kullanıcıları, davetleri, yönetim kadrosunu, sınav sonuçlarını, kurul
                   kayıtlarını ve sistem hareketlerini tek JSON dosyası olarak indirir.
                 </p>
@@ -881,7 +881,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <button
                 type="button"
                 onClick={handleBackup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
               >
                 <DatabaseBackup className="w-4 h-4" />
                 <span>Tam Sistem Yedeği İndir (JSON)</span>
@@ -889,28 +889,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
 
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-3">
-            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3">
+            <h3 className="font-serif text-xl font-semibold text-white">
               Güvenlik ve Yetkisiz Erişim Kayıtları ({securityEvents.length})
             </h3>
             {securityEvents.length === 0 ? (
-              <p className="text-xs text-[#8E847C]">Güvenlik olayı bulunmamaktadır.</p>
+              <p className="text-xs text-[#9CA3AF]">Güvenlik olayı bulunmamaktadır.</p>
             ) : (
               <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
                 {securityEvents.map((ev) => (
                   <div
                     key={ev.id}
-                    className="p-3 rounded-lg border border-[#221C22] bg-[#0B090D] space-y-1"
+                    className="p-3 rounded-lg border border-[#C4C9D4]/20 bg-[#070609] space-y-1"
                   >
                     <div className="flex justify-between">
                       <span className="font-mono text-rose-300">{ev.event_type}</span>
-                      <span className="font-mono text-[#8E847C]">
+                      <span className="font-mono text-[#9CA3AF]">
                         {formatDateTime(ev.created_at)}
                       </span>
                     </div>
-                    <div className="text-[#D8CFC4]">{ev.detail}</div>
+                    <div className="text-[#E5E7EB]">{ev.detail}</div>
                     {ev.username && (
-                      <div className="text-[11px] text-[#786F68]">Kullanıcı: {ev.username}</div>
+                      <div className="text-[11px] text-[#9CA3AF]">Kullanıcı: {ev.username}</div>
                     )}
                   </div>
                 ))}
@@ -929,17 +929,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <form
             onSubmit={handleSaveUserEdit}
             onClick={(e) => e.stopPropagation()}
-            className="max-w-md w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-3.5"
+            className="max-w-md w-full bg-[#0E0C12] border border-[#C4C9D4]/40 rounded-xl p-6 space-y-3.5"
           >
-            <h4 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            <h4 className="font-serif text-xl font-semibold text-white">
               Yetkili Düzenle: {editingUser.full_name} (@{editingUser.username})
             </h4>
             <div>
-              <label className="block text-xs text-[#BFB5AC] mb-1">Rol</label>
+              <label className="block text-xs text-[#D1D5DB] mb-1">Rol</label>
               <select
                 value={editRoleKey}
                 onChange={(e) => setEditRoleKey(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
               >
                 {roles.map((r) => (
                   <option key={r.role_key} value={r.role_key}>
@@ -950,11 +950,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Kurul</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Kurul</label>
                 <select
                   value={editCouncilId}
                   onChange={(e) => setEditCouncilId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   <option value="">Kurul Yok</option>
                   {councils.map((c) => (
@@ -965,11 +965,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Birim</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Birim</label>
                 <select
                   value={editUnitId}
                   onChange={(e) => setEditUnitId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 >
                   <option value="">Birim Yok</option>
                   {units.map((u) => (
@@ -981,25 +981,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
             <div>
-              <label className="block text-xs text-[#BFB5AC] mb-1">Unvan</label>
+              <label className="block text-xs text-[#D1D5DB] mb-1">Unvan</label>
               <input
                 type="text"
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingUser(null)}
-                className="px-4 py-2 text-xs rounded-lg border border-[#342931] text-[#BFB5AC]"
+                className="px-4 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] text-[#E5E7EB] hover:border-white cursor-pointer"
               >
                 İptal
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA]"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] cursor-pointer"
               >
                 Değişiklikleri Kaydet
               </button>

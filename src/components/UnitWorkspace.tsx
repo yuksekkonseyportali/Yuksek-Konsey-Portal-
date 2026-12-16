@@ -715,34 +715,34 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   return (
     <div className="space-y-6">
       {/* Unit Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#261F27] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#C4C9D4]/25 pb-5">
         <div>
-          <div className="text-xs text-[#C8A45D] mb-1">
+          <div className="text-xs text-[#D1D5DB] mb-1">
             {unit.council_name || 'Kurul'} <span aria-hidden="true">/</span> {unit.head_role_title}
           </div>
-          <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">{unit.name}</h2>
-          <p className="text-sm text-[#A89F97] mt-1">{unit.description}</p>
+          <h2 className="font-serif text-3xl font-semibold text-white">{unit.name}</h2>
+          <p className="text-sm text-[#B8BDC7] mt-1">{unit.description}</p>
         </div>
       </div>
 
       {/* Academy KPI Strip */}
       {panelType === 'academy' && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-            <div className="text-xs text-[#A89F97]">Bu Ay Oluşturulan Eğitim / Gelişme</div>
-            <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#B8BDC7]">Bu Ay Oluşturulan Eğitim / Gelişme</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
               {academyMonthlyDevs}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-            <div className="text-xs text-[#A89F97]">Bu Ay Kayıtlı Satış</div>
-            <div className="font-mono tabular-nums text-2xl font-semibold text-[#F8F3EA] mt-1">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#B8BDC7]">Bu Ay Kayıtlı Satış</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
               {academyMonthlySales.length}
             </div>
           </div>
-          <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4">
-            <div className="text-xs text-[#A89F97]">Bu Ay Eğitim Geliri</div>
-            <div className="font-mono tabular-nums text-2xl font-semibold text-[#E2C483] mt-1">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#B8BDC7]">Bu Ay Eğitim Geliri</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-[#EAECEF] mt-1">
               {formatCurrency(academyMonthlyRev)}
             </div>
           </div>
@@ -751,7 +751,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
       {/* Store due shipment reminder */}
       {dueShipments.length > 0 && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 flex items-start gap-3">
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
           <div className="text-xs text-amber-100 space-y-1">
             <div className="font-semibold">
@@ -768,8 +768,8 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         <div
           className={`p-3.5 rounded-xl border text-xs ${
             notice.type === 'ok'
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+              ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+              : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
           }`}
         >
           {notice.text}
@@ -777,16 +777,16 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-[#221C22] pb-3">
+      <div className="flex flex-wrap gap-1.5 border-b border-[#C4C9D4]/20 pb-3">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40'
-                : 'bg-[#110F14] text-[#A89F97] border border-[#261F27] hover:text-[#F3EFE8]'
+                ? 'bg-[#EAECEF] text-[#09080C] border-white font-semibold'
+                : 'bg-[#0B090E] text-[#D1D5DB] border-[#C4C9D4]/25 hover:text-white'
             }`}
           >
             {tab.label}
@@ -800,47 +800,47 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           {canEdit && (
             <form
               onSubmit={handleCreateDevelopment}
-              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-4"
+              className="lg:col-span-5 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-4"
             >
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gelişme Kaydet</h3>
+              <h3 className="font-serif text-xl font-semibold text-white">Gelişme Kaydet</h3>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Başlık</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Başlık</label>
                 <input
                   type="text"
                   required
                   value={devTitle}
                   onChange={(e) => setDevTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Tarih</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Tarih</label>
                 <input
                   type="date"
                   required
                   value={devDate}
                   onChange={(e) => setDevDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">
+                <label className="block text-xs text-[#D1D5DB] mb-1">
                   {panelType === 'academy' ? 'Eğitim veya Çalışma Açıklaması' : 'Gelişme Açıklaması'}
                 </label>
                 <textarea
                   rows={2}
                   value={devDesc}
                   onChange={(e) => setDevDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Detay Metni</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Detay Metni</label>
                 <textarea
                   rows={3}
                   value={devBody}
                   onChange={(e) => setDevBody(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <AttachmentUploader
@@ -853,7 +853,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               />
               <button
                 type="submit"
-                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer"
               >
                 Kaydet
               </button>
@@ -865,30 +865,30 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               canEdit ? 'lg:col-span-7' : 'lg:col-span-12'
             } space-y-3`}
           >
-            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            <h3 className="font-serif text-xl font-semibold text-white">
               Birim Gelişme Arşivi ({developments.length})
             </h3>
             {developments.length === 0 ? (
-              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+              <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                 Henüz kaydedilmiş gelişme bulunmamaktadır.
               </div>
             ) : (
               developments.map((d) => (
                 <div
                   key={d.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-2"
                 >
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A89F97]">
-                    <span className="font-mono tabular-nums text-[#C8A45D]">{d.event_date}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#B8BDC7]">
+                    <span className="font-mono tabular-nums text-[#D1D5DB]">{d.event_date}</span>
                     <span aria-hidden="true">·</span>
                     <span>{d.author_name}</span>
                   </div>
-                  <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{d.title}</h4>
+                  <h4 className="font-serif text-lg font-semibold text-white">{d.title}</h4>
                   {d.description && (
-                    <p className="text-sm text-[#D8CFC4] leading-relaxed">{d.description}</p>
+                    <p className="text-sm text-[#E5E7EB] leading-relaxed">{d.description}</p>
                   )}
                   {d.body_text && (
-                    <p className="text-xs text-[#A89F97] whitespace-pre-wrap leading-relaxed">
+                    <p className="text-xs text-[#B8BDC7] whitespace-pre-wrap leading-relaxed">
                       {d.body_text}
                     </p>
                   )}
@@ -906,15 +906,15 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           {canEdit && (
             <form
               onSubmit={handleCreateSale}
-              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+              className="lg:col-span-5 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3.5"
             >
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              <h3 className="font-serif text-xl font-semibold text-white">
                 {panelType === 'advisory' ? 'Satış Ekle' : 'Satış Kaydet'}
               </h3>
 
               {panelType === 'store' && (
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">
+                  <label className="block text-xs text-[#D1D5DB] mb-1">
                     Stoktan Ürün Seç (Otomatik Stok Düşümü)
                   </label>
                   <select
@@ -929,7 +929,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                         setSaleAmount(found.unit_price * saleQty);
                       }
                     }}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="">-- Manuel ürün adı gir --</option>
                     {inventory.map((i) => (
@@ -942,7 +942,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               )}
 
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">
+                <label className="block text-xs text-[#D1D5DB] mb-1">
                   {panelType === 'advisory'
                     ? 'Ürün veya Hizmet Adı'
                     : panelType === 'academy'
@@ -954,31 +954,31 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   required
                   value={saleItemName}
                   onChange={(e) => setSaleItemName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
 
               {panelType === 'store' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Satılan Adet</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Satılan Adet</label>
                     <input
                       type="number"
                       min={1}
                       required
                       value={saleQty}
                       onChange={(e) => setSaleQty(Math.max(1, Number(e.target.value)))}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Ürün Türü</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Ürün Türü</label>
                     <select
                       value={saleProductType}
                       onChange={(e) =>
                         setSaleProductType(e.target.value as 'fiziki' | 'dijital')
                       }
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     >
                       <option value="fiziki">Fiziki Ürün</option>
                       <option value="dijital">Dijital Ürün</option>
@@ -988,7 +988,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               )}
 
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">
+                <label className="block text-xs text-[#D1D5DB] mb-1">
                   {panelType === 'advisory' ? 'Müşteri Adı' : 'Satın Alan Kişinin Adı'}
                 </label>
                 <input
@@ -996,13 +996,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   required
                   value={saleCustomer}
                   onChange={(e) => setSaleCustomer(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
 
               {(panelType === 'advisory' || panelType === 'store') && (
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">
+                  <label className="block text-xs text-[#D1D5DB] mb-1">
                     Müşteri Bilgileri (Gizli)
                   </label>
                   <textarea
@@ -1010,7 +1010,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     value={saleCustomerInfo}
                     onChange={(e) => setSaleCustomerInfo(e.target.value)}
                     placeholder="İletişim, adres veya özel notlar..."
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                   />
                 </div>
               )}
@@ -1018,7 +1018,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 {(panelType === 'library' || panelType === 'deck' || panelType === 'store') && (
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">
+                    <label className="block text-xs text-[#D1D5DB] mb-1">
                       {panelType === 'store' ? 'Satış Tutarı (TL)' : 'Ürün Ücreti (TL)'}
                     </label>
                     <input
@@ -1027,12 +1027,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       step="0.01"
                       value={saleListedPrice}
                       onChange={(e) => setSaleListedPrice(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                     />
                   </div>
                 )}
                 <div className={panelType === 'advisory' || panelType === 'academy' ? 'col-span-2' : ''}>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Alınan Ücret (TL)</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Alınan Ücret (TL)</label>
                   <input
                     type="number"
                     min={0}
@@ -1040,58 +1040,58 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     required
                     value={saleAmount}
                     onChange={(e) => setSaleAmount(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className={panelType === 'advisory' ? '' : 'col-span-2'}>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Satış Tarihi</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Satış Tarihi</label>
                   <input
                     type="date"
                     required
                     value={saleDate}
                     onChange={(e) => setSaleDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 {panelType === 'advisory' && (
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Randevu Tarihi</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Randevu Tarihi</label>
                     <input
                       type="date"
                       value={saleAppDate}
                       onChange={(e) => setSaleAppDate(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     />
                   </div>
                 )}
               </div>
 
               {panelType === 'store' && saleProductType === 'fiziki' && (
-                <div className="p-3.5 rounded-lg border border-[#2A2229] bg-[#0C0A0E] space-y-3">
-                  <div className="text-xs font-semibold text-[#E2C483]">
+                <div className="p-3.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] space-y-3">
+                  <div className="text-xs font-semibold text-[#EAECEF]">
                     Fiziki Ürün Kargo Bilgileri
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs text-[#BFB5AC] mb-1">
+                      <label className="block text-xs text-[#D1D5DB] mb-1">
                         Kargoya Verilecek Tarih
                       </label>
                       <input
                         type="date"
                         value={shipDueDate}
                         onChange={(e) => setShipDueDate(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-[#BFB5AC] mb-1">Kargo Durumu</label>
+                      <label className="block text-xs text-[#D1D5DB] mb-1">Kargo Durumu</label>
                       <select
                         value={shipStatus}
                         onChange={(e) => setShipStatus(e.target.value as ShippingStatus)}
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white"
                       >
                         {SHIPPING_STATUSES.map((st) => (
                           <option key={st} value={st}>
@@ -1103,27 +1103,27 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs text-[#BFB5AC] mb-1">Kargo Takip No</label>
+                      <label className="block text-xs text-[#D1D5DB] mb-1">Kargo Takip No</label>
                       <input
                         type="text"
                         value={trackingNo}
                         onChange={(e) => setTrackingNo(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-[#BFB5AC] mb-1">
+                      <label className="block text-xs text-[#D1D5DB] mb-1">
                         Kargoya Verildiği Tarih
                       </label>
                       <input
                         type="date"
                         value={shippedAt}
                         onChange={(e) => setShippedAt(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white"
                       />
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs text-[#F3EFE8] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs text-white cursor-pointer">
                     <input
                       type="checkbox"
                       checked={isShipped}
@@ -1131,7 +1131,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                         setIsShipped(e.target.checked);
                         if (e.target.checked) setShipStatus('Kargoya verildi');
                       }}
-                      className="accent-[#7C1D30]"
+                      className="accent-white"
                     />
                     <span>Kargoya verildi olarak işaretle</span>
                   </label>
@@ -1139,12 +1139,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               )}
 
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Satış Açıklaması</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Satış Açıklaması</label>
                 <textarea
                   rows={2}
                   value={saleDesc}
                   onChange={(e) => setSaleDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
 
@@ -1159,7 +1159,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
               <button
                 type="submit"
-                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer"
               >
                 Satışı Kaydet
               </button>
@@ -1168,33 +1168,33 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
           <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
             <div className="flex items-center justify-between">
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              <h3 className="font-serif text-xl font-semibold text-white">
                 Satış Kayıtları ({sales.length})
               </h3>
-              <span className="font-mono tabular-nums text-sm text-[#E2C483]">
+              <span className="font-mono tabular-nums text-sm text-[#EAECEF]">
                 Toplam: {formatCurrency(sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
               </span>
             </div>
 
             {sales.length === 0 ? (
-              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+              <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                 Henüz satış kaydı bulunmamaktadır.
               </div>
             ) : (
               sales.map((s) => (
                 <div
                   key={s.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2.5"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">
+                    <h4 className="font-serif text-lg font-semibold text-white">
                       {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
                     </h4>
-                    <span className="font-mono tabular-nums text-sm font-semibold text-[#E2C483]">
+                    <span className="font-mono tabular-nums text-sm font-semibold text-[#EAECEF]">
                       {formatCurrency(s.amount_received)}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#A89F97]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#B8BDC7]">
                     <span className="font-mono tabular-nums">{s.sale_date}</span>
                     <span aria-hidden="true">·</span>
                     <span>Müşteri: {s.customer_name || '-'}</span>
@@ -1212,21 +1212,21 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     )}
                   </div>
                   {s.customer_info && (
-                    <div className="text-xs text-[#D8CFC4] bg-[#0B090D] border border-[#221C22] rounded-lg px-3 py-2">
+                    <div className="text-xs text-[#E5E7EB] bg-[#070609] border border-[#C4C9D4]/20 rounded-lg px-3 py-2">
                       Müşteri Bilgisi: {s.customer_info}
                     </div>
                   )}
-                  {s.description && <p className="text-xs text-[#BFB5AC]">{s.description}</p>}
+                  {s.description && <p className="text-xs text-[#D1D5DB]">{s.description}</p>}
 
                   {s.product_type === 'fiziki' && (
-                    <div className="pt-2 border-t border-[#221C22] flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="text-[#BFB5AC] space-x-2">
+                    <div className="pt-2 border-t border-[#C4C9D4]/15 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="text-[#D1D5DB] space-x-2">
                         <span>Durum: {s.shipping_status}</span>
                         {s.ship_due_date && (
                           <span className="font-mono">· Hedef Kargo: {s.ship_due_date}</span>
                         )}
                         {s.tracking_number && (
-                          <span className="font-mono text-[#E2C483]">
+                          <span className="font-mono text-[#EAECEF]">
                             · Takip: {s.tracking_number}
                           </span>
                         )}
@@ -1244,7 +1244,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                                 s.tracking_number
                               )
                             }
-                            className="px-2.5 py-1 text-xs rounded-md border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                            className="px-2.5 py-1 text-xs rounded-md border border-[#C4C9D4]/30 bg-[#070609] text-white"
                           >
                             {SHIPPING_STATUSES.map((st) => (
                               <option key={st} value={st}>
@@ -1258,7 +1258,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                               onClick={() =>
                                 handleUpdateShipping(s, 'Tamamlandı', true, s.tracking_number)
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-[#7C1D30] text-[#F8F3EA] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-[#EAECEF] hover:bg-white text-[#09080C] cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
                               <span>Kargoya Verildi / Tamamla</span>
@@ -1284,55 +1284,55 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             {canEdit && (
               <form
                 onSubmit={handleCreateInventory}
-                className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+                className="lg:col-span-5 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3.5"
               >
-                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   Ürün Stoğu Ekle
                 </h3>
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Ürün Adı</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Ürün Adı</label>
                   <input
                     type="text"
                     required
                     value={prodName}
                     onChange={(e) => setProdName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Kategori</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Kategori</label>
                     <input
                       type="text"
                       value={prodCategory}
                       onChange={(e) => setProdCategory(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Stok Giriş Tarihi</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Stok Giriş Tarihi</label>
                     <input
                       type="date"
                       value={prodDate}
                       onChange={(e) => setProdDate(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Stok Miktarı</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Stok Miktarı</label>
                     <input
                       type="number"
                       min={0}
                       required
                       value={prodQty}
                       onChange={(e) => setProdQty(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BFB5AC] mb-1">Birim Fiyat (TL)</label>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">Birim Fiyat (TL)</label>
                     <input
                       type="number"
                       min={0}
@@ -1340,17 +1340,17 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       required
                       value={prodPrice}
                       onChange={(e) => setProdPrice(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Açıklama</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Açıklama</label>
                   <textarea
                     rows={2}
                     value={prodDesc}
                     onChange={(e) => setProdDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <AttachmentUploader
@@ -1363,7 +1363,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 />
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer"
                 >
                   Stok Kaydet
                 </button>
@@ -1371,17 +1371,17 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             )}
 
             <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              <h3 className="font-serif text-xl font-semibold text-white">
                 Mevcut Ürün Stoğu ({inventory.length})
               </h3>
               {inventory.length === 0 ? (
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                   Stokta ürün bulunmamaktadır.
                 </div>
               ) : (
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl overflow-x-auto">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#261F27] text-[#A89F97]">
+                    <thead className="border-b border-[#C4C9D4]/20 text-[#D1D5DB]">
                       <tr>
                         <th className="px-4 py-3 font-medium">Ürün</th>
                         <th className="px-4 py-3 font-medium">Kategori</th>
@@ -1390,21 +1390,21 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                         {canEdit && <th className="px-4 py-3 font-medium text-right">Hızlı İşlem</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1E1920]">
+                    <tbody className="divide-y divide-[#C4C9D4]/15">
                       {inventory.map((item) => (
-                        <tr key={item.id} className="hover:bg-[#17131A]">
+                        <tr key={item.id} className="hover:bg-[#17131E]">
                           <td className="px-4 py-3">
-                            <div className="font-medium text-[#F3EFE8]">{item.product_name}</div>
+                            <div className="font-medium text-white">{item.product_name}</div>
                             {item.description && (
-                              <div className="text-[11px] text-[#8E847C]">{item.description}</div>
+                              <div className="text-[11px] text-[#9CA3AF]">{item.description}</div>
                             )}
                             <AttachmentList attachments={item.attachments} />
                           </td>
-                          <td className="px-4 py-3 text-[#BFB5AC]">{item.category || '-'}</td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#E2C483]">
+                          <td className="px-4 py-3 text-[#D1D5DB]">{item.category || '-'}</td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#EAECEF]">
                             {formatCurrency(item.unit_price)}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#F8F3EA]">
+                          <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-white">
                             {item.stock_quantity}
                           </td>
                           {canEdit && (
@@ -1421,7 +1421,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                                       showError(err);
                                     }
                                   }}
-                                  className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-[#C8A45D] cursor-pointer"
+                                  className="px-2 py-1 rounded border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-white cursor-pointer"
                                 >
                                   +1
                                 </button>
@@ -1436,7 +1436,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                                       showError(err);
                                     }
                                   }}
-                                  className="px-2 py-1 rounded border border-[#2D232A] bg-[#0B090D] hover:border-rose-400 cursor-pointer"
+                                  className="px-2 py-1 rounded border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-rose-400 cursor-pointer"
                                 >
                                   -1
                                 </button>
@@ -1451,23 +1451,23 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               )}
 
               {invHistory.length > 0 && (
-                <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2 mt-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#E2C483]">
+                <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-2 mt-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#EAECEF]">
                     <Package className="w-4 h-4" />
                     <span>Stok Hareket Tarihçesi</span>
                   </div>
-                  <div className="divide-y divide-[#1E1920] max-h-60 overflow-y-auto text-xs">
+                  <div className="divide-y divide-[#C4C9D4]/15 max-h-60 overflow-y-auto text-xs">
                     {invHistory.map((h) => (
                       <div key={h.id} className="py-2 flex flex-wrap justify-between gap-2">
                         <div>
-                          <span className="text-[#F3EFE8] font-medium">{h.product_name}</span>
-                          <span className="text-[#8E847C]"> · {h.reason} · {h.actor_name}</span>
+                          <span className="text-white font-medium">{h.product_name}</span>
+                          <span className="text-[#9CA3AF]"> · {h.reason} · {h.actor_name}</span>
                         </div>
                         <div className="font-mono tabular-nums">
                           <span className={h.change_amount >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                             {h.change_amount >= 0 ? `+${h.change_amount}` : h.change_amount}
                           </span>
-                          <span className="text-[#8E847C]">
+                          <span className="text-[#9CA3AF]">
                             {' '}
                             ({h.previous_qty} → {h.new_qty})
                           </span>
@@ -1488,50 +1488,50 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           {activeTab === 'audit_reports' && canEdit && (
             <form
               onSubmit={handleCreateAuditReport}
-              className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-4"
+              className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-4"
             >
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              <h3 className="font-serif text-xl font-semibold text-white">
                 Denetim Raporu Ekle ve Gönder
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-2">
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Başlığı</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Rapor Başlığı</label>
                   <input
                     type="text"
                     required
                     value={auditTitle}
                     onChange={(e) => setAuditTitle(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Tarihi</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Rapor Tarihi</label>
                   <input
                     type="date"
                     required
                     value={auditDate}
                     onChange={(e) => setAuditDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Açıklaması</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Rapor Açıklaması</label>
                 <input
                   type="text"
                   value={auditDesc}
                   onChange={(e) => setAuditDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Rapor Metni</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Rapor Metni</label>
                 <textarea
                   rows={4}
                   required
                   value={auditBody}
                   onChange={(e) => setAuditBody(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <AttachmentUploader
@@ -1545,7 +1545,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Raporu Gönder (İcra + Yüksek İdare + Yüksek Konsey)
                 </button>
@@ -1557,50 +1557,50 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           {minuteReportId && canEdit && (
             <form
               onSubmit={handleCreateMinute}
-              className="border border-[#C8A45D]/50 bg-[#171219] rounded-xl p-5 space-y-4"
+              className="border border-[#C4C9D4]/45 bg-[#0E0C12] rounded-xl p-5 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-serif text-xl font-semibold text-[#E2C483]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   İlişkili Tutanak Oluştur (Rapor #{minuteReportId})
                 </h3>
                 <button
                   type="button"
                   onClick={() => setMinuteReportId(null)}
-                  className="text-xs text-[#A89F97] hover:text-[#F3EFE8]"
+                  className="text-xs text-[#B8BDC7] hover:text-white cursor-pointer"
                 >
                   İptal
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-2">
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Başlığı</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Tutanak Başlığı</label>
                   <input
                     type="text"
                     required
                     value={minuteTitle}
                     onChange={(e) => setMinuteTitle(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Tarihi</label>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">Tutanak Tarihi</label>
                   <input
                     type="date"
                     required
                     value={minuteDate}
                     onChange={(e) => setMinuteDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs text-[#BFB5AC] mb-1">Tutanak Metni</label>
+                <label className="block text-xs text-[#D1D5DB] mb-1">Tutanak Metni</label>
                 <textarea
                   rows={4}
                   required
                   value={minuteBody}
                   onChange={(e) => setMinuteBody(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
               </div>
               <AttachmentUploader
@@ -1614,7 +1614,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Tutanağı Gönder
                 </button>
@@ -1624,33 +1624,33 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
           {/* Reports List */}
           <div className="space-y-4">
-            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            <h3 className="font-serif text-xl font-semibold text-white">
               Denetim Raporları ve İlişkili İcra Tutanakları ({auditReports.length})
             </h3>
             {auditReports.length === 0 ? (
-              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+              <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                 Henüz denetim raporu bulunmamaktadır.
               </div>
             ) : (
               auditReports.map((rep) => (
                 <div
                   key={rep.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-4"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs text-[#A89F97] space-x-2">
-                        <span className="font-mono text-[#C8A45D]">Rapor #{rep.id}</span>
+                      <div className="text-xs text-[#B8BDC7] space-x-2">
+                        <span className="font-mono text-[#D1D5DB]">Rapor #{rep.id}</span>
                         <span>·</span>
                         <span className="font-mono tabular-nums">{rep.report_date}</span>
                         <span>·</span>
                         <span>{rep.author_name}</span>
                       </div>
-                      <h4 className="font-serif text-xl font-semibold text-[#F8F3EA] mt-1">
+                      <h4 className="font-serif text-xl font-semibold text-white mt-1">
                         {rep.title}
                       </h4>
                       {rep.description && (
-                        <p className="text-xs text-[#BFB5AC] mt-1">{rep.description}</p>
+                        <p className="text-xs text-[#D1D5DB] mt-1">{rep.description}</p>
                       )}
                     </div>
 
@@ -1658,7 +1658,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveReportModal(rep)}
-                        className="px-3 py-1.5 text-xs rounded-lg border border-[#342931] bg-[#0B090D] text-[#E2C483] hover:border-[#C8A45D] cursor-pointer"
+                        className="px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-white cursor-pointer"
                       >
                         Raporu Görüntüle
                       </button>
@@ -1670,7 +1670,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                               setMinuteReportId(rep.id);
                               setMinuteTitle(`${rep.title} - İcra Tutanağı`);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                           >
                             <FilePlus2 className="w-3.5 h-3.5" />
                             <span>Tutanak Oluştur</span>
@@ -1679,25 +1679,25 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap leading-relaxed">
+                  <p className="text-sm text-[#E5E7EB] whitespace-pre-wrap leading-relaxed">
                     {rep.body_text}
                   </p>
                   <AttachmentList attachments={rep.attachments} />
 
                   {/* Replies */}
                   {rep.replies.length > 0 && (
-                    <div className="pt-3 border-t border-[#221C22] space-y-2">
-                      <div className="text-xs font-semibold text-[#C8A45D]">Rapor Yanıtları</div>
+                    <div className="pt-3 border-t border-[#C4C9D4]/20 space-y-2">
+                      <div className="text-xs font-semibold text-white">Rapor Yanıtları</div>
                       {rep.replies.map((rp) => (
                         <div
                           key={rp.id}
-                          className="p-3 rounded-lg bg-[#0B090D] border border-[#221C22] text-xs space-y-1"
+                          className="p-3 rounded-lg bg-[#070609] border border-[#C4C9D4]/20 text-xs space-y-1"
                         >
-                          <div className="text-[#A89F97]">
-                            <span className="text-[#F3EFE8] font-medium">{rp.author_name}</span> ({rp.author_title}) ·{' '}
+                          <div className="text-[#B8BDC7]">
+                            <span className="text-white font-medium">{rp.author_name}</span> ({rp.author_title}) ·{' '}
                             <span className="font-mono">{rp.created_at.slice(0, 16)}</span>
                           </div>
-                          <p className="text-[#E8DFD3]">{rp.reply_text}</p>
+                          <p className="text-[#E5E7EB]">{rp.reply_text}</p>
                         </div>
                       ))}
                     </div>
@@ -1712,12 +1712,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                         setReplyTexts((prev) => ({ ...prev, [rep.id]: e.target.value }))
                       }
                       placeholder="Rapora yanıt yazın..."
-                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                     />
                     <button
                       type="button"
                       onClick={() => handleReplyAuditReport(rep)}
-                      className="px-4 py-2 text-xs font-medium rounded-lg border border-[#342931] bg-[#161218] text-[#F3EFE8] hover:border-[#C8A45D] cursor-pointer whitespace-nowrap"
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] text-white hover:border-white hover:bg-[#17131E] cursor-pointer whitespace-nowrap"
                     >
                       Rapora Yanıt Ver
                     </button>
@@ -1725,22 +1725,22 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
                   {/* Linked Minutes */}
                   {rep.minutes.length > 0 && (
-                    <div className="pt-3 border-t border-[#221C22] space-y-2">
-                      <div className="text-xs font-semibold text-[#E2C483]">
+                    <div className="pt-3 border-t border-[#C4C9D4]/20 space-y-2">
+                      <div className="text-xs font-semibold text-white">
                         İlişkili İcra Tutanakları ({rep.minutes.length})
                       </div>
                       {rep.minutes.map((m) => (
                         <div
                           key={m.id}
-                          className="p-3.5 rounded-lg bg-[#161218] border border-[#C8A45D]/30 text-xs space-y-1.5"
+                          className="p-3.5 rounded-lg bg-[#070609] border border-[#C4C9D4]/30 text-xs space-y-1.5"
                         >
-                          <div className="flex flex-wrap justify-between gap-2 text-[#A89F97]">
-                            <span className="font-semibold text-[#F8F3EA]">{m.title}</span>
+                          <div className="flex flex-wrap justify-between gap-2 text-[#B8BDC7]">
+                            <span className="font-semibold text-white">{m.title}</span>
                             <span className="font-mono">
                               {m.minute_date} · {m.author_name}
                             </span>
                           </div>
-                          <p className="text-[#D8CFC4] whitespace-pre-wrap">{m.body_text}</p>
+                          <p className="text-[#E5E7EB] whitespace-pre-wrap">{m.body_text}</p>
                           <AttachmentList attachments={m.attachments} />
                         </div>
                       ))}
@@ -1757,27 +1757,27 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               onClick={() => setActiveReportModal(null)}
             >
               <div
-                className="max-w-2xl w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+                className="max-w-2xl w-full bg-[#0E0C12] border border-[#C4C9D4]/35 rounded-xl p-6 space-y-4 max-h-[85vh] overflow-y-auto shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-start justify-between gap-4 border-b border-[#221C22] pb-3">
+                <div className="flex items-start justify-between gap-4 border-b border-[#C4C9D4]/20 pb-3">
                   <div>
-                    <div className="text-xs text-[#C8A45D] font-mono">
+                    <div className="text-xs text-[#D1D5DB] font-mono">
                       Denetim Raporu #{activeReportModal.id} · {activeReportModal.report_date}
                     </div>
-                    <h4 className="font-serif text-2xl font-semibold text-[#F8F3EA]">
+                    <h4 className="font-serif text-2xl font-semibold text-white">
                       {activeReportModal.title}
                     </h4>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveReportModal(null)}
-                    className="px-3 py-1 text-xs rounded-md border border-[#342931] text-[#BFB5AC]"
+                    className="px-3 py-1 text-xs rounded-md border border-[#C4C9D4]/30 bg-[#0B090E] text-white hover:border-white cursor-pointer"
                   >
                     Kapat
                   </button>
                 </div>
-                <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap leading-relaxed">
+                <p className="text-sm text-[#E5E7EB] whitespace-pre-wrap leading-relaxed">
                   {activeReportModal.body_text}
                 </p>
                 <AttachmentList attachments={activeReportModal.attachments} />
@@ -1794,9 +1794,9 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             {canEdit && (
               <form
                 onSubmit={handleCreateGoal}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
-                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   Bu Ayın Hedefleri
                 </h3>
                 <input
@@ -1805,26 +1805,26 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Hedef başlığı"
                   value={goalTitle}
                   onChange={(e) => setGoalTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <textarea
                   rows={2}
                   placeholder="Hedef açıklaması"
                   value={goalDesc}
                   onChange={(e) => setGoalDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <div className="grid grid-cols-3 gap-2">
                   <input
                     type="date"
                     value={goalDate}
                     onChange={(e) => setGoalDate(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                   <select
                     value={goalStatus}
                     onChange={(e) => setGoalStatus(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="Planlandı">Planlandı</option>
                     <option value="Devam ediyor">Devam ediyor</option>
@@ -1837,12 +1837,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     value={goalRate}
                     onChange={(e) => setGoalRate(Number(e.target.value))}
                     placeholder="%"
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] font-mono tabular-nums"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Hedef Ekle
                 </button>
@@ -1853,19 +1853,19 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               {goals.map((g) => (
                 <div
                   key={g.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-2"
                 >
-                  <div className="flex items-center justify-between text-xs text-[#A89F97]">
+                  <div className="flex items-center justify-between text-xs text-[#B8BDC7]">
                     <span className="font-mono">{g.target_date}</span>
-                    <span className="text-[#E2C483] font-mono tabular-nums">
+                    <span className="text-white font-mono tabular-nums">
                       {g.status} · %{g.completion_rate}
                     </span>
                   </div>
-                  <div className="font-serif text-lg font-semibold text-[#F8F3EA]">{g.title}</div>
-                  {g.description && <p className="text-xs text-[#BFB5AC]">{g.description}</p>}
-                  <div className="h-1.5 rounded-full bg-[#1F1922] overflow-hidden">
+                  <div className="font-serif text-lg font-semibold text-white">{g.title}</div>
+                  {g.description && <p className="text-xs text-[#D1D5DB]">{g.description}</p>}
+                  <div className="h-1.5 rounded-full bg-[#17131E] overflow-hidden">
                     <div
-                      className="h-full bg-[#C8A45D]"
+                      className="h-full bg-[#EAECEF]"
                       style={{ width: `${g.completion_rate}%` }}
                     />
                   </div>
@@ -1885,7 +1885,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                             showError(err);
                           }
                         }}
-                        className="text-[11px] text-[#C8A45D] hover:underline cursor-pointer"
+                        className="text-[11px] text-[#E5E7EB] hover:text-white hover:underline cursor-pointer"
                       >
                         %100 Tamamlandı İşaretle
                       </button>
@@ -1900,9 +1900,9 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             {canEdit && (
               <form
                 onSubmit={handleCreateStrategy}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
-                <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h3 className="font-serif text-xl font-semibold text-white">
                   Reklam ve Kampanya Stratejileri
                 </h3>
                 <input
@@ -1911,20 +1911,20 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Strateji başlığı"
                   value={stratTitle}
                   onChange={(e) => setStratTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <input
                   type="date"
                   value={stratDate}
                   onChange={(e) => setStratDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
                 <textarea
                   rows={3}
                   placeholder="Strateji açıklaması"
                   value={stratDesc}
                   onChange={(e) => setStratDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <AttachmentUploader
                   attachments={stratAttachments}
@@ -1936,7 +1936,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 />
                 <button
                   type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Strateji Kaydet
                 </button>
@@ -1947,13 +1947,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               {strategies.map((s) => (
                 <div
                   key={s.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-4 space-y-2"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-2"
                 >
-                  <div className="text-xs text-[#A89F97] font-mono">
+                  <div className="text-xs text-[#B8BDC7] font-mono">
                     {s.campaign_date} · {s.author_name}
                   </div>
-                  <div className="font-serif text-lg font-semibold text-[#F8F3EA]">{s.title}</div>
-                  <p className="text-xs text-[#D8CFC4] whitespace-pre-wrap">{s.description}</p>
+                  <div className="font-serif text-lg font-semibold text-white">{s.title}</div>
+                  <p className="text-xs text-[#E5E7EB] whitespace-pre-wrap">{s.description}</p>
                   <AttachmentList attachments={s.attachments} />
                 </div>
               ))}
@@ -1966,13 +1966,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       {activeTab === 'budget_ledger' && (
         <div className="space-y-6">
           {/* Period selector + Summary strip */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border border-[#261F27] bg-[#110F14] rounded-xl p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
             <div className="flex items-center gap-3">
-              <span className="text-xs text-[#BFB5AC]">Mali Dönem:</span>
+              <span className="text-xs text-[#D1D5DB]">Mali Dönem:</span>
               <select
                 value={selectedPeriod}
                 onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="px-3 py-1.5 text-xs rounded-lg border border-[#342931] bg-[#09080A] text-[#F3EFE8] font-mono"
+                className="px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono"
               >
                 {financePeriods.map((p) => (
                   <option key={p} value={p}>
@@ -1983,20 +1983,20 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             </div>
             <div className="flex flex-wrap gap-6 text-xs">
               <div>
-                <span className="text-[#A89F97]">Toplam Gelir: </span>
+                <span className="text-[#B8BDC7]">Toplam Gelir: </span>
                 <span className="font-mono tabular-nums font-semibold text-emerald-400">
                   {formatCurrency(totalIncome)}
                 </span>
               </div>
               <div>
-                <span className="text-[#A89F97]">Toplam Gider: </span>
+                <span className="text-[#B8BDC7]">Toplam Gider: </span>
                 <span className="font-mono tabular-nums font-semibold text-rose-400">
                   {formatCurrency(totalExpense)}
                 </span>
               </div>
               <div>
-                <span className="text-[#A89F97]">Net Bakiye: </span>
-                <span className="font-mono tabular-nums font-semibold text-[#E2C483]">
+                <span className="text-[#B8BDC7]">Net Bakiye: </span>
+                <span className="font-mono tabular-nums font-semibold text-white">
                   {formatCurrency(netBalance)}
                 </span>
               </div>
@@ -2008,11 +2008,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               {/* Gelir Ekle */}
               <form
                 onSubmit={(e) => handleAddFinance('gelir', e)}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
                 <div className="flex items-center gap-2 text-emerald-400">
                   <TrendingUp className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gelir Ekle</h3>
+                  <h3 className="font-serif text-xl font-semibold text-white">Gelir Ekle</h3>
                 </div>
                 <input
                   type="text"
@@ -2020,7 +2020,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Gelirin kaynağı"
                   value={incSource}
                   onChange={(e) => setIncSource(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <input
@@ -2031,21 +2031,21 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     placeholder="Gelir tutarı (TL)"
                     value={incAmount || ''}
                     onChange={(e) => setIncAmount(Number(e.target.value))}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] font-mono tabular-nums"
                   />
                   <input
                     type="date"
                     required
                     value={incDate}
                     onChange={(e) => setIncDate(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <select
                     value={incCouncilId}
                     onChange={(e) => setIncCouncilId(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="">İlgili Kurul (Opsiyonel)</option>
                     {councils.map((c) => (
@@ -2057,7 +2057,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   <select
                     value={incUnitId}
                     onChange={(e) => setIncUnitId(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="">İlgili Birim (Opsiyonel)</option>
                     {units.map((u) => (
@@ -2072,7 +2072,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Gelir açıklaması"
                   value={incDesc}
                   onChange={(e) => setIncDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <AttachmentUploader
                   attachments={incAttachments}
@@ -2084,7 +2084,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 />
                 <button
                   type="submit"
-                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Geliri Kaydet
                 </button>
@@ -2093,11 +2093,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               {/* Gider Ekle */}
               <form
                 onSubmit={(e) => handleAddFinance('gider', e)}
-                className="border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
               >
                 <div className="flex items-center gap-2 text-rose-400">
                   <TrendingDown className="w-4 h-4" />
-                  <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">Gider Ekle</h3>
+                  <h3 className="font-serif text-xl font-semibold text-white">Gider Ekle</h3>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <input
@@ -2106,7 +2106,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     placeholder="Giderin yapıldığı yer"
                     value={expPlace}
                     onChange={(e) => setExpPlace(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                   />
                   <input
                     type="text"
@@ -2114,7 +2114,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     placeholder="Gider kategorisi"
                     value={expCategory}
                     onChange={(e) => setExpCategory(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -2126,21 +2126,21 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     placeholder="Gider tutarı (TL)"
                     value={expAmount || ''}
                     onChange={(e) => setExpAmount(Number(e.target.value))}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] font-mono tabular-nums"
                   />
                   <input
                     type="date"
                     required
                     value={expDate}
                     onChange={(e) => setExpDate(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <select
                     value={expCouncilId}
                     onChange={(e) => setExpCouncilId(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="">İlgili Kurul (Opsiyonel)</option>
                     {councils.map((c) => (
@@ -2152,7 +2152,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   <select
                     value={expUnitId}
                     onChange={(e) => setExpUnitId(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   >
                     <option value="">İlgili Birim (Opsiyonel)</option>
                     {units.map((u) => (
@@ -2167,7 +2167,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Gider açıklaması"
                   value={expDesc}
                   onChange={(e) => setExpDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <AttachmentUploader
                   attachments={expAttachments}
@@ -2180,7 +2180,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 />
                 <button
                   type="submit"
-                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                  className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                 >
                   Gideri Kaydet
                 </button>
@@ -2190,31 +2190,31 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
           {/* Separate Income & Expense Lists */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-3">
+            <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3">
               <h4 className="font-serif text-lg font-semibold text-emerald-300">
                 Gelirler ({incomeRows.length})
               </h4>
               {incomeRows.length === 0 ? (
-                <p className="text-xs text-[#8E847C]">Bu dönem için gelir kaydı yok.</p>
+                <p className="text-xs text-[#9CA3AF]">Bu dönem için gelir kaydı yok.</p>
               ) : (
                 incomeRows.map((entry) => (
                   <div
                     key={entry.id}
-                    className="border border-[#221C22] bg-[#0B090D] rounded-lg p-3.5 space-y-1.5 text-xs"
+                    className="border border-[#C4C9D4]/20 bg-[#070609] rounded-lg p-3.5 space-y-1.5 text-xs"
                   >
                     <div className="flex justify-between gap-2">
-                      <span className="font-semibold text-[#F3EFE8]">{entry.source_or_place}</span>
+                      <span className="font-semibold text-white">{entry.source_or_place}</span>
                       <span className="font-mono tabular-nums text-emerald-400 font-semibold">
                         +{formatCurrency(entry.amount)}
                       </span>
                     </div>
-                    <div className="text-[#8E847C]">
+                    <div className="text-[#9CA3AF]">
                       {entry.entry_date} · {entry.related_unit_name || entry.related_council_name || 'Genel'}
                     </div>
-                    {entry.description && <p className="text-[#BFB5AC]">{entry.description}</p>}
+                    {entry.description && <p className="text-[#D1D5DB]">{entry.description}</p>}
                     <AttachmentList attachments={entry.attachments} />
                     {entry.revisions.length > 0 && (
-                      <div className="pt-1.5 text-[11px] text-[#C8A45D]">
+                      <div className="pt-1.5 text-[11px] text-[#E5E7EB]">
                         Revizyon Geçmişi: Eski {formatCurrency(entry.revisions[0].previous_amount)} (
                         {entry.revisions[0].editor_name})
                       </div>
@@ -2230,7 +2230,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                           setEditDesc(entry.description);
                           setEditReason('');
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-[#A89F97] hover:text-[#E2C483] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-[#B8BDC7] hover:text-white cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3" />
                         <span>Düzenle (Denetim İzli)</span>
@@ -2241,33 +2241,33 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-3">
+            <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3">
               <h4 className="font-serif text-lg font-semibold text-rose-300">
                 Giderler ({expenseRows.length})
               </h4>
               {expenseRows.length === 0 ? (
-                <p className="text-xs text-[#8E847C]">Bu dönem için gider kaydı yok.</p>
+                <p className="text-xs text-[#9CA3AF]">Bu dönem için gider kaydı yok.</p>
               ) : (
                 expenseRows.map((entry) => (
                   <div
                     key={entry.id}
-                    className="border border-[#221C22] bg-[#0B090D] rounded-lg p-3.5 space-y-1.5 text-xs"
+                    className="border border-[#C4C9D4]/20 bg-[#070609] rounded-lg p-3.5 space-y-1.5 text-xs"
                   >
                     <div className="flex justify-between gap-2">
-                      <span className="font-semibold text-[#F3EFE8]">
+                      <span className="font-semibold text-white">
                         {entry.source_or_place} ({entry.category})
                       </span>
                       <span className="font-mono tabular-nums text-rose-400 font-semibold">
                         -{formatCurrency(entry.amount)}
                       </span>
                     </div>
-                    <div className="text-[#8E847C]">
+                    <div className="text-[#9CA3AF]">
                       {entry.entry_date} · {entry.related_unit_name || entry.related_council_name || 'Genel'}
                     </div>
-                    {entry.description && <p className="text-[#BFB5AC]">{entry.description}</p>}
+                    {entry.description && <p className="text-[#D1D5DB]">{entry.description}</p>}
                     <AttachmentList attachments={entry.attachments} />
                     {entry.revisions.length > 0 && (
-                      <div className="pt-1.5 text-[11px] text-[#C8A45D]">
+                      <div className="pt-1.5 text-[11px] text-[#E5E7EB]">
                         Revizyon Geçmişi: Eski {formatCurrency(entry.revisions[0].previous_amount)} (
                         {entry.revisions[0].editor_name})
                       </div>
@@ -2283,7 +2283,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                           setEditDesc(entry.description);
                           setEditReason('');
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-[#A89F97] hover:text-[#E2C483] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-[#B8BDC7] hover:text-white cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3" />
                         <span>Düzenle (Denetim İzli)</span>
@@ -2303,12 +2303,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               <form
                 onSubmit={handleSaveFinanceRevision}
                 onClick={(e) => e.stopPropagation()}
-                className="max-w-md w-full bg-[#110F14] border border-[#C8A45D]/40 rounded-xl p-6 space-y-3"
+                className="max-w-md w-full bg-[#0E0C12] border border-[#C4C9D4]/35 rounded-xl p-6 space-y-3 shadow-2xl"
               >
-                <h4 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+                <h4 className="font-serif text-xl font-semibold text-white">
                   Mali Kayıt Revizyonu #{editingEntry.id}
                 </h4>
-                <p className="text-xs text-[#A89F97]">
+                <p className="text-xs text-[#B8BDC7]">
                   Önceki değerler değiştirilemez denetim geçmişinde korunacaktır.
                 </p>
                 <input
@@ -2316,13 +2316,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   required
                   value={editSource}
                   onChange={(e) => setEditSource(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
                 <input
                   type="text"
                   value={editCategory}
                   onChange={(e) => setEditCategory(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
                 <input
                   type="number"
@@ -2330,13 +2330,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   required
                   value={editAmount}
                   onChange={(e) => setEditAmount(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8] font-mono tabular-nums"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                 />
                 <textarea
                   rows={2}
                   value={editDesc}
                   onChange={(e) => setEditDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                 />
                 <input
                   type="text"
@@ -2344,19 +2344,19 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   placeholder="Değişiklik nedeni"
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                 />
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setEditingEntry(null)}
-                    className="px-4 py-2 text-xs rounded-lg border border-[#342931] text-[#BFB5AC]"
+                    className="px-4 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] text-white hover:border-white cursor-pointer"
                   >
                     İptal
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA]"
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
                   >
                     Revizyonu Kaydet
                   </button>
@@ -2373,9 +2373,9 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           {canEdit && (
             <form
               onSubmit={handleCreateIntelReport}
-              className="lg:col-span-5 border border-[#2A2229] bg-[#110F14] rounded-xl p-5 space-y-3.5"
+              className="lg:col-span-5 border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3.5"
             >
-              <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+              <h3 className="font-serif text-xl font-semibold text-white">
                 İstihbarat Raporu Ekle
               </h3>
               <input
@@ -2384,14 +2384,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 placeholder="Rapor başlığı"
                 value={intelTitle}
                 onChange={(e) => setIntelTitle(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
               />
               <input
                 type="date"
                 required
                 value={intelDate}
                 onChange={(e) => setIntelDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
               />
               <textarea
                 rows={4}
@@ -2399,25 +2399,25 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 placeholder="Rapor metni..."
                 value={intelBody}
                 onChange={(e) => setIntelBody(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
               />
               {panelType !== 'crisis' && (
                 <div className="space-y-2 pt-1 text-xs">
-                  <label className="flex items-center gap-2 text-[#E8DFD3] cursor-pointer">
+                  <label className="flex items-center gap-2 text-[#E5E7EB] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={sendToCrisis}
                       onChange={(e) => setSendToCrisis(e.target.checked)}
-                      className="accent-[#7C1D30]"
+                      className="accent-white"
                     />
                     <span>Raporu Güvenlik ve Kriz Yönetim Birimine Gönder</span>
                   </label>
-                  <label className="flex items-center gap-2 text-[#E8DFD3] cursor-pointer">
+                  <label className="flex items-center gap-2 text-[#E5E7EB] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={sendToChair}
                       onChange={(e) => setSendToChair(e.target.checked)}
-                      className="accent-[#7C1D30]"
+                      className="accent-white"
                     />
                     <span>Kurul Başkanına Özel Bildirim İlet</span>
                   </label>
@@ -2433,7 +2433,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               />
               <button
                 type="submit"
-                className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+                className="w-full py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
               >
                 Raporu Kaydet
               </button>
@@ -2441,26 +2441,26 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           )}
 
           <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
-            <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+            <h3 className="font-serif text-xl font-semibold text-white">
               Birim Rapor Arşivi ({intelReports.length})
             </h3>
             {intelReports.length === 0 ? (
-              <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+              <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                 Kayıtlı rapor bulunmamaktadır.
               </div>
             ) : (
               intelReports.map((ir) => (
                 <div
                   key={ir.id}
-                  className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-2"
                 >
-                  <div className="text-xs text-[#A89F97]">
-                    <span className="font-mono text-[#C8A45D]">{ir.report_date}</span> ·{' '}
+                  <div className="text-xs text-[#B8BDC7]">
+                    <span className="font-mono text-[#D1D5DB]">{ir.report_date}</span> ·{' '}
                     {ir.author_name}
                     {ir.sent_to_crisis_unit ? ' · Kriz Birimine İletildi' : ''}
                   </div>
-                  <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{ir.title}</h4>
-                  <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap">{ir.body_text}</p>
+                  <h4 className="font-serif text-lg font-semibold text-white">{ir.title}</h4>
+                  <p className="text-sm text-[#E5E7EB] whitespace-pre-wrap">{ir.body_text}</p>
                   <AttachmentList attachments={ir.attachments} />
                 </div>
               ))
@@ -2472,25 +2472,25 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       {/* TAB: CRISIS INBOX */}
       {activeTab === 'crisis_inbox' && (
         <div className="space-y-4">
-          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+          <h3 className="font-serif text-xl font-semibold text-white">
             Gelen İstihbarat Raporları ({crisisInbox.length})
           </h3>
           {crisisInbox.length === 0 ? (
-            <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+            <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
               İç veya Dış İstihbarat birimlerinden iletilmiş rapor bulunmamaktadır.
             </div>
           ) : (
             crisisInbox.map((ir) => (
               <div
                 key={ir.id}
-                className="border border-[#261F27] bg-[#110F14] rounded-xl p-5 space-y-2"
+                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-2"
               >
-                <div className="text-xs text-[#C8A45D]">
+                <div className="text-xs text-[#D1D5DB]">
                   {ir.source_unit_name} · <span className="font-mono">{ir.report_date}</span> ·{' '}
                   {ir.author_name}
                 </div>
-                <h4 className="font-serif text-lg font-semibold text-[#F8F3EA]">{ir.title}</h4>
-                <p className="text-sm text-[#D8CFC4] whitespace-pre-wrap">{ir.body_text}</p>
+                <h4 className="font-serif text-lg font-semibold text-white">{ir.title}</h4>
+                <p className="text-sm text-[#E5E7EB] whitespace-pre-wrap">{ir.body_text}</p>
                 <AttachmentList attachments={ir.attachments} />
               </div>
             ))
@@ -2502,15 +2502,15 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       {activeTab === 'emergency_publish' && (
         <form
           onSubmit={handlePublishEmergency}
-          className="border border-rose-500/40 bg-[#180C10] rounded-xl p-6 space-y-4 max-w-2xl"
+          className="border border-rose-500/45 bg-[#1B0B10] rounded-xl p-6 space-y-4 max-w-2xl"
         >
           <div className="flex items-center gap-2 text-rose-300">
             <ShieldAlert className="w-5 h-5" />
-            <h3 className="font-serif text-2xl font-semibold text-[#FFF4F4]">
+            <h3 className="font-serif text-2xl font-semibold text-white">
               Acil Durum Bildirisi Gönder
             </h3>
           </div>
-          <p className="text-xs text-rose-200/80">
+          <p className="text-xs text-rose-200/85">
             Bu bildiri yayınlandığı anda sistemdeki tüm kullanıcıların ekranında doğrudan görüntülenir
             ve siz sona erdirene kadar aktif kalır.
           </p>
@@ -2520,7 +2520,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             placeholder="Bildiri başlığı"
             value={emTitle}
             onChange={(e) => setEmTitle(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#09080A] text-[#F3EFE8]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
           />
           <textarea
             rows={4}
@@ -2528,7 +2528,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             placeholder="Acil durum bildirisi metni..."
             value={emBody}
             onChange={(e) => setEmBody(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#09080A] text-[#F3EFE8]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-rose-500/40 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
           />
           <AttachmentUploader
             attachments={emAttachments}
@@ -2561,13 +2561,13 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       {activeTab === 'chair_note' && (
         <form
           onSubmit={handleSendChairNote}
-          className="border border-[#2A2229] bg-[#110F14] rounded-xl p-6 space-y-4 max-w-2xl"
+          className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-6 space-y-4 max-w-2xl"
         >
-          <h3 className="font-serif text-xl font-semibold text-[#F8F3EA]">
+          <h3 className="font-serif text-xl font-semibold text-white">
             Kurul Başkanına Yazı ve Fotoğraf Gönder
           </h3>
-          <p className="text-xs text-[#A89F97]">
-            Alıcı Kurul: <span className="text-[#E2C483]">{unit.council_name}</span>
+          <p className="text-xs text-[#B8BDC7]">
+            Alıcı Kurul: <span className="text-white font-medium">{unit.council_name}</span>
           </p>
           <input
             type="text"
@@ -2575,7 +2575,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             placeholder="Yazı başlığı"
             value={chairMsgTitle}
             onChange={(e) => setChairMsgTitle(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
           />
           <textarea
             rows={4}
@@ -2583,7 +2583,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             placeholder="Mesajınız..."
             value={chairMsgBody}
             onChange={(e) => setChairMsgBody(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2A2229] bg-[#09080A] text-[#F3EFE8]"
+            className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
           />
           <AttachmentUploader
             attachments={chairMsgAttachments}
@@ -2595,7 +2595,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
             <span>Kurul Başkanına Gönder</span>

@@ -94,18 +94,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const activeError = localError || authNotice;
 
   return (
-    <div className="min-h-screen bg-[#09080A] text-[#F3EFE8] flex items-center justify-center p-6 relative overflow-hidden">
+    <div className="min-h-screen bg-[#680571] text-white flex items-center justify-center p-6 relative overflow-hidden">
       <div
-        className="pointer-events-none absolute inset-0 opacity-40"
+        className="pointer-events-none absolute inset-0 opacity-60"
         style={{
           background:
-            'radial-gradient(circle at 50% 20%, rgba(124, 29, 48, 0.24), transparent 55%), radial-gradient(circle at 80% 85%, rgba(200, 164, 93, 0.12), transparent 45%)',
+            'radial-gradient(circle at 50% 15%, rgba(255, 255, 255, 0.08), transparent 55%), radial-gradient(circle at 85% 85%, rgba(12, 8, 18, 0.5), transparent 50%)',
         }}
       />
 
-      <div className="relative z-10 w-full max-w-md border border-[#2D232A] bg-[#110F14] rounded-xl p-8 shadow-2xl">
+      <div className="relative z-10 w-full max-w-md border border-[#C4C9D4]/30 bg-[#0E0C12] rounded-xl p-8 shadow-2xl">
         <div className="flex flex-col items-center text-center mb-8">
-          <div className="w-24 h-24 rounded-xl overflow-hidden border border-[#C8A45D]/40 bg-[#09080A] mb-5 shadow-lg">
+          <div className="w-24 h-24 rounded-xl overflow-hidden border border-[#C4C9D4]/50 bg-[#070609] mb-5 shadow-lg">
             <img
               src="/assets/aistudio/WhatsApp_Image_2026-12-11_at_8.21.11_PM_81aeca6a.jpeg"
               alt="The Witches Community"
@@ -113,47 +113,47 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               className="w-full h-full object-cover"
             />
           </div>
-          <h1 className="font-serif text-2xl font-semibold tracking-wide text-[#F8F3EA]">
+          <h1 className="font-serif text-2xl font-semibold tracking-wide text-white">
             THE WITCHES COMMUNITY
           </h1>
-          <p className="text-xs tracking-[0.2em] text-[#C8A45D] mt-1">
+          <p className="text-xs tracking-[0.2em] text-[#D1D5DB] mt-1">
             KURUMSAL YÖNETİM VE YETKİLİ PORTALI
           </p>
         </div>
 
-        <div className="h-px bg-gradient-to-r from-transparent via-[#C8A45D]/40 to-transparent mb-6" />
+        <div className="h-px bg-gradient-to-r from-transparent via-[#C4C9D4]/45 to-transparent mb-6" />
 
         {checkingAuth ? (
-          <div className="py-10 text-center text-sm text-[#A89F97]">
+          <div className="py-10 text-center text-sm text-[#D1D5DB]">
             Kalıcı oturum durumu kontrol ediliyor...
           </div>
         ) : bootstrapFbUser ? (
           <form onSubmit={handleBootstrap} className="space-y-4">
-            <div className="p-3.5 rounded-lg border border-[#C8A45D]/30 bg-[#17131A] text-xs text-[#E8DFD3] leading-relaxed">
-              <div className="flex items-center gap-2 font-semibold text-[#E2C483] mb-1">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
+            <div className="p-3.5 rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-xs text-[#E5E7EB] leading-relaxed">
+              <div className="flex items-center gap-2 font-semibold text-white mb-1">
+                <ShieldCheck className="w-4 h-4 shrink-0 text-[#D1D5DB]" />
                 <span>İlk Kalıcı Yönetici Kurulumu</span>
               </div>
               Google hesabınız doğrulandı (
-              <span className="text-[#F8F3EA] font-medium">{bootstrapFbUser.email}</span>).{' '}
-              <span className="text-[#F8F3EA] font-medium">Cadıların Kraliçesi</span> ana yönetici
+              <span className="text-white font-medium">{bootstrapFbUser.email}</span>).{' '}
+              <span className="text-white font-medium">Cadıların Kraliçesi</span> ana yönetici
               profilini oluşturun. Tüm kayıtlar ve yüklenen dosyalar kalıcı olarak buluta kaydedilecektir.
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">Ad Soyad</label>
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1.5">Ad Soyad</label>
               <input
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Örn: Cadıların Kraliçesi"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
+                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white focus:outline-none focus:border-white"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#BFB5AC] mb-1.5">
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1.5">
                 Kullanıcı Adı
               </label>
               <input
@@ -162,12 +162,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Örn: kralice"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#2D232A] bg-[#09080A] text-[#F3EFE8] focus:outline-none focus:border-[#C8A45D]"
+                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white focus:outline-none focus:border-white"
               />
             </div>
 
             {activeError && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed">
+              <div className="p-3 rounded-lg border border-rose-400/50 bg-[#1B0B10] text-xs text-rose-200 leading-relaxed">
                 {activeError}
               </div>
             )}
@@ -175,27 +175,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/40 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer disabled:opacity-60"
             >
               {submitting ? 'Kurulum Tamamlanıyor...' : 'Yönetici Hesabını Oluştur ve Gir'}
             </button>
           </form>
         ) : (
           <div className="space-y-4">
-            <div className="p-3.5 rounded-lg border border-[#2D232A] bg-[#16121A] text-xs text-[#D6CEC5] leading-relaxed">
-              <div className="flex items-center gap-2 font-semibold text-[#E2C483] mb-1">
-                <Sparkles className="w-4 h-4 shrink-0" />
+            <div className="p-3.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] text-xs text-[#D1D5DB] leading-relaxed">
+              <div className="flex items-center gap-2 font-semibold text-white mb-1">
+                <Sparkles className="w-4 h-4 shrink-0 text-[#D1D5DB]" />
                 <span>Kalıcı Bulut Yetkili Girişi</span>
               </div>
               Tüm kullanıcılar, kurul kayıtları, dosyalar ve arşivler kalıcı veritabanında korunur. Site güncellemelerinde hiçbir kayıt silinmez; aynı hesapla dilediğiniz cihazdan giriş yapabilirsiniz.
             </div>
 
             {activeError && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed space-y-2">
+              <div className="p-3 rounded-lg border border-rose-400/50 bg-[#1B0B10] text-xs text-rose-200 leading-relaxed space-y-2">
                 <div>{activeError}</div>
                 {unauthorizedHost && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-rose-500/25">
-                    <span className="font-mono text-[11px] text-[#E2C483] truncate">
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-rose-400/30">
+                    <span className="font-mono text-[11px] text-white truncate">
                       {unauthorizedHost}
                     </span>
                     <button
@@ -209,7 +209,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           // clipboard fallback ignored
                         }
                       }}
-                      className="px-2.5 py-1 rounded border border-[#C8A45D]/40 bg-[#1B1216] text-[11px] text-[#F8F3EA] hover:bg-[#2A1820] shrink-0 cursor-pointer"
+                      className="px-2.5 py-1 rounded border border-[#C4C9D4]/40 bg-[#070609] text-[11px] text-white hover:border-white shrink-0 cursor-pointer"
                     >
                       {copiedHost ? 'Kopyalandı' : 'Alan Adını Kopyala'}
                     </button>
@@ -222,13 +222,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               type="button"
               onClick={handleGoogleLogin}
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2.5 py-3 px-4 text-sm font-semibold rounded-lg bg-[#7C1D30] hover:bg-[#93243A] text-[#F8F3EA] border border-[#C8A45D]/50 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-2.5 py-3 px-4 text-sm font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white transition-colors cursor-pointer disabled:opacity-60"
             >
               <LogIn className="w-4 h-4" />
               <span>{submitting ? 'Google Doğrulanıyor...' : 'Google Hesabı ile Giriş Yap'}</span>
             </button>
 
-            <p className="text-[11px] text-center text-[#8E847C] leading-relaxed">
+            <p className="text-[11px] text-center text-[#B8BDC7] leading-relaxed">
               Ana yönetici hesabı ({BOOTSTRAPPED_OWNER_EMAIL}) veya Yönetici Panelinden davet edilen yetkili Google hesapları giriş yapabilir.
             </p>
           </div>

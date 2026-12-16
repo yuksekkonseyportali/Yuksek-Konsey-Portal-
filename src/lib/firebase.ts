@@ -104,16 +104,16 @@ export class PortalErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return React.createElement(
         'div',
-        { className: 'min-h-screen bg-[#09080A] text-[#F3EFE8] flex items-center justify-center p-6' },
+        { className: 'min-h-screen bg-[#680571] text-white flex items-center justify-center p-6' },
         React.createElement(
           'div',
           {
             className:
-              'max-w-md w-full border border-rose-500/40 bg-[#110F14] rounded-xl p-6 space-y-3 text-center',
+              'max-w-md w-full border border-rose-400/50 bg-[#0E0C12] rounded-xl p-6 space-y-3 text-center',
           },
           React.createElement(
             'h2',
-            { className: 'font-serif text-xl font-semibold text-[#F8F3EA]' },
+            { className: 'font-serif text-xl font-semibold text-white' },
             'Portal Oturum Hatası'
           ),
           React.createElement(
@@ -127,7 +127,7 @@ export class PortalErrorBoundary extends React.Component<
               type: 'button',
               onClick: () => window.location.reload(),
               className:
-                'px-4 py-2 text-xs font-semibold rounded-lg bg-[#7C1D30] text-[#F8F3EA] border border-[#C8A45D]/40 cursor-pointer',
+                'px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer',
             },
             'Sayfayı Yenile'
           )

@@ -29,10 +29,10 @@ export const CouncilOverview: React.FC<CouncilOverviewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="border border-[#2A2229] bg-[#110F14] rounded-xl p-6">
-        <div className="text-xs text-[#C8A45D] mb-1">{council.chair_role_title}</div>
-        <h2 className="font-serif text-3xl font-semibold text-[#F8F3EA]">{council.name}</h2>
-        <p className="text-sm text-[#A89F97] mt-1">{council.description}</p>
+      <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-6">
+        <div className="text-xs text-[#D1D5DB] mb-1">{council.chair_role_title}</div>
+        <h2 className="font-serif text-3xl font-semibold text-white">{council.name}</h2>
+        <p className="text-sm text-[#B8BDC7] mt-1">{council.description}</p>
 
         <div className="mt-5 flex flex-wrap gap-2">
           {councilUnits.map((u) => (
@@ -42,8 +42,8 @@ export const CouncilOverview: React.FC<CouncilOverviewProps> = ({
               onClick={() => setSelectedUnitId(u.id)}
               className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
                 activeUnit?.id === u.id
-                  ? 'bg-[#7C1D30] border-[#C8A45D]/50 text-[#F8F3EA]'
-                  : 'bg-[#09080A] border-[#261F27] text-[#BFB5AC] hover:border-[#C8A45D]/40'
+                  ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                  : 'bg-[#070609] border-[#C4C9D4]/25 text-[#D1D5DB] hover:border-white/60 hover:text-white'
               }`}
             >
               {u.name}
@@ -62,7 +62,7 @@ export const CouncilOverview: React.FC<CouncilOverviewProps> = ({
           onDataChanged={onDataChanged}
         />
       ) : (
-        <div className="border border-[#261F27] bg-[#110F14] rounded-xl p-8 text-center text-sm text-[#8E847C]">
+        <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
           Bu kurula bağlı birim bulunmamaktadır.
         </div>
       )}
