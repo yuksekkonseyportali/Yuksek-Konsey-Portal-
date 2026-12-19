@@ -536,7 +536,9 @@ service cloud.firestore {
           'customer_info', 'listed_price', 'amount_received', 'sale_date',
           'appointment_date', 'description', 'product_type', 'ship_due_date',
           'shipping_status', 'is_shipped', 'shipped_at', 'tracking_number',
-          'author_uid', 'author_name', 'attachment_ids', 'created_at'
+          'author_uid', 'author_name', 'attachment_ids',
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
+          'created_at'
         ]) &&
         data.id == docId &&
         isValidId(data.council_id) &&
@@ -562,6 +564,10 @@ service cloud.firestore {
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
         (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        (!('is_archived' in data) || isFlag(data.is_archived)) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isOptStr(data, 'archive_reason', 500) &&
         data.created_at is timestamp;
     }
 
@@ -1311,7 +1317,13 @@ service cloud.firestore {
         canEditUnit(existing().unit_id) &&
         incoming().author_uid == existing().author_uid &&
         incoming().created_at == existing().created_at &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']);
+        (!('is_archived' in existing()) || existing().is_archived == 0) && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+            incoming().is_archived == 1 &&
+            isStr(incoming().archived_by_name, 1, 120) &&
+            isStr(incoming().archived_at, 4, 40))
+        );
       allow delete: if false;
     }
 

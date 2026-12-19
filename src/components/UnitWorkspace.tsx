@@ -10,6 +10,7 @@ import {
   Plus,
   Send,
   ShieldAlert,
+  Trash2,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import {
   replyAuditReport,
   reviseFinancialEntry,
   sendCorrespondence,
+  softDeleteSale,
   updateMarketingGoal,
   updateSaleShipping,
 } from '../lib/portalStore';
@@ -114,6 +116,9 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
   // Sales & Inventory state
   const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [saleViewFilter, setSaleViewFilter] = useState<'active' | 'archived'>('active');
+  const [saleToDelete, setSaleToDelete] = useState<SaleRecord | null>(null);
+  const [deleteSaleReason, setDeleteSaleReason] = useState('');
   const [downloadingSaleKey, setDownloadingSaleKey] = useState<string | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [invHistory, setInvHistory] = useState<InventoryHistoryEntry[]>([]);
@@ -438,15 +443,37 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   };
 
   const handleDownloadAllSalesZip = async () => {
-    if (sales.length === 0) return;
+    const activeSalesList = sales.filter((s) => Number(s.is_archived || 0) === 0);
+    if (activeSalesList.length === 0) return;
     setNotice(null);
     setDownloadingSaleKey('all-sales-zip');
     try {
-      await exportSalesZip(currentUser, sales, unit.name);
+      await exportSalesZip(currentUser, activeSalesList, unit.name);
       setNotice({
         type: 'ok',
-        text: `${sales.length} satış kaydı ayrı PDF belgeleri olarak ZIP arşivinde indirildi.`,
+        text: `${activeSalesList.length} aktif satış kaydı ayrı PDF belgeleri olarak ZIP arşivinde indirildi.`,
       });
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDownloadingSaleKey(null);
+    }
+  };
+
+  const handleConfirmDeleteSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!saleToDelete) return;
+    setNotice(null);
+    setDownloadingSaleKey(`del-${saleToDelete.id}`);
+    try {
+      const { restoredStock } = await softDeleteSale(currentUser, saleToDelete, deleteSaleReason);
+      const itemName = saleToDelete.item_name;
+      setSaleToDelete(null);
+      setDeleteSaleReason('');
+      await loadAll();
+      showSuccess(
+        `"${itemName}" satış kaydı silindi ve Sistem Hareketlerine kaydedildi.${restoredStock ? ' Bağlı ürün stoğu otomatik iade edildi.' : ''}`
+      );
     } catch (err) {
       showError(err);
     } finally {
@@ -739,10 +766,11 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const totalExpense = expenseRows.reduce((acc, e) => acc + Number(e.amount || 0), 0);
   const netBalance = totalIncome - totalExpense;
 
-  // Store upcoming shipping alert
+  // Store upcoming shipping alert (only active sales)
   const dueShipments = useMemo(() => {
     if (panelType !== 'store') return [];
     return sales.filter((s) => {
+      if (Number(s.is_archived || 0) === 1) return false;
       if (s.product_type !== 'fiziki' || s.is_shipped || !s.ship_due_date) return false;
       const diff =
         (new Date(s.ship_due_date).getTime() - new Date(todayStr).getTime()) / (1000 * 3600 * 24);
@@ -750,11 +778,19 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     });
   }, [panelType, sales, todayStr]);
 
-  // Academy monthly stats
+  // Academy monthly stats (exclude deleted sales)
+  const activeSales = useMemo(
+    () => sales.filter((s) => Number(s.is_archived || 0) === 0),
+    [sales]
+  );
+  const archivedSales = useMemo(
+    () => sales.filter((s) => Number(s.is_archived || 0) === 1),
+    [sales]
+  );
   const academyMonthlyDevs = developments.filter((d) =>
     d.event_date.startsWith(currentMonth)
   ).length;
-  const academyMonthlySales = sales.filter((s) => s.sale_date.startsWith(currentMonth));
+  const academyMonthlySales = activeSales.filter((s) => s.sale_date.startsWith(currentMonth));
   const academyMonthlyRev = academyMonthlySales.reduce(
     (acc, s) => acc + Number(s.amount_received || 0),
     0
@@ -1224,45 +1260,83 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-serif text-xl font-semibold text-white">
-                  Satış Kayıtları ({sales.length})
+                  Satış Kayıtları ({activeSales.length})
                 </h3>
                 <span className="font-mono tabular-nums text-xs text-[#EAECEF]">
-                  Toplam: {formatCurrency(sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
+                  Aktif Toplam: {formatCurrency(activeSales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
                 </span>
               </div>
-              {sales.length > 0 && (
-                <button
-                  type="button"
-                  disabled={downloadingSaleKey !== null}
-                  onClick={() => handleDownloadAllSalesZip()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] hover:border-white hover:bg-[#17131E] text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>
-                    {downloadingSaleKey === 'all-sales-zip'
-                      ? 'Hazırlanıyor...'
-                      : 'Tümünü Ayrı Belge İndir (ZIP)'}
-                  </span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-[#C4C9D4]/25 bg-[#070609] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSaleViewFilter('active')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      saleViewFilter === 'active'
+                        ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                        : 'text-[#D1D5DB] hover:text-white'
+                    }`}
+                  >
+                    Aktif ({activeSales.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaleViewFilter('archived')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      saleViewFilter === 'archived'
+                        ? 'bg-rose-900/80 text-rose-100 font-semibold'
+                        : 'text-[#D1D5DB] hover:text-white'
+                    }`}
+                  >
+                    Silinenler ({archivedSales.length})
+                  </button>
+                </div>
+                {activeSales.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={downloadingSaleKey !== null}
+                    onClick={() => handleDownloadAllSalesZip()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] hover:border-white hover:bg-[#17131E] text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>
+                      {downloadingSaleKey === 'all-sales-zip'
+                        ? 'Hazırlanıyor...'
+                        : 'Tümünü Ayrı Belge İndir (ZIP)'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {sales.length === 0 ? (
+            {(saleViewFilter === 'active' ? activeSales : archivedSales).length === 0 ? (
               <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
-                Henüz satış kaydı bulunmamaktadır.
+                {saleViewFilter === 'active'
+                  ? 'Henüz aktif satış kaydı bulunmamaktadır.'
+                  : 'Silinen satış kaydı bulunmamaktadır.'}
               </div>
             ) : (
-              sales.map((s) => (
+              (saleViewFilter === 'active' ? activeSales : archivedSales).map((s) => {
+                const isDeleted = Number(s.is_archived || 0) === 1;
+                return (
                 <div
                   key={s.id}
-                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-2.5"
+                  className={`border rounded-xl p-5 space-y-2.5 ${
+                    isDeleted
+                      ? 'border-rose-500/40 bg-rose-950/20'
+                      : 'border-[#C4C9D4]/25 bg-[#0E0C12]'
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-serif text-lg font-semibold text-white">
                       {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
                     </h4>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="font-mono tabular-nums text-sm font-semibold text-[#EAECEF]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-mono tabular-nums text-sm font-semibold ${
+                          isDeleted ? 'text-rose-200 line-through' : 'text-[#EAECEF]'
+                        }`}
+                      >
                         {formatCurrency(s.amount_received)}
                       </span>
                       <button
@@ -1278,8 +1352,32 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                             : 'Belge İndir (PDF)'}
                         </span>
                       </button>
+                      {canEdit && !isDeleted && (
+                        <button
+                          type="button"
+                          disabled={downloadingSaleKey !== null}
+                          onClick={() => {
+                            setSaleToDelete(s);
+                            setDeleteSaleReason('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-rose-500/45 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Satışı Sil</span>
+                        </button>
+                      )}
                     </div>
                   </div>
+                  {isDeleted && (
+                    <div className="text-[11px] text-rose-200 bg-rose-950/40 border border-rose-500/40 rounded-lg px-3 py-2">
+                      <span className="font-semibold">Silindi (Sistem Hareketlerinde Kayıtlı):</span>{' '}
+                      {s.archived_by_name || 'Yetkili'} ·{' '}
+                      <span className="font-mono">
+                        {s.archived_at ? s.archived_at.slice(0, 16).replace('T', ' ') : '-'}
+                      </span>
+                      {s.archive_reason ? ` · Sebep: ${s.archive_reason}` : ''}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#B8BDC7]">
                     <span className="font-mono tabular-nums">{s.sale_date}</span>
                     <span aria-hidden="true">·</span>
@@ -1317,7 +1415,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                           </span>
                         )}
                       </div>
-                      {canEdit && (
+                      {canEdit && !isDeleted && (
                         <div className="flex flex-wrap items-center gap-2">
                           <select
                             value={s.shipping_status || 'Yeni sipariş'}
@@ -1357,7 +1455,72 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
                   <AttachmentList attachments={s.attachments} />
                 </div>
-              ))
+                );
+              })
+            )}
+
+            {/* Soft-delete Sale Confirmation Modal */}
+            {saleToDelete && (
+              <div
+                className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                onClick={() => setSaleToDelete(null)}
+              >
+                <form
+                  onSubmit={handleConfirmDeleteSale}
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-w-md w-full bg-[#0E0C12] border border-rose-500/40 rounded-xl p-6 space-y-4 shadow-2xl"
+                >
+                  <div className="space-y-1">
+                    <h4 className="font-serif text-xl font-semibold text-white">
+                      Satış Kaydını Sil
+                    </h4>
+                    <p className="text-xs text-[#D1D5DB]">
+                      <span className="text-white font-semibold">{saleToDelete.item_name}</span> ({saleToDelete.quantity} adet · {formatCurrency(saleToDelete.amount_received)} · Müşteri: {saleToDelete.customer_name || '-'})
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-950/30 p-3 text-[11px] text-amber-100 leading-relaxed">
+                    Bu satış aktif satış toplamından çıkarılır; silindiği bilgisi{' '}
+                    <span className="font-semibold">Sistem Hareketleri</span> bölümünde ve arşivde
+                    kalıcı olarak görünür.
+                    {saleToDelete.inventory_id &&
+                      ' Bağlı ürün stoğu otomatik olarak geri iade edilecektir.'}
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#D1D5DB] mb-1">
+                      Silme Nedeni (Opsiyonel)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={deleteSaleReason}
+                      onChange={(e) => setDeleteSaleReason(e.target.value)}
+                      placeholder="Örn: Yanlışlıkla mükerrer girildi..."
+                      maxLength={400}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSaleToDelete(null)}
+                      className="px-4 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] text-white hover:border-white cursor-pointer"
+                    >
+                      Vazgeç
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={downloadingSaleKey !== null}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-rose-700 hover:bg-rose-600 text-white cursor-pointer disabled:opacity-60"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>
+                        {downloadingSaleKey === `del-${saleToDelete.id}`
+                          ? 'Siliniyor...'
+                          : 'Evet, Satışı Sil'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
           </div>
         </div>

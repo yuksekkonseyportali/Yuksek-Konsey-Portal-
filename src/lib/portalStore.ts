@@ -1318,7 +1318,7 @@ export async function fetchDashboard(user: PortalUser): Promise<DashboardPayload
       ? devList.filter((d) => d.event_date.startsWith(currentMonth)).length
       : 0;
     const monthlySales = user.unit_id
-      ? saleList.filter((s) => s.sale_date.startsWith(currentMonth))
+      ? saleList.filter((s) => Number(s.is_archived || 0) === 0 && s.sale_date.startsWith(currentMonth))
       : [];
 
     return {
@@ -1711,6 +1711,7 @@ export async function createSale(
       author_uid: user.uid,
       author_name: user.full_name,
       attachment_ids: data.attachment_ids,
+      is_archived: 0,
       created_at: serverTimestamp(),
     });
     await batch.commit();
@@ -1749,6 +1750,72 @@ export async function updateSaleShipping(
       relatedEntityType: 'sale',
       relatedEntityId: sale.id,
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
+  }
+}
+
+export async function softDeleteSale(
+  user: PortalUser,
+  sale: SaleRecord,
+  reason: string
+): Promise<{ restoredStock: boolean }> {
+  const cleanReason = reason.trim() || 'Yanlış veya fazla girilen satış kaydı';
+  const archivedAt = new Date().toISOString();
+  let restoredStock = false;
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'sales', sale.id), {
+      is_archived: 1,
+      archived_by_name: user.full_name,
+      archived_at: archivedAt,
+      archive_reason: cleanReason,
+    });
+
+    if (sale.inventory_id) {
+      const invSnap = await getDoc(doc(db, 'inventory_items', sale.inventory_id));
+      if (invSnap.exists()) {
+        const invData = invSnap.data();
+        const prevQty = Number(invData.stock_quantity || 0);
+        const returnQty = Math.max(1, Number(sale.quantity || 1));
+        const nextQty = prevQty + returnQty;
+        batch.update(doc(db, 'inventory_items', sale.inventory_id), {
+          stock_quantity: nextQty,
+        });
+        const histId = generateDocId('invh');
+        batch.set(doc(db, 'inventory_history', histId), {
+          id: histId,
+          council_id: sale.council_id,
+          unit_id: sale.unit_id,
+          inventory_id: sale.inventory_id,
+          product_name: String(invData.product_name || sale.item_name),
+          change_amount: returnQty,
+          previous_qty: prevQty,
+          new_qty: nextQty,
+          reason: `Satış silindi / iade (${sale.customer_name || 'Müşteri'}): ${cleanReason}`,
+          actor_uid: user.uid,
+          actor_name: user.full_name,
+          created_at: serverTimestamp(),
+        });
+        restoredStock = true;
+      }
+    }
+
+    await batch.commit();
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Satış Kaydı Silindi',
+      description: `${user.full_name}, ${sale.unit_name || '-'} birimindeki "${sale.item_name}" (${sale.quantity || 1} adet · ${formatCurrency(sale.amount_received)} · Müşteri: ${sale.customer_name || '-'} · Tarih: ${sale.sale_date || '-'}) satış kaydını sildi. Sebep: ${cleanReason}.${restoredStock ? ' Bağlı ürün stoğu iade edildi.' : ''}`,
+      councilName: sale.council_name || '',
+      unitName: sale.unit_name || '',
+      relatedEntityType: 'sale',
+      relatedEntityId: sale.id,
+      attachmentIds: sale.attachment_ids,
+    });
+
+    return { restoredStock };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
   }
@@ -3639,7 +3706,7 @@ export async function getAdminOverview(): Promise<{
         totalCouncils: cSnap.docs.filter((c) => Number(c.data().is_active) === 1).length,
         totalUnits: unSnap.docs.filter((u) => Number(u.data().is_active) === 1).length,
         totalDevelopments: dSnap.size,
-        totalSales: sSnap.size,
+        totalSales: sSnap.docs.filter((s) => Number(s.data().is_archived || 0) === 0).length,
         totalReports: aSnap.size,
         totalTasks: tSnap.size,
         totalArchiveDocs: arSnap.docs.filter((a) => Number(a.data().is_archived) === 0).length,
@@ -3903,7 +3970,12 @@ export async function collectClientArchiveData(options: {
         .filter((u) => u.council_id === c.id)
         .map((u) => {
           const dCount = allDevs.filter((x) => x.unit_id === u.id && matchMonth(x, 'event_date')).length;
-          const sCount = allSales.filter((x) => x.unit_id === u.id && matchMonth(x, 'sale_date')).length;
+          const sCount = allSales.filter(
+            (x) =>
+              x.unit_id === u.id &&
+              Number(x.is_archived || 0) === 0 &&
+              matchMonth(x, 'sale_date')
+          ).length;
           const rCount =
             allReports.filter((x) => x.unit_id === u.id && matchMonth(x, 'report_date')).length +
             allMinutes.filter((x) => x.unit_id === u.id && matchMonth(x, 'minute_date')).length +
@@ -4228,6 +4300,10 @@ export async function exportSingleSalePdf(
           size_bytes: a.size_bytes,
         }))
       : [],
+    is_archived: Number(sale.is_archived ?? 0),
+    archived_by_name: sale.archived_by_name || '',
+    archived_at: sale.archived_at || '',
+    archive_reason: sale.archive_reason || '',
     created_at: sale.created_at || '',
   };
 
@@ -4308,6 +4384,10 @@ export async function exportSalesZip(
           size_bytes: a.size_bytes,
         }))
       : [],
+    is_archived: Number(sale.is_archived ?? 0),
+    archived_by_name: sale.archived_by_name || '',
+    archived_at: sale.archived_at || '',
+    archive_reason: sale.archive_reason || '',
     created_at: sale.created_at || '',
   }));
 

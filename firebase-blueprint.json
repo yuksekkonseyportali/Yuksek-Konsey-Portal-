@@ -323,6 +323,10 @@
         "author_uid": { "type": "string", "maxLength": 128 },
         "author_name": { "type": "string", "maxLength": 120 },
         "attachment_ids": { "type": "array" },
+        "is_archived": { "type": "number" },
+        "archived_by_name": { "type": "string", "maxLength": 120 },
+        "archived_at": { "type": "string", "maxLength": 40 },
+        "archive_reason": { "type": "string", "maxLength": 500 },
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "council_id", "unit_id", "item_name", "quantity", "listed_price", "amount_received", "sale_date", "product_type", "author_uid", "created_at"]

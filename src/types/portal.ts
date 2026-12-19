@@ -199,6 +199,10 @@ export interface SaleRecord {
   author_name: string;
   attachment_ids?: string[];
   attachments: FileAttachment[];
+  is_archived?: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
   created_at: string;
 }
 

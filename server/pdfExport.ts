@@ -129,7 +129,9 @@ export function buildMonthlyPdfBuffer(data: MonthlyArchiveData): Promise<Buffer>
     const totalExpense = financialEntries
       .filter((e) => e.entry_type === 'gider')
       .reduce((acc, e) => acc + Number(e.amount || 0), 0);
-    const totalSales = sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0);
+    const totalSales = sales
+      .filter((s) => Number(s.is_archived || 0) === 0)
+      .reduce((acc, s) => acc + Number(s.amount_received || 0), 0);
 
     doc.font(useBold).fontSize(10).fillColor('#111111').text('Kayıt Özeti');
     doc
@@ -137,7 +139,7 @@ export function buildMonthlyPdfBuffer(data: MonthlyArchiveData): Promise<Buffer>
       .fontSize(9)
       .fillColor('#222222')
       .text(
-        `Gelişmeler: ${developments.length}  |  Satışlar: ${sales.length} (${totalSales.toFixed(2)} TL)  |  Denetim & Tutanak: ${auditReports.length + auditMinutes.length}`
+        `Gelişmeler: ${developments.length}  |  Satışlar: ${sales.filter((s) => Number(s.is_archived || 0) === 0).length} aktif (${totalSales.toFixed(2)} TL)  |  Denetim & Tutanak: ${auditReports.length + auditMinutes.length}`
       )
       .text(
         `Stok Kalemi: ${inventoryItems.length}  |  İstihbarat & Acil: ${intelligenceReports.length + emergencies.length}  |  Görevler: ${tasks.length}  |  Arşiv & Ekler: ${archiveDocuments.length} / ${files.length}`
@@ -156,8 +158,11 @@ export function buildMonthlyPdfBuffer(data: MonthlyArchiveData): Promise<Buffer>
 
     addSectionTitle('2. Satış ve Hizmet Kayıtları', sales.length);
     for (const s of sales) {
+      const deletedNote = Number(s.is_archived || 0) === 1
+        ? ` [SİLİNDİ: ${s.archived_by_name || 'Yetkili'} - ${String(s.archived_at || '').slice(0, 16).replace('T', ' ')} | Sebep: ${s.archive_reason || '-'}]`
+        : '';
       addLine(
-        `• [${s.sale_date || '-'}] ${s.unit_name || ''} — ${s.item_name || ''} (${s.quantity || 1} adet) | Alınan: ${Number(s.amount_received || 0).toFixed(2)} TL | Müşteri: ${s.customer_name || '-'} | Sorumlu: ${s.author_name || '-'}`
+        `• [${s.sale_date || '-'}] ${s.unit_name || ''} — ${s.item_name || ''} (${s.quantity || 1} adet) | Alınan: ${Number(s.amount_received || 0).toFixed(2)} TL | Müşteri: ${s.customer_name || '-'} | Sorumlu: ${s.author_name || '-'}${deletedNote}`
       );
     }
 
@@ -358,6 +363,10 @@ export interface SaleExportPayload {
     original_name?: string;
     size_bytes?: number;
   }>;
+  is_archived?: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  archive_reason?: string;
   created_at?: string;
 }
 
@@ -558,6 +567,23 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
 
       doc.y = rowY + rowH + 8;
     };
+
+    // Deleted notice banner if soft-deleted
+    if (Number(sale.is_archived || 0) === 1) {
+      const delAt = sale.archived_at
+        ? String(sale.archived_at).slice(0, 19).replace('T', ' ')
+        : '-';
+      const delText = `BU SATIŞ KAYDI SİLİNMİŞTİR (ARŞİVDE KORUNMAKTADIR)  •  Silen: ${sale.archived_by_name || 'Yetkili'}  •  Tarih: ${delAt}${sale.archive_reason ? `  •  Sebep: ${sale.archive_reason}` : ''}`;
+      doc.font(useBold).fontSize(8.5);
+      const bh = Math.max(30, doc.heightOfString(delText, { width: pageWidth - 24 }) + 16);
+      doc.roundedRect(pageLeft, doc.y, pageWidth, bh, 5).fillAndStroke('#FDECEC', '#B91C1C');
+      doc
+        .font(useBold)
+        .fontSize(8.5)
+        .fillColor('#991B1B')
+        .text(delText, pageLeft + 12, doc.y + 8, { width: pageWidth - 24 });
+      doc.y += bh + 8;
+    }
 
     // 1. Genel Satış & Kurumsal Bilgiler
     drawSectionHeading('1. Genel Satış ve Birim Bilgileri');

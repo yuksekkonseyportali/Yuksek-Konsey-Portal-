@@ -162,13 +162,18 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
   };
 
   const handleDownloadSalesZip = async () => {
-    if (!archive || archive.sales.length === 0) return;
+    const activeSales = archive
+      ? (archive.sales as Array<Partial<SaleRecord>>).filter(
+          (s) => Number(s.is_archived || 0) === 0
+        )
+      : [];
+    if (!archive || activeSales.length === 0) return;
     setDownloadingKey('sales-zip');
     setError(null);
     try {
       await exportSalesZip(
         currentUser,
-        archive.sales as Array<Partial<SaleRecord>>,
+        activeSales,
         archive.scopeLabel || 'Yuksek_Konsey'
       );
     } catch (err) {
@@ -210,15 +215,20 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
     }
 
     for (const s of archive.sales as ArchiveItem[]) {
+      const isDel = Number(s.is_archived || 0) === 1;
       items.push({
         uid: `sale-${s.id}`,
         group: 'sales',
-        badge: 'Satış',
+        badge: isDel ? 'Satış (Silindi)' : 'Satış',
         date: s.sale_date || String(s.created_at || '').slice(0, 10),
         source: `${s.council_name || ''} / ${s.unit_name || ''}`,
         author: s.author_name || '-',
         title: `${s.item_name || 'Satış'} (${s.quantity || 1} adet) — ${formatCurrency(Number(s.amount_received || 0))}`,
         detail: `Müşteri: ${s.customer_name || '-'}${s.description ? ` · ${s.description}` : ''}`,
+        isDeleted: isDel,
+        deleteNote: isDel
+          ? `${s.archived_by_name || 'Yetkili'} tarafından silindi işaretlendi (${String(s.archived_at || '-').slice(0, 16).replace('T', ' ')}). Sebep: ${s.archive_reason || '-'}`
+          : undefined,
         attachments: s.attachments,
         saleRecord: s as Partial<SaleRecord>,
       });
