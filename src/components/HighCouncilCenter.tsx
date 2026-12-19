@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   Building2,
   Crown,
@@ -7,7 +8,9 @@ import {
   ExternalLink,
   FileText,
   Layers,
+  RotateCcw,
   Search,
+  Trash2,
 } from 'lucide-react';
 import {
   collectClientArchiveData,
@@ -15,8 +18,12 @@ import {
   exportSalesZip,
   exportSingleSalePdf,
   formatCurrency,
+  parseSaleArchiveInfo,
+  SALE_ARCHIVE_META,
+  softDeleteSale,
   type ArchiveCouncilStatSummary,
   type CollectedArchiveData,
+  type SaleArchiveKind,
 } from '../lib/portalStore';
 import type { FileAttachment, PortalUser, SaleRecord } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
@@ -95,6 +102,11 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
   const [searchText, setSearchText] = useState('');
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saleToAction, setSaleToAction] = useState<Partial<SaleRecord> | null>(null);
+  const [saleActionKind, setSaleActionKind] = useState<SaleArchiveKind>('delete');
+  const [saleActionReason, setSaleActionReason] = useState('');
+  const canEditSales = currentUser.scope === 'top_executive';
 
   const loadArchive = useCallback(async () => {
     setError(null);
@@ -183,6 +195,40 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
     }
   };
 
+  const openSaleAction = (sale: Partial<SaleRecord>, kind: SaleArchiveKind) => {
+    setSaleToAction(sale);
+    setSaleActionKind(kind);
+    setSaleActionReason('');
+  };
+
+  const handleConfirmSaleAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!saleToAction?.id || !saleToAction.council_id || !saleToAction.unit_id) return;
+    setError(null);
+    setNotice(null);
+    setDownloadingKey(`sale-act-${saleToAction.id}`);
+    try {
+      const meta = SALE_ARCHIVE_META[saleActionKind];
+      const { restoredStock } = await softDeleteSale(
+        currentUser,
+        saleToAction as Partial<SaleRecord> & { id: string; council_id: string; unit_id: string },
+        saleActionReason,
+        saleActionKind
+      );
+      const itemLabel = saleToAction.item_name || 'Satış';
+      setSaleToAction(null);
+      setSaleActionReason('');
+      await loadArchive();
+      setNotice(
+        `"${itemLabel}" kaydı "${meta.buttonLabel}" olarak işlendi ve Sistem Hareketlerine kaydedildi.${restoredStock ? ' Bağlı ürün stoğu otomatik iade edildi.' : ''}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Satış işlemi tamamlanamadı.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   const unifiedRecords = useMemo(() => {
     if (!archive) return [];
     const items: Array<{
@@ -195,6 +241,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       title: string;
       detail: string;
       isDeleted?: boolean;
+      deleteKind?: SaleArchiveKind;
       deleteNote?: string;
       attachments?: FileAttachment[];
       saleRecord?: Partial<SaleRecord>;
@@ -216,18 +263,20 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
 
     for (const s of archive.sales as ArchiveItem[]) {
       const isDel = Number(s.is_archived || 0) === 1;
+      const archInfo = isDel ? parseSaleArchiveInfo(s.archive_reason) : null;
       items.push({
         uid: `sale-${s.id}`,
         group: 'sales',
-        badge: isDel ? 'Satış (Silindi)' : 'Satış',
+        badge: archInfo ? `Satış (${archInfo.label})` : 'Satış',
         date: s.sale_date || String(s.created_at || '').slice(0, 10),
         source: `${s.council_name || ''} / ${s.unit_name || ''}`,
         author: s.author_name || '-',
         title: `${s.item_name || 'Satış'} (${s.quantity || 1} adet) — ${formatCurrency(Number(s.amount_received || 0))}`,
         detail: `Müşteri: ${s.customer_name || '-'}${s.description ? ` · ${s.description}` : ''}`,
         isDeleted: isDel,
-        deleteNote: isDel
-          ? `${s.archived_by_name || 'Yetkili'} tarafından silindi işaretlendi (${String(s.archived_at || '-').slice(0, 16).replace('T', ' ')}). Sebep: ${s.archive_reason || '-'}`
+        deleteKind: archInfo?.kind,
+        deleteNote: archInfo
+          ? `${archInfo.label} · ${s.archived_by_name || 'Yetkili'} (${String(s.archived_at || '-').slice(0, 16).replace('T', ' ')})${archInfo.detail ? ` · Sebep: ${archInfo.detail}` : ''}`
           : undefined,
         attachments: s.attachments,
         saleRecord: s as Partial<SaleRecord>,
@@ -431,6 +480,11 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       {error && (
         <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/50 text-xs text-rose-200">
           {error}
+        </div>
+      )}
+      {notice && (
+        <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-950/50 text-xs text-emerald-200">
+          {notice}
         </div>
       )}
 
@@ -804,54 +858,98 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {unifiedRecords.map((item) => (
+            {unifiedRecords.map((item) => {
+              const cardTone = !item.isDeleted
+                ? 'border-[#C4C9D4]/25 bg-[#0E0C12]'
+                : item.deleteKind === 'refund'
+                  ? 'border-amber-500/45 bg-amber-950/20'
+                  : item.deleteKind === 'mistake'
+                    ? 'border-purple-400/45 bg-purple-950/25'
+                    : 'border-rose-500/40 bg-rose-950/20';
+              const badgeTone = !item.isDeleted
+                ? 'bg-[#17131E] border border-[#C4C9D4]/30 text-[#EAECEF]'
+                : item.deleteKind === 'refund'
+                  ? 'bg-amber-950/60 border border-amber-500/45 text-amber-100'
+                  : item.deleteKind === 'mistake'
+                    ? 'bg-purple-950/65 border border-purple-400/45 text-purple-100'
+                    : 'bg-rose-950/60 border border-rose-500/40 text-rose-200';
+              const noteTone =
+                item.deleteKind === 'refund'
+                  ? 'text-amber-100 bg-amber-950/40 border-amber-500/40'
+                  : item.deleteKind === 'mistake'
+                    ? 'text-purple-100 bg-purple-950/40 border-purple-400/40'
+                    : 'text-rose-200 bg-rose-950/35 border-rose-500/35';
+              return (
               <div
                 key={item.uid}
-                className={`border rounded-xl p-4 space-y-1.5 ${
-                  item.isDeleted
-                    ? 'border-rose-500/40 bg-rose-950/20'
-                    : 'border-[#C4C9D4]/25 bg-[#0E0C12]'
-                }`}
+                className={`border rounded-xl p-4 space-y-1.5 ${cardTone}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B8BDC7]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                        item.isDeleted
-                          ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
-                          : 'bg-[#17131E] border border-[#C4C9D4]/30 text-[#EAECEF]'
-                      }`}
-                    >
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${badgeTone}`}>
                       {item.badge}
                     </span>
                     <span className="text-[#D1D5DB]">{item.source}</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums text-[#D1D5DB]">
-                    <span>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono tabular-nums text-[#D1D5DB]">
+                    <span className="mr-1">
                       {item.date} · {item.author}
                     </span>
                     {item.saleRecord && (
-                      <button
-                        type="button"
-                        disabled={downloadingKey !== null}
-                        onClick={() => handleDownloadSalePdf(item.saleRecord!)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>
-                          {downloadingKey === `sale-pdf-${item.saleRecord.id}`
-                            ? 'İndiriliyor...'
-                            : 'Satış Belgesi (PDF)'}
-                        </span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={downloadingKey !== null}
+                          onClick={() => handleDownloadSalePdf(item.saleRecord!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>
+                            {downloadingKey === `sale-pdf-${item.saleRecord.id}`
+                              ? 'İndiriliyor...'
+                              : 'Satış Belgesi (PDF)'}
+                          </span>
+                        </button>
+                        {canEditSales && !item.isDeleted && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={downloadingKey !== null}
+                              onClick={() => openSaleAction(item.saleRecord!, 'refund')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-amber-500/50 bg-amber-950/50 hover:bg-amber-900/70 text-amber-100 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>İptal / İade</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={downloadingKey !== null}
+                              onClick={() => openSaleAction(item.saleRecord!, 'mistake')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-purple-400/50 bg-purple-950/60 hover:bg-purple-900/75 text-purple-100 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                            >
+                              <AlertCircle className="w-3 h-3" />
+                              <span>Hatalı Satış</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={downloadingKey !== null}
+                              onClick={() => openSaleAction(item.saleRecord!, 'delete')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-rose-500/50 bg-rose-950/55 hover:bg-rose-900/75 text-rose-100 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Satış Sil</span>
+                            </button>
+                          </>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
-                <div className="font-serif text-lg font-semibold text-white">
+                <div className={`font-serif text-lg font-semibold ${item.isDeleted ? 'text-rose-100 line-through' : 'text-white'}`}>
                   {item.title}
                 </div>
                 {item.deleteNote && (
-                  <div className="text-[11px] text-rose-200 bg-rose-950/35 border border-rose-500/35 rounded-lg px-2.5 py-1.5">
+                  <div className={`text-[11px] border rounded-lg px-2.5 py-1.5 ${noteTone}`}>
                     {item.deleteNote}
                   </div>
                 )}
@@ -860,10 +958,124 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                   <AttachmentList attachments={item.attachments} />
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {/* Sale Action Modal (Satış Sil / İptal / İade / Hatalı Satış) */}
+      {saleToAction && (() => {
+        const activeMeta = SALE_ARCHIVE_META[saleActionKind];
+        const confirmBtnClass =
+          saleActionKind === 'refund'
+            ? 'bg-amber-600 hover:bg-amber-500 text-white'
+            : saleActionKind === 'mistake'
+              ? 'bg-purple-700 hover:bg-purple-600 text-white'
+              : 'bg-rose-700 hover:bg-rose-600 text-white';
+        const modalBorderClass =
+          saleActionKind === 'refund'
+            ? 'border-amber-500/45'
+            : saleActionKind === 'mistake'
+              ? 'border-purple-400/45'
+              : 'border-rose-500/45';
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setSaleToAction(null)}
+          >
+            <form
+              onSubmit={handleConfirmSaleAction}
+              onClick={(e) => e.stopPropagation()}
+              className={`max-w-md w-full bg-[#0E0C12] border ${modalBorderClass} rounded-xl p-6 space-y-4 shadow-2xl`}
+            >
+              <div className="space-y-1">
+                <h4 className="font-serif text-xl font-semibold text-white">
+                  {activeMeta.modalTitle}
+                </h4>
+                <p className="text-xs text-[#D1D5DB]">
+                  <span className="text-white font-semibold">{saleToAction.item_name || 'Satış'}</span> ({saleToAction.quantity || 1} adet · {formatCurrency(Number(saleToAction.amount_received || 0))} · Müşteri: {saleToAction.customer_name || '-'})
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['refund', 'mistake', 'delete'] as SaleArchiveKind[]).map((k) => {
+                  const kMeta = SALE_ARCHIVE_META[k];
+                  const selected = saleActionKind === k;
+                  const selClass =
+                    k === 'refund'
+                      ? selected
+                        ? 'bg-amber-600/90 border-amber-300 text-white font-semibold'
+                        : 'bg-[#070609] border-[#C4C9D4]/25 text-amber-200 hover:border-amber-400/60'
+                      : k === 'mistake'
+                        ? selected
+                          ? 'bg-purple-700/90 border-purple-300 text-white font-semibold'
+                          : 'bg-[#070609] border-[#C4C9D4]/25 text-purple-200 hover:border-purple-400/60'
+                        : selected
+                          ? 'bg-rose-700/90 border-rose-300 text-white font-semibold'
+                          : 'bg-[#070609] border-[#C4C9D4]/25 text-rose-200 hover:border-rose-400/60';
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setSaleActionKind(k)}
+                      className={`px-2 py-2 text-[11px] rounded-lg border transition-colors cursor-pointer ${selClass}`}
+                    >
+                      {kMeta.buttonLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="rounded-lg border border-amber-500/35 bg-amber-950/30 p-3 text-[11px] text-amber-100 leading-relaxed">
+                Bu satış aktif satış toplamından çıkarılır; işlem türü ve gerekçesi{' '}
+                <span className="font-semibold">Sistem Hareketleri</span> bölümünde ve arşivde kalıcı
+                olarak görünür.
+                {saleToAction.inventory_id &&
+                  ' Bağlı ürün stoğu otomatik olarak geri iade edilecektir.'}
+              </div>
+              <div>
+                <label className="block text-xs text-[#D1D5DB] mb-1">
+                  Açıklama / Sebep (Opsiyonel)
+                </label>
+                <textarea
+                  rows={2}
+                  value={saleActionReason}
+                  onChange={(e) => setSaleActionReason(e.target.value)}
+                  placeholder={activeMeta.placeholder}
+                  maxLength={400}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSaleToAction(null)}
+                  className="px-4 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] text-white hover:border-white cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="submit"
+                  disabled={downloadingKey !== null}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-60 ${confirmBtnClass}`}
+                >
+                  {saleActionKind === 'refund' ? (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  ) : saleActionKind === 'mistake' ? (
+                    <AlertCircle className="w-3.5 h-3.5" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {downloadingKey === `sale-act-${saleToAction.id}`
+                      ? 'İşleniyor...'
+                      : activeMeta.confirmLabel}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -1755,12 +1755,105 @@ export async function updateSaleShipping(
   }
 }
 
+export type SaleArchiveKind = 'delete' | 'refund' | 'mistake';
+
+export const SALE_ARCHIVE_META: Record<
+  SaleArchiveKind,
+  {
+    buttonLabel: string;
+    badgeLabel: string;
+    tag: string;
+    modalTitle: string;
+    confirmLabel: string;
+    logActionType: string;
+    logVerb: string;
+    stockReasonPrefix: string;
+    defaultReason: string;
+    placeholder: string;
+  }
+> = {
+  delete: {
+    buttonLabel: 'Satış Sil',
+    badgeLabel: 'Silindi',
+    tag: '[SATIŞ SİL]',
+    modalTitle: 'Satış Kaydını Sil',
+    confirmLabel: 'Evet, Satışı Sil',
+    logActionType: 'Satış Silindi',
+    logVerb: 'sildi',
+    stockReasonPrefix: 'Satış silindi (stok iadesi)',
+    defaultReason: 'Satış kaydı silindi',
+    placeholder: 'Örn: Yanlışlıkla fazla girildi...',
+  },
+  refund: {
+    buttonLabel: 'İptal / İade',
+    badgeLabel: 'İptal / İade',
+    tag: '[İPTAL / İADE]',
+    modalTitle: 'Satış İptal / İade İşlemi',
+    confirmLabel: 'İptal / İade Olarak Kaydet',
+    logActionType: 'Satış İptal / İade',
+    logVerb: 'iptal / iade olarak işaretledi',
+    stockReasonPrefix: 'Satış iptal / iade (stok geri girişi)',
+    defaultReason: 'Müşteri talebiyle iptal veya iade işlemi',
+    placeholder: 'Örn: Müşteri siparişi iptal etti / iade alındı...',
+  },
+  mistake: {
+    buttonLabel: 'Hatalı Satış',
+    badgeLabel: 'Hatalı Satış',
+    tag: '[HATALI SATIŞ]',
+    modalTitle: 'Hatalı Satış Kaydını Sil',
+    confirmLabel: 'Hatalı Satış Olarak Sil',
+    logActionType: 'Hatalı Satış Silindi',
+    logVerb: 'hatalı satış olarak sildi',
+    stockReasonPrefix: 'Hatalı satış düzeltmesi (stok iadesi)',
+    defaultReason: 'Hatalı veya mükerrer girilen satış kaydı',
+    placeholder: 'Örn: Yanlış tutar/müşteri veya mükerrer giriş...',
+  },
+};
+
+export function parseSaleArchiveInfo(rawReason?: string): {
+  kind: SaleArchiveKind;
+  label: string;
+  detail: string;
+} {
+  const txt = String(rawReason || '').trim();
+  const upper = txt.toUpperCase();
+  if (upper.startsWith('[İPTAL / İADE]') || upper.startsWith('[IPTAL / IADE]')) {
+    return {
+      kind: 'refund',
+      label: 'İptal / İade',
+      detail: txt.replace(/^\[(?:İ|I)PTAL\s*\/\s*(?:İ|I)ADE\]\s*/i, '').trim(),
+    };
+  }
+  if (upper.startsWith('[HATALI SATIŞ]') || upper.startsWith('[HATALI SATIS]')) {
+    return {
+      kind: 'mistake',
+      label: 'Hatalı Satış',
+      detail: txt.replace(/^\[HATALI SATI(?:Ş|S)\]\s*/i, '').trim(),
+    };
+  }
+  if (upper.startsWith('[SATIŞ SİL]') || upper.startsWith('[SATIS SIL]')) {
+    return {
+      kind: 'delete',
+      label: 'Silindi',
+      detail: txt.replace(/^\[SATI(?:Ş|S) S(?:İ|I)L\]\s*/i, '').trim(),
+    };
+  }
+  return {
+    kind: 'delete',
+    label: 'Silindi',
+    detail: txt,
+  };
+}
+
 export async function softDeleteSale(
   user: PortalUser,
-  sale: SaleRecord,
-  reason: string
+  sale: Partial<SaleRecord> & { id: string; council_id: string; unit_id: string },
+  reason: string,
+  kind: SaleArchiveKind = 'delete'
 ): Promise<{ restoredStock: boolean }> {
-  const cleanReason = reason.trim() || 'Yanlış veya fazla girilen satış kaydı';
+  const meta = SALE_ARCHIVE_META[kind] || SALE_ARCHIVE_META.delete;
+  const userReason = reason.trim() || meta.defaultReason;
+  const cleanReason = `${meta.tag} ${userReason}`.slice(0, 480);
   const archivedAt = new Date().toISOString();
   let restoredStock = false;
 
@@ -1789,11 +1882,11 @@ export async function softDeleteSale(
           council_id: sale.council_id,
           unit_id: sale.unit_id,
           inventory_id: sale.inventory_id,
-          product_name: String(invData.product_name || sale.item_name),
+          product_name: String(invData.product_name || sale.item_name || 'Ürün'),
           change_amount: returnQty,
           previous_qty: prevQty,
           new_qty: nextQty,
-          reason: `Satış silindi / iade (${sale.customer_name || 'Müşteri'}): ${cleanReason}`,
+          reason: `${meta.stockReasonPrefix} (${sale.customer_name || 'Müşteri'}): ${userReason}`.slice(0, 480),
           actor_uid: user.uid,
           actor_name: user.full_name,
           created_at: serverTimestamp(),
@@ -1806,8 +1899,8 @@ export async function softDeleteSale(
 
     await recordHighCouncilLog({
       actor: user,
-      actionType: 'Satış Kaydı Silindi',
-      description: `${user.full_name}, ${sale.unit_name || '-'} birimindeki "${sale.item_name}" (${sale.quantity || 1} adet · ${formatCurrency(sale.amount_received)} · Müşteri: ${sale.customer_name || '-'} · Tarih: ${sale.sale_date || '-'}) satış kaydını sildi. Sebep: ${cleanReason}.${restoredStock ? ' Bağlı ürün stoğu iade edildi.' : ''}`,
+      actionType: meta.logActionType,
+      description: `${user.full_name}, ${sale.unit_name || '-'} birimindeki "${sale.item_name || 'Satış'}" (${sale.quantity || 1} adet · ${formatCurrency(Number(sale.amount_received || 0))} · Müşteri: ${sale.customer_name || '-'} · Tarih: ${sale.sale_date || '-'}) satış kaydını ${meta.logVerb}. İşlem: ${meta.buttonLabel}. Sebep: ${userReason}.${restoredStock ? ' Bağlı ürün stoğu iade edildi.' : ''}`,
       councilName: sale.council_name || '',
       unitName: sale.unit_name || '',
       relatedEntityType: 'sale',

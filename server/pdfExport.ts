@@ -158,9 +158,17 @@ export function buildMonthlyPdfBuffer(data: MonthlyArchiveData): Promise<Buffer>
 
     addSectionTitle('2. Satış ve Hizmet Kayıtları', sales.length);
     for (const s of sales) {
-      const deletedNote = Number(s.is_archived || 0) === 1
-        ? ` [SİLİNDİ: ${s.archived_by_name || 'Yetkili'} - ${String(s.archived_at || '').slice(0, 16).replace('T', ' ')} | Sebep: ${s.archive_reason || '-'}]`
-        : '';
+      let deletedNote = '';
+      if (Number(s.is_archived || 0) === 1) {
+        const rawReason = String(s.archive_reason || '').trim();
+        const upper = rawReason.toUpperCase();
+        const statusTag = upper.startsWith('[İPTAL / İADE]') || upper.startsWith('[IPTAL / IADE]')
+          ? 'İPTAL / İADE'
+          : upper.startsWith('[HATALI SATIŞ]') || upper.startsWith('[HATALI SATIS]')
+            ? 'HATALI SATIŞ'
+            : 'SİLİNDİ';
+        deletedNote = ` [${statusTag}: ${s.archived_by_name || 'Yetkili'} - ${String(s.archived_at || '').slice(0, 16).replace('T', ' ')} | Sebep: ${rawReason || '-'}]`;
+      }
       addLine(
         `• [${s.sale_date || '-'}] ${s.unit_name || ''} — ${s.item_name || ''} (${s.quantity || 1} adet) | Alınan: ${Number(s.amount_received || 0).toFixed(2)} TL | Müşteri: ${s.customer_name || '-'} | Sorumlu: ${s.author_name || '-'}${deletedNote}`
       );
@@ -568,19 +576,39 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
       doc.y = rowY + rowH + 8;
     };
 
-    // Deleted notice banner if soft-deleted
+    // Deleted / refunded / mistaken notice banner if soft-deleted
     if (Number(sale.is_archived || 0) === 1) {
       const delAt = sale.archived_at
         ? String(sale.archived_at).slice(0, 19).replace('T', ' ')
         : '-';
-      const delText = `BU SATIŞ KAYDI SİLİNMİŞTİR (ARŞİVDE KORUNMAKTADIR)  •  Silen: ${sale.archived_by_name || 'Yetkili'}  •  Tarih: ${delAt}${sale.archive_reason ? `  •  Sebep: ${sale.archive_reason}` : ''}`;
+      const rawReason = String(sale.archive_reason || '').trim();
+      const upper = rawReason.toUpperCase();
+      let headline = 'BU SATIŞ KAYDI SİLİNMİŞTİR (ARŞİVDE KORUNMAKTADIR)';
+      let fillHex = '#FDECEC';
+      let strokeHex = '#B91C1C';
+      let textHex = '#991B1B';
+      let cleanReason = rawReason.replace(/^\[SATI(?:Ş|S) S(?:İ|I)L\]\s*/i, '').trim();
+      if (upper.startsWith('[İPTAL / İADE]') || upper.startsWith('[IPTAL / IADE]')) {
+        headline = 'BU SATIŞ İPTAL / İADE EDİLMİŞTİR (ARŞİVDE KORUNMAKTADIR)';
+        fillHex = '#FEF3C7';
+        strokeHex = '#B45309';
+        textHex = '#92400E';
+        cleanReason = rawReason.replace(/^\[(?:İ|I)PTAL\s*\/\s*(?:İ|I)ADE\]\s*/i, '').trim();
+      } else if (upper.startsWith('[HATALI SATIŞ]') || upper.startsWith('[HATALI SATIS]')) {
+        headline = 'BU KAYIT HATALI SATIŞ OLARAK SİLİNMİŞTİR (ARŞİVDE KORUNMAKTADIR)';
+        fillHex = '#F3E8FF';
+        strokeHex = '#7E22CE';
+        textHex = '#6B21A8';
+        cleanReason = rawReason.replace(/^\[HATALI SATI(?:Ş|S)\]\s*/i, '').trim();
+      }
+      const delText = `${headline}  •  İşlem Yapan: ${sale.archived_by_name || 'Yetkili'}  •  Tarih: ${delAt}${cleanReason ? `  •  Sebep: ${cleanReason}` : ''}`;
       doc.font(useBold).fontSize(8.5);
       const bh = Math.max(30, doc.heightOfString(delText, { width: pageWidth - 24 }) + 16);
-      doc.roundedRect(pageLeft, doc.y, pageWidth, bh, 5).fillAndStroke('#FDECEC', '#B91C1C');
+      doc.roundedRect(pageLeft, doc.y, pageWidth, bh, 5).fillAndStroke(fillHex, strokeHex);
       doc
         .font(useBold)
         .fontSize(8.5)
-        .fillColor('#991B1B')
+        .fillColor(textHex)
         .text(delText, pageLeft + 12, doc.y + 8, { width: pageWidth - 24 });
       doc.y += bh + 8;
     }
