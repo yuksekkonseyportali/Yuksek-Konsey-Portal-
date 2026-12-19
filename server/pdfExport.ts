@@ -328,3 +328,444 @@ export async function streamMonthlyZipArchive(
     });
   });
 }
+
+export interface SaleExportPayload {
+  id?: string;
+  council_id?: string;
+  council_name?: string;
+  unit_id?: string;
+  unit_name?: string;
+  inventory_id?: string;
+  item_name?: string;
+  quantity?: number;
+  customer_name?: string;
+  customer_info?: string;
+  listed_price?: number;
+  amount_received?: number;
+  sale_date?: string;
+  appointment_date?: string;
+  description?: string;
+  product_type?: string;
+  ship_due_date?: string;
+  shipping_status?: string;
+  is_shipped?: number;
+  shipped_at?: string;
+  tracking_number?: string;
+  author_uid?: string;
+  author_name?: string;
+  attachments?: Array<{
+    id?: string;
+    original_name?: string;
+    size_bytes?: number;
+  }>;
+  created_at?: string;
+}
+
+function formatSaleTL(amount: unknown): string {
+  const num = Number(amount || 0);
+  if (!Number.isFinite(num)) return '0,00 TL';
+  return `${num.toLocaleString('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} TL`;
+}
+
+function formatProductType(productType: unknown): string {
+  const val = String(productType || '').toLowerCase();
+  if (val === 'fiziki') return 'Fiziki Ürün';
+  if (val === 'dijital') return 'Dijital Ürün';
+  if (val === 'hizmet') return 'Hizmet';
+  return String(productType || '-');
+}
+
+function cleanFileSegment(raw: string, maxLen = 40): string {
+  return String(raw || 'kayit')
+    .replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, maxLen) || 'kayit';
+}
+
+export function buildSaleFileName(sale: SaleExportPayload, prefix?: string): string {
+  const datePart = cleanFileSegment(sale.sale_date || 'tarihsiz', 20);
+  const customerPart = cleanFileSegment(sale.customer_name || 'musteri', 28);
+  const itemPart = cleanFileSegment(sale.item_name || 'satis', 28);
+  const idPart = cleanFileSegment(String(sale.id || '').slice(0, 8), 12);
+  const parts = [prefix, 'Satis_Belgesi', datePart, customerPart, itemPart, idPart].filter(
+    Boolean
+  );
+  return `${parts.join('_')}.pdf`;
+}
+
+export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 44, size: 'A4' });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const fonts = getFontPaths();
+    if (fonts.regular.endsWith('.ttf')) doc.registerFont('Regular', fonts.regular);
+    if (fonts.bold.endsWith('.ttf')) doc.registerFont('Bold', fonts.bold);
+    if (fonts.serif.endsWith('.ttf')) doc.registerFont('Serif', fonts.serif);
+
+    const useRegular = fonts.regular.endsWith('.ttf') ? 'Regular' : 'Helvetica';
+    const useBold = fonts.bold.endsWith('.ttf') ? 'Bold' : 'Helvetica-Bold';
+    const useSerif = fonts.serif.endsWith('.ttf') ? 'Serif' : 'Times-Bold';
+
+    const pageLeft = 44;
+    const pageWidth = doc.page.width - pageLeft * 2; // 507 on A4
+    const pageBottom = doc.page.height - 48;
+    const gap = 10;
+
+    // Header Banner
+    const headerTop = doc.y;
+    doc.roundedRect(pageLeft, headerTop, pageWidth, 74, 8).fill('#46034D');
+    doc
+      .font(useSerif)
+      .fontSize(17)
+      .fillColor('#FFFFFF')
+      .text('THE WITCHES COMMUNITY PORTAL', pageLeft + 18, headerTop + 14, {
+        width: pageWidth - 36,
+      });
+    doc
+      .font(useBold)
+      .fontSize(11)
+      .fillColor('#EAECEF')
+      .text('SATIŞ VE HİZMET KAYIT BELGESİ', pageLeft + 18, headerTop + 37, {
+        width: pageWidth - 36,
+      });
+    const createdStr = sale.created_at
+      ? String(sale.created_at).slice(0, 19).replace('T', ' ')
+      : new Date().toISOString().slice(0, 19).replace('T', ' ');
+    doc
+      .font(useRegular)
+      .fontSize(8)
+      .fillColor('#D1D5DB')
+      .text(
+        `Kayıt No: ${sale.id || '-'}   |   Kayıt Zamanı: ${createdStr}   |   Birim: ${sale.unit_name || '-'}`,
+        pageLeft + 18,
+        headerTop + 55,
+        { width: pageWidth - 36 }
+      );
+
+    doc.y = headerTop + 90;
+
+    const ensureSpace = (neededHeight: number) => {
+      if (doc.y + neededHeight > pageBottom) {
+        doc.addPage();
+        doc.y = 44;
+      }
+    };
+
+    const drawSectionHeading = (title: string) => {
+      ensureSpace(34);
+      doc.moveDown(0.35);
+      const y = doc.y;
+      doc.rect(pageLeft, y, 4, 15).fill('#680571');
+      doc
+        .font(useBold)
+        .fontSize(10.5)
+        .fillColor('#46034D')
+        .text(title, pageLeft + 11, y + 1, { width: pageWidth - 11 });
+      doc.y = y + 21;
+    };
+
+    const drawFieldBox = (
+      x: number,
+      y: number,
+      width: number,
+      label: string,
+      value: string,
+      minHeight = 42,
+      options?: { highlight?: boolean; valueColor?: string; valueSize?: number }
+    ): number => {
+      const padX = 11;
+      const padY = 8;
+      const innerWidth = width - padX * 2;
+      const valText = value && value.trim().length > 0 ? value.trim() : '-';
+      const valSize = options?.valueSize ?? 10;
+
+      doc.font(useBold).fontSize(7.2);
+      const labelH = doc.heightOfString(label.toUpperCase(), { width: innerWidth });
+      doc.font(options?.highlight ? useBold : useRegular).fontSize(valSize);
+      const valH = doc.heightOfString(valText, { width: innerWidth, lineGap: 2 });
+      const boxH = Math.max(minHeight, padY + labelH + 4 + valH + padY);
+
+      doc
+        .roundedRect(x, y, width, boxH, 5)
+        .fillAndStroke(options?.highlight ? '#F6EFF7' : '#FAFAFC', options?.highlight ? '#680571' : '#D5D8E0');
+
+      doc
+        .font(useBold)
+        .fontSize(7.2)
+        .fillColor('#6B7280')
+        .text(label.toUpperCase(), x + padX, y + padY, { width: innerWidth });
+
+      doc
+        .font(options?.highlight ? useBold : useRegular)
+        .fontSize(valSize)
+        .fillColor(options?.valueColor || '#111827')
+        .text(valText, x + padX, y + padY + labelH + 4, {
+          width: innerWidth,
+          lineGap: 2,
+        });
+
+      return boxH;
+    };
+
+    const drawFieldRow = (
+      fields: Array<{
+        label: string;
+        value: string;
+        weight?: number;
+        highlight?: boolean;
+        valueColor?: string;
+        valueSize?: number;
+      }>
+    ) => {
+      const totalWeight = fields.reduce((acc, f) => acc + (f.weight ?? 1), 0);
+      const totalGap = gap * (fields.length - 1);
+      const usableW = pageWidth - totalGap;
+
+      // Measure required height first
+      let rowH = 42;
+      for (const f of fields) {
+        const w = (usableW * (f.weight ?? 1)) / totalWeight;
+        const innerW = w - 22;
+        const valText = f.value && f.value.trim().length > 0 ? f.value.trim() : '-';
+        doc.font(useBold).fontSize(7.2);
+        const lh = doc.heightOfString(f.label.toUpperCase(), { width: innerW });
+        doc.font(f.highlight ? useBold : useRegular).fontSize(f.valueSize ?? 10);
+        const vh = doc.heightOfString(valText, { width: innerW, lineGap: 2 });
+        rowH = Math.max(rowH, 8 + lh + 4 + vh + 8);
+      }
+
+      ensureSpace(rowH + 8);
+      const rowY = doc.y;
+      let cursorX = pageLeft;
+
+      for (const f of fields) {
+        const w = (usableW * (f.weight ?? 1)) / totalWeight;
+        drawFieldBox(cursorX, rowY, w, f.label, f.value, rowH, {
+          highlight: f.highlight,
+          valueColor: f.valueColor,
+          valueSize: f.valueSize,
+        });
+        cursorX += w + gap;
+      }
+
+      doc.y = rowY + rowH + 8;
+    };
+
+    // 1. Genel Satış & Kurumsal Bilgiler
+    drawSectionHeading('1. Genel Satış ve Birim Bilgileri');
+    drawFieldRow([
+      { label: 'Satış Kayıt No', value: String(sale.id || '-'), weight: 1.2 },
+      { label: 'Satış Tarihi', value: String(sale.sale_date || '-'), weight: 0.9 },
+      {
+        label: 'Randevu Tarihi',
+        value: sale.appointment_date ? String(sale.appointment_date) : 'Belirtilmedi',
+        weight: 0.9,
+      },
+    ]);
+    drawFieldRow([
+      { label: 'Bağlı Kurul', value: String(sale.council_name || sale.council_id || '-') },
+      { label: 'Satışı Yapan Birim', value: String(sale.unit_name || sale.unit_id || '-') },
+    ]);
+
+    // 2. Ürün / Hizmet ve Ücret Bilgileri
+    drawSectionHeading('2. Ürün / Hizmet ve Ücret Bilgileri');
+    drawFieldRow([
+      {
+        label: 'Ürün veya Hizmet Adı',
+        value: String(sale.item_name || '-'),
+        weight: 1.6,
+        highlight: true,
+        valueSize: 11,
+      },
+      { label: 'Ürün Türü', value: formatProductType(sale.product_type), weight: 0.8 },
+      { label: 'Satılan Adet', value: String(sale.quantity ?? 1), weight: 0.6 },
+    ]);
+    drawFieldRow([
+      {
+        label: 'Liste / Normal Fiyatı',
+        value: formatSaleTL(sale.listed_price ?? sale.amount_received),
+      },
+      {
+        label: 'Ödenen Ücret / Alınan Tutar',
+        value: formatSaleTL(sale.amount_received),
+        highlight: true,
+        valueColor: '#46034D',
+        valueSize: 12,
+      },
+    ]);
+
+    // 3. Müşteri Bilgileri
+    drawSectionHeading('3. Müşteri Bilgileri');
+    drawFieldRow([
+      {
+        label: 'Müşteri İsim Soyisim',
+        value: String(sale.customer_name || '-'),
+        highlight: true,
+        valueSize: 10.5,
+      },
+    ]);
+    drawFieldRow([
+      {
+        label: 'Müşteri Bilgileri (İletişim, Adres veya Özel Notlar)',
+        value: sale.customer_info ? String(sale.customer_info) : 'Girilmedi',
+      },
+    ]);
+
+    // 4. Açıklama ve Notlar
+    drawSectionHeading('4. Satış Açıklaması ve Notlar');
+    drawFieldRow([
+      {
+        label: 'Açıklama',
+        value: sale.description ? String(sale.description) : 'Açıklama girilmedi',
+      },
+    ]);
+
+    // 5. Kargo ve Teslimat Bilgileri
+    const hasShipping =
+      String(sale.product_type || '').toLowerCase() === 'fiziki' ||
+      Boolean(sale.ship_due_date || sale.shipped_at || sale.tracking_number);
+
+    drawSectionHeading('5. Kargo ve Teslimat Bilgileri');
+    if (hasShipping) {
+      drawFieldRow([
+        { label: 'Kargo Durumu', value: String(sale.shipping_status || 'Yeni sipariş') },
+        {
+          label: 'Hedef Kargo Tarihi',
+          value: sale.ship_due_date ? String(sale.ship_due_date) : 'Belirtilmedi',
+        },
+        {
+          label: 'Kargoya Verildi mi?',
+          value: Number(sale.is_shipped) === 1 ? 'Evet (Kargoya Verildi)' : 'Hayır',
+        },
+      ]);
+      drawFieldRow([
+        {
+          label: 'Kargoya Veriliş Tarihi',
+          value: sale.shipped_at ? String(sale.shipped_at).slice(0, 19).replace('T', ' ') : '-',
+        },
+        {
+          label: 'Kargo Takip Numarası',
+          value: sale.tracking_number ? String(sale.tracking_number) : '-',
+        },
+      ]);
+    } else {
+      drawFieldRow([
+        {
+          label: 'Teslimat Bilgisi',
+          value: 'Bu kayıt hizmet / dijital ürün olduğundan fiziki kargo takibi bulunmamaktadır.',
+        },
+      ]);
+    }
+
+    // 6. Kayıt Yetkilisi ve Ekli Dosyalar
+    drawSectionHeading('6. Kayıt Yetkilisi ve Ekli Belgeler');
+    drawFieldRow([
+      { label: 'Kaydı Oluşturan Yetkili', value: String(sale.author_name || '-') },
+      { label: 'Sisteme Kayıt Zamanı', value: createdStr },
+    ]);
+
+    const attList = Array.isArray(sale.attachments) ? sale.attachments : [];
+    const attText =
+      attList.length > 0
+        ? attList
+            .map((a, idx) => {
+              const sizeKb = a.size_bytes
+                ? ` (${Math.max(1, Math.round(Number(a.size_bytes) / 1024))} KB)`
+                : '';
+              return `${idx + 1}. ${a.original_name || 'Ek Dosya'}${sizeKb}`;
+            })
+            .join('\n')
+        : 'Bu satış kaydına eklenmiş dosya bulunmamaktadır.';
+
+    drawFieldRow([{ label: `Ekli Dosyalar (${attList.length})`, value: attText }]);
+
+    if (sale.inventory_id) {
+      drawFieldRow([{ label: 'Bağlı Stok Ürün Kodu', value: String(sale.inventory_id) }]);
+    }
+
+    // Footer
+    ensureSpace(34);
+    doc.moveDown(0.6);
+    doc
+      .moveTo(pageLeft, doc.y)
+      .lineTo(pageLeft + pageWidth, doc.y)
+      .strokeColor('#D5D8E0')
+      .lineWidth(0.75)
+      .stroke();
+    doc.moveDown(0.4);
+    doc
+      .font(useRegular)
+      .fontSize(7.8)
+      .fillColor('#6B7280')
+      .text(
+        `Bu belge The Witches Community Portal üzerinden oluşturulmuştur. Belge Oluşturma Zamanı: ${new Date().toISOString().slice(0, 19).replace('T', ' ')} UTC`,
+        pageLeft,
+        doc.y,
+        { width: pageWidth, align: 'center' }
+      );
+
+    doc.end();
+  });
+}
+
+export async function streamSalesZipArchive(
+  sales: SaleExportPayload[],
+  outputStream: NodeJS.WritableStream,
+  scopeLabel?: string
+): Promise<void> {
+  const archive = new ZipArchive({ zlib: { level: 9 } });
+
+  const buffers: Array<{ name: string; buffer: Buffer }> = [];
+  const usedNames = new Set<string>();
+  for (let i = 0; i < sales.length; i++) {
+    const sale = sales[i];
+    const pdfBuffer = await buildSingleSalePdfBuffer(sale);
+    const idxPrefix = String(i + 1).padStart(3, '0');
+    let name = buildSaleFileName(sale, idxPrefix);
+    if (usedNames.has(name)) {
+      name = name.replace(/\.pdf$/i, `_${i + 1}.pdf`);
+    }
+    usedNames.add(name);
+    buffers.push({ name, buffer: pdfBuffer });
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    archive.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    outputStream.on('close', finish);
+    outputStream.on('finish', finish);
+    archive.pipe(outputStream);
+
+    const folderSlug = cleanFileSegment(scopeLabel || 'Satis_Belgeleri', 40);
+    for (const item of buffers) {
+      archive.append(item.buffer, { name: `${folderSlug}/${item.name}` });
+    }
+
+    archive.finalize().then(finish).catch((err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+  });
+}
+

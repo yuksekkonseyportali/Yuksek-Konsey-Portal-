@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
+  Download,
   Edit3,
   FilePlus2,
   Package,
@@ -22,6 +24,8 @@ import {
   createMarketingGoal,
   createMarketingStrategy,
   createSale,
+  exportSalesZip,
+  exportSingleSalePdf,
   formatCurrency,
   getScopeRank,
   hasUnitAuditPermission,
@@ -110,6 +114,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
   // Sales & Inventory state
   const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [downloadingSaleKey, setDownloadingSaleKey] = useState<string | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [invHistory, setInvHistory] = useState<InventoryHistoryEntry[]>([]);
 
@@ -413,6 +418,39 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       showSuccess('Sipariş kargo durumu güncellendi.');
     } catch (err) {
       showError(err);
+    }
+  };
+
+  const handleDownloadSalePdf = async (sale: SaleRecord) => {
+    setNotice(null);
+    setDownloadingSaleKey(`sale-${sale.id}`);
+    try {
+      await exportSingleSalePdf(currentUser, sale);
+      setNotice({
+        type: 'ok',
+        text: `"${sale.item_name}" satış belgesi PDF olarak indirildi.`,
+      });
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDownloadingSaleKey(null);
+    }
+  };
+
+  const handleDownloadAllSalesZip = async () => {
+    if (sales.length === 0) return;
+    setNotice(null);
+    setDownloadingSaleKey('all-sales-zip');
+    try {
+      await exportSalesZip(currentUser, sales, unit.name);
+      setNotice({
+        type: 'ok',
+        text: `${sales.length} satış kaydı ayrı PDF belgeleri olarak ZIP arşivinde indirildi.`,
+      });
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDownloadingSaleKey(null);
     }
   };
 
@@ -1183,13 +1221,30 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           )}
 
           <div className={`${canEdit ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3`}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-serif text-xl font-semibold text-white">
-                Satış Kayıtları ({sales.length})
-              </h3>
-              <span className="font-mono tabular-nums text-sm text-[#EAECEF]">
-                Toplam: {formatCurrency(sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-serif text-xl font-semibold text-white">
+                  Satış Kayıtları ({sales.length})
+                </h3>
+                <span className="font-mono tabular-nums text-xs text-[#EAECEF]">
+                  Toplam: {formatCurrency(sales.reduce((acc, s) => acc + Number(s.amount_received || 0), 0))}
+                </span>
+              </div>
+              {sales.length > 0 && (
+                <button
+                  type="button"
+                  disabled={downloadingSaleKey !== null}
+                  onClick={() => handleDownloadAllSalesZip()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#C4C9D4]/35 bg-[#0B090E] hover:border-white hover:bg-[#17131E] text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>
+                    {downloadingSaleKey === 'all-sales-zip'
+                      ? 'Hazırlanıyor...'
+                      : 'Tümünü Ayrı Belge İndir (ZIP)'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {sales.length === 0 ? (
@@ -1206,9 +1261,24 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     <h4 className="font-serif text-lg font-semibold text-white">
                       {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
                     </h4>
-                    <span className="font-mono tabular-nums text-sm font-semibold text-[#EAECEF]">
-                      {formatCurrency(s.amount_received)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono tabular-nums text-sm font-semibold text-[#EAECEF]">
+                        {formatCurrency(s.amount_received)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={downloadingSaleKey !== null}
+                        onClick={() => handleDownloadSalePdf(s)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>
+                          {downloadingSaleKey === `sale-${s.id}`
+                            ? 'İndiriliyor...'
+                            : 'Belge İndir (PDF)'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#B8BDC7]">
                     <span className="font-mono tabular-nums">{s.sale_date}</span>

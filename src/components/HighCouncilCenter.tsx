@@ -3,6 +3,7 @@ import {
   Archive,
   Building2,
   Crown,
+  Download,
   ExternalLink,
   FileText,
   Layers,
@@ -11,11 +12,13 @@ import {
 import {
   collectClientArchiveData,
   exportArchiveBundle,
+  exportSalesZip,
+  exportSingleSalePdf,
   formatCurrency,
   type ArchiveCouncilStatSummary,
   type CollectedArchiveData,
 } from '../lib/portalStore';
-import type { FileAttachment, PortalUser } from '../types/portal';
+import type { FileAttachment, PortalUser, SaleRecord } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
 
 interface ArchiveItem {
@@ -145,6 +148,36 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
     }
   };
 
+  const handleDownloadSalePdf = async (sale: Partial<SaleRecord>) => {
+    const key = `sale-pdf-${sale.id || Math.random()}`;
+    setDownloadingKey(key);
+    setError(null);
+    try {
+      await exportSingleSalePdf(currentUser, sale);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Satış belgesi indirilemedi.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
+  const handleDownloadSalesZip = async () => {
+    if (!archive || archive.sales.length === 0) return;
+    setDownloadingKey('sales-zip');
+    setError(null);
+    try {
+      await exportSalesZip(
+        currentUser,
+        archive.sales as Array<Partial<SaleRecord>>,
+        archive.scopeLabel || 'Yuksek_Konsey'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Satış belgeleri indirilemedi.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   const unifiedRecords = useMemo(() => {
     if (!archive) return [];
     const items: Array<{
@@ -159,6 +192,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       isDeleted?: boolean;
       deleteNote?: string;
       attachments?: FileAttachment[];
+      saleRecord?: Partial<SaleRecord>;
     }> = [];
 
     for (const d of archive.developments as ArchiveItem[]) {
@@ -186,6 +220,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
         title: `${s.item_name || 'Satış'} (${s.quantity || 1} adet) — ${formatCurrency(Number(s.amount_received || 0))}`,
         detail: `Müşteri: ${s.customer_name || '-'}${s.description ? ` · ${s.description}` : ''}`,
         attachments: s.attachments,
+        saleRecord: s as Partial<SaleRecord>,
       });
     }
 
@@ -723,15 +758,32 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             ))}
           </div>
 
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Rapor, satış, ürün veya dosya ara..."
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] w-64"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            {recordTab === 'sales' && archive && archive.sales.length > 0 && (
+              <button
+                type="button"
+                disabled={downloadingKey !== null}
+                onClick={() => handleDownloadSalesZip()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>
+                  {downloadingKey === 'sales-zip'
+                    ? 'Hazırlanıyor...'
+                    : 'Satışları Ayrı Belge İndir (ZIP)'}
+                </span>
+              </button>
+            )}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Rapor, satış, ürün veya dosya ara..."
+                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] w-64"
+              />
+            </div>
           </div>
         </div>
 
@@ -764,8 +816,25 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                     </span>
                     <span className="text-[#D1D5DB]">{item.source}</span>
                   </div>
-                  <div className="font-mono tabular-nums text-[#D1D5DB]">
-                    {item.date} · {item.author}
+                  <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums text-[#D1D5DB]">
+                    <span>
+                      {item.date} · {item.author}
+                    </span>
+                    {item.saleRecord && (
+                      <button
+                        type="button"
+                        disabled={downloadingKey !== null}
+                        onClick={() => handleDownloadSalePdf(item.saleRecord!)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>
+                          {downloadingKey === `sale-pdf-${item.saleRecord.id}`
+                            ? 'İndiriliyor...'
+                            : 'Satış Belgesi (PDF)'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="font-serif text-lg font-semibold text-white">

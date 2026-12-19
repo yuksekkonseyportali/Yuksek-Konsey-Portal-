@@ -4184,6 +4184,170 @@ export async function exportArchiveBundle(
   });
 }
 
+function safeDownloadSlug(raw: string): string {
+  return String(raw || 'kayit')
+    .replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 40) || 'kayit';
+}
+
+export async function exportSingleSalePdf(
+  actor: PortalUser,
+  sale: Partial<SaleRecord>
+): Promise<void> {
+  const idToken = await getFreshIdToken();
+  const payload = {
+    id: sale.id || '',
+    council_id: sale.council_id || '',
+    council_name: sale.council_name || '',
+    unit_id: sale.unit_id || '',
+    unit_name: sale.unit_name || '',
+    inventory_id: sale.inventory_id || '',
+    item_name: sale.item_name || '',
+    quantity: Number(sale.quantity ?? 1),
+    customer_name: sale.customer_name || '',
+    customer_info: sale.customer_info || '',
+    listed_price: Number(sale.listed_price ?? sale.amount_received ?? 0),
+    amount_received: Number(sale.amount_received ?? 0),
+    sale_date: sale.sale_date || '',
+    appointment_date: sale.appointment_date || '',
+    description: sale.description || '',
+    product_type: sale.product_type || 'hizmet',
+    ship_due_date: sale.ship_due_date || '',
+    shipping_status: sale.shipping_status || '',
+    is_shipped: Number(sale.is_shipped ?? 0),
+    shipped_at: sale.shipped_at || '',
+    tracking_number: sale.tracking_number || '',
+    author_uid: sale.author_uid || '',
+    author_name: sale.author_name || '',
+    attachments: Array.isArray(sale.attachments)
+      ? sale.attachments.map((a) => ({
+          id: a.id,
+          original_name: a.original_name,
+          size_bytes: a.size_bytes,
+        }))
+      : [],
+    created_at: sale.created_at || '',
+  };
+
+  const res = await fetch('/api/export/sale-pdf', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ sale: payload }),
+  });
+
+  if (!res.ok) {
+    let msg = 'Satış belgesi indirilemedi.';
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) msg = json.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `Satis_Belgesi_${safeDownloadSlug(payload.sale_date || 'tarihsiz')}_${safeDownloadSlug(payload.customer_name || 'musteri')}_${safeDownloadSlug(payload.item_name || 'satis')}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+  await recordHighCouncilLog({
+    actor,
+    actionType: 'Satış Belgesi PDF İndirildi',
+    description: `${actor.full_name}, "${payload.unit_name || '-'}" birimine ait "${payload.item_name || 'Satış'}" (${payload.customer_name || '-'}) satış belgesini PDF olarak indirdi.`,
+    relatedEntityType: 'sale',
+    relatedEntityId: payload.id || undefined,
+  });
+}
+
+export async function exportSalesZip(
+  actor: PortalUser,
+  sales: Array<Partial<SaleRecord>>,
+  scopeLabel: string
+): Promise<void> {
+  if (!sales.length) throw new Error('İndirilecek satış kaydı bulunmamaktadır.');
+  const idToken = await getFreshIdToken();
+  const payloadSales = sales.slice(0, 500).map((sale) => ({
+    id: sale.id || '',
+    council_id: sale.council_id || '',
+    council_name: sale.council_name || '',
+    unit_id: sale.unit_id || '',
+    unit_name: sale.unit_name || '',
+    inventory_id: sale.inventory_id || '',
+    item_name: sale.item_name || '',
+    quantity: Number(sale.quantity ?? 1),
+    customer_name: sale.customer_name || '',
+    customer_info: sale.customer_info || '',
+    listed_price: Number(sale.listed_price ?? sale.amount_received ?? 0),
+    amount_received: Number(sale.amount_received ?? 0),
+    sale_date: sale.sale_date || '',
+    appointment_date: sale.appointment_date || '',
+    description: sale.description || '',
+    product_type: sale.product_type || 'hizmet',
+    ship_due_date: sale.ship_due_date || '',
+    shipping_status: sale.shipping_status || '',
+    is_shipped: Number(sale.is_shipped ?? 0),
+    shipped_at: sale.shipped_at || '',
+    tracking_number: sale.tracking_number || '',
+    author_uid: sale.author_uid || '',
+    author_name: sale.author_name || '',
+    attachments: Array.isArray(sale.attachments)
+      ? sale.attachments.map((a) => ({
+          id: a.id,
+          original_name: a.original_name,
+          size_bytes: a.size_bytes,
+        }))
+      : [],
+    created_at: sale.created_at || '',
+  }));
+
+  const res = await fetch('/api/export/sales-zip', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ sales: payloadSales, scopeLabel }),
+  });
+
+  if (!res.ok) {
+    let msg = 'Satış belgeleri ZIP arşivi indirilemedi.';
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) msg = json.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${safeDownloadSlug(scopeLabel)}_Satis_Belgeleri.zip`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+  await recordHighCouncilLog({
+    actor,
+    actionType: 'Satış Belgeleri ZIP İndirildi',
+    description: `${actor.full_name}, "${scopeLabel}" kapsamındaki ${payloadSales.length} satış kaydını ayrı PDF belgeleri (ZIP) olarak indirdi.`,
+  });
+}
+
 // =========================================================================
 // MODULE 1: YÖNETİM KADROSU (STRICTLY TOP EXECUTIVE ONLY)
 // =========================================================================
