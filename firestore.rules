@@ -534,9 +534,10 @@ service cloud.firestore {
           'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
           'inventory_id', 'item_name', 'quantity', 'customer_name',
           'customer_info', 'listed_price', 'amount_received', 'sale_date',
-          'appointment_date', 'description', 'product_type', 'ship_due_date',
-          'shipping_status', 'is_shipped', 'shipped_at', 'tracking_number',
-          'author_uid', 'author_name', 'attachment_ids',
+          'appointment_date', 'appointment_time', 'description', 'product_type',
+          'ship_due_date', 'shipping_status', 'is_shipped', 'shipped_at',
+          'tracking_number', 'is_completed', 'completed_at', 'completed_by_name',
+          'reminder_sent_at', 'author_uid', 'author_name', 'attachment_ids',
           'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
           'created_at'
         ]) &&
@@ -554,6 +555,7 @@ service cloud.firestore {
         isNum(data.amount_received, 0, 100000000) &&
         isStr(data.sale_date, 4, 30) &&
         isOptStr(data, 'appointment_date', 30) &&
+        isOptStr(data, 'appointment_time', 30) &&
         isOptStr(data, 'description', 2000) &&
         data.product_type in ['fiziki', 'dijital', 'hizmet'] &&
         isOptStr(data, 'ship_due_date', 30) &&
@@ -561,6 +563,10 @@ service cloud.firestore {
         (!('is_shipped' in data) || isFlag(data.is_shipped)) &&
         isOptStr(data, 'shipped_at', 40) &&
         isOptStr(data, 'tracking_number', 120) &&
+        (!('is_completed' in data) || isFlag(data.is_completed)) &&
+        isOptStr(data, 'completed_at', 40) &&
+        isOptStr(data, 'completed_by_name', 120) &&
+        isOptStr(data, 'reminder_sent_at', 40) &&
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
         (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
@@ -1314,15 +1320,22 @@ service cloud.firestore {
         isCreatedNow(incoming());
       allow update: if isValidId(docId) && isActiveUser() &&
         isValidSale(incoming(), docId) &&
-        canEditUnit(existing().unit_id) &&
         incoming().author_uid == existing().author_uid &&
         incoming().created_at == existing().created_at &&
         (!('is_archived' in existing()) || existing().is_archived == 0) && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
-          (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
-            incoming().is_archived == 1 &&
-            isStr(incoming().archived_by_name, 1, 120) &&
-            isStr(incoming().archived_at, 4, 40))
+          (canEditUnit(existing().unit_id) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+              incoming().is_archived == 1 &&
+              isStr(incoming().archived_by_name, 1, 120) &&
+              isStr(incoming().archived_at, 4, 40))
+          )) ||
+          ((isFullViewer() || isCouncilChairOf(existing().council_id) || canEditUnit(existing().unit_id)) &&
+            (!('is_completed' in existing()) || existing().is_completed == 0) &&
+            (!('reminder_sent_at' in existing()) || existing().reminder_sent_at == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
+            isStr(incoming().reminder_sent_at, 4, 40))
         );
       allow delete: if false;
     }

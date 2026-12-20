@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Archive,
   Check,
+  CheckCircle2,
+  Clock,
   Download,
   Edit3,
   FilePlus2,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   adjustInventoryItem,
+  checkAndSendOverdueSaleReminders,
   createAuditMinute,
   createAuditReport,
   createDevelopment,
@@ -30,6 +33,7 @@ import {
   exportSalesZip,
   exportSingleSalePdf,
   formatCurrency,
+  getSaleOverdueStatus,
   getScopeRank,
   hasUnitAuditPermission,
   isRestrictedUnitMember,
@@ -47,6 +51,7 @@ import {
   SALE_ARCHIVE_META,
   sendCorrespondence,
   softDeleteSale,
+  toggleSaleCompleted,
   updateMarketingGoal,
   updateSaleShipping,
   type SaleArchiveKind,
@@ -121,7 +126,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
   // Sales & Inventory state
   const [sales, setSales] = useState<SaleRecord[]>([]);
-  const [saleViewFilter, setSaleViewFilter] = useState<'active' | 'archived'>('active');
+  const [saleViewFilter, setSaleViewFilter] = useState<'active' | 'pending' | 'archived'>('active');
   const [saleToDelete, setSaleToDelete] = useState<SaleRecord | null>(null);
   const [deleteSaleKind, setDeleteSaleKind] = useState<SaleArchiveKind>('delete');
   const [deleteSaleReason, setDeleteSaleReason] = useState('');
@@ -148,6 +153,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const [saleAmount, setSaleAmount] = useState(0);
   const [saleDate, setSaleDate] = useState(todayStr);
   const [saleAppDate, setSaleAppDate] = useState('');
+  const [saleAppTime, setSaleAppTime] = useState('');
   const [saleDesc, setSaleDesc] = useState('');
   const [saleProductType, setSaleProductType] = useState<'fiziki' | 'dijital' | 'hizmet'>(
     panelType === 'store' ? 'fiziki' : 'hizmet'
@@ -259,6 +265,23 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       if (['advisory', 'academy', 'library', 'deck', 'store'].includes(panelType)) {
         const sList = await listSales(currentUser, unit.id);
         setSales(sList);
+        const hasUnremindedOverdue = sList.some(
+          (s) =>
+            Number(s.is_archived || 0) === 0 &&
+            Number(s.is_completed || 0) === 0 &&
+            !s.reminder_sent_at &&
+            getSaleOverdueStatus(s).overdue
+        );
+        if (hasUnremindedOverdue) {
+          void checkAndSendOverdueSaleReminders(currentUser, sList).then((sent) => {
+            if (sent > 0) {
+              listSales(currentUser, unit.id)
+                .then((refreshed) => setSales(refreshed))
+                .catch(() => {});
+              onDataChanged?.();
+            }
+          });
+        }
       }
       if (panelType === 'store') {
         const inv = await listInventory(currentUser, unit.id);
@@ -382,6 +405,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         amount_received: saleAmount,
         sale_date: saleDate,
         appointment_date: saleAppDate || '',
+        appointment_time: saleAppTime || '',
         description: saleDesc,
         product_type: panelType === 'store' ? saleProductType : 'hizmet',
         ship_due_date: shipDueDate || '',
@@ -399,6 +423,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       setSaleListedPrice(0);
       setSaleAmount(0);
       setSaleAppDate('');
+      setSaleAppTime('');
       setSaleDesc('');
       setShipDueDate('');
       setIsShipped(false);
@@ -429,6 +454,24 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       showSuccess('Sipariş kargo durumu güncellendi.');
     } catch (err) {
       showError(err);
+    }
+  };
+
+  const handleToggleSaleCompleted = async (sale: SaleRecord, completed: boolean) => {
+    setNotice(null);
+    setDownloadingSaleKey(`cmp-${sale.id}`);
+    try {
+      await toggleSaleCompleted(currentUser, sale, completed);
+      await loadAll();
+      showSuccess(
+        completed
+          ? `"${sale.item_name}" satış kaydı tamamlandı olarak işaretlendi.`
+          : `"${sale.item_name}" satış kaydı tekrar bekliyor durumuna alındı.`
+      );
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDownloadingSaleKey(null);
     }
   };
 
@@ -801,6 +844,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     () => sales.filter((s) => Number(s.is_archived || 0) === 0),
     [sales]
   );
+  const pendingSales = useMemo(
+    () => activeSales.filter((s) => Number(s.is_completed || 0) === 0),
+    [activeSales]
+  );
+  const overdueSales = useMemo(
+    () => pendingSales.filter((s) => getSaleOverdueStatus(s).overdue),
+    [pendingSales]
+  );
   const archivedSales = useMemo(
     () => sales.filter((s) => Number(s.is_archived || 0) === 1),
     [sales]
@@ -1153,8 +1204,8 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className={panelType === 'advisory' ? '' : 'col-span-2'}>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
                   <label className="block text-xs text-[#D1D5DB] mb-1">Satış Tarihi</label>
                   <input
                     type="date"
@@ -1164,17 +1215,30 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
                   />
                 </div>
-                {panelType === 'advisory' && (
-                  <div>
-                    <label className="block text-xs text-[#D1D5DB] mb-1">Randevu Tarihi</label>
-                    <input
-                      type="date"
-                      value={saleAppDate}
-                      onChange={(e) => setSaleAppDate(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                    />
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">
+                    Randevu Tarihi {panelType === 'advisory' ? '' : '(Ops.)'}
+                  </label>
+                  <input
+                    type="date"
+                    value={saleAppDate}
+                    onChange={(e) => setSaleAppDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#D1D5DB] mb-1">
+                    Randevu Saati (Ops.)
+                  </label>
+                  <input
+                    type="text"
+                    value={saleAppTime}
+                    onChange={(e) => setSaleAppTime(e.target.value)}
+                    placeholder="Örn: 14:30"
+                    maxLength={30}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] font-mono"
+                  />
+                </div>
               </div>
 
               {panelType === 'store' && saleProductType === 'fiziki' && (
@@ -1299,6 +1363,17 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setSaleViewFilter('pending')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      saleViewFilter === 'pending'
+                        ? 'bg-amber-600/90 text-white font-semibold'
+                        : 'text-[#D1D5DB] hover:text-white'
+                    }`}
+                  >
+                    Bekleyen ({pendingSales.length})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setSaleViewFilter('archived')}
                     className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
                       saleViewFilter === 'archived'
@@ -1327,23 +1402,55 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
               </div>
             </div>
 
-            {(saleViewFilter === 'active' ? activeSales : archivedSales).length === 0 ? (
+            {overdueSales.length > 0 && (
+              <div className="rounded-xl border border-amber-500/45 bg-amber-950/35 p-3.5 flex items-start gap-2.5 text-xs text-amber-100">
+                <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">
+                    {overdueSales.length} satış kaydında randevu / teslimat süresi geçti veya henüz
+                    tamamlandı işaretlenmedi.
+                  </span>{' '}
+                  İşlem tamamlandıysa ilgili satışın üzerindeki <strong>Tamamlandı</strong> butonuna
+                  tıklayın.
+                </div>
+              </div>
+            )}
+
+            {(saleViewFilter === 'active'
+              ? activeSales
+              : saleViewFilter === 'pending'
+                ? pendingSales
+                : archivedSales
+            ).length === 0 ? (
               <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-sm text-[#9CA3AF]">
                 {saleViewFilter === 'active'
                   ? 'Henüz aktif satış kaydı bulunmamaktadır.'
-                  : 'Silinen satış kaydı bulunmamaktadır.'}
+                  : saleViewFilter === 'pending'
+                    ? 'Bekleyen / tamamlanmamış satış kaydı bulunmamaktadır.'
+                    : 'Silinen veya iptal edilen satış kaydı bulunmamaktadır.'}
               </div>
             ) : (
-              (saleViewFilter === 'active' ? activeSales : archivedSales).map((s) => {
+              (saleViewFilter === 'active'
+                ? activeSales
+                : saleViewFilter === 'pending'
+                  ? pendingSales
+                  : archivedSales
+              ).map((s) => {
                 const isDeleted = Number(s.is_archived || 0) === 1;
+                const isCompleted = !isDeleted && Number(s.is_completed || 0) === 1;
+                const overdueInfo = !isDeleted && !isCompleted ? getSaleOverdueStatus(s) : null;
                 const archiveInfo = isDeleted ? parseSaleArchiveInfo(s.archive_reason) : null;
-                const cardBorderClass = !isDeleted
-                  ? 'border-[#C4C9D4]/25 bg-[#0E0C12]'
-                  : archiveInfo?.kind === 'refund'
+                const cardBorderClass = isDeleted
+                  ? archiveInfo?.kind === 'refund'
                     ? 'border-amber-500/45 bg-amber-950/20'
                     : archiveInfo?.kind === 'mistake'
                       ? 'border-purple-400/45 bg-purple-950/25'
-                      : 'border-rose-500/40 bg-rose-950/20';
+                      : 'border-rose-500/40 bg-rose-950/20'
+                  : isCompleted
+                    ? 'border-emerald-500/40 bg-emerald-950/15'
+                    : overdueInfo?.overdue
+                      ? 'border-amber-500/50 bg-amber-950/15'
+                      : 'border-[#C4C9D4]/25 bg-[#0E0C12]';
                 const noticeBoxClass =
                   archiveInfo?.kind === 'refund'
                     ? 'text-amber-100 bg-amber-950/40 border-amber-500/40'
@@ -1356,10 +1463,29 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                   className={`border rounded-xl p-5 space-y-2.5 ${cardBorderClass}`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <h4 className="font-serif text-lg font-semibold text-white">
-                        {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
-                      </h4>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-serif text-lg font-semibold text-white">
+                          {s.item_name} {s.quantity > 1 ? `(${s.quantity} adet)` : ''}
+                        </h4>
+                        {!isDeleted && isCompleted && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border border-emerald-500/45 bg-emerald-950/60 text-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Tamamlandı</span>
+                          </span>
+                        )}
+                        {!isDeleted && !isCompleted && overdueInfo?.overdue && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border border-amber-500/50 bg-amber-950/60 text-amber-100">
+                            <Clock className="w-3 h-3" />
+                            <span>Süresi Geçti · Bekliyor</span>
+                          </span>
+                        )}
+                        {!isDeleted && !isCompleted && !overdueInfo?.overdue && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border border-[#C4C9D4]/30 bg-[#17131E] text-[#D1D5DB]">
+                            <span>Bekliyor</span>
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={`font-mono tabular-nums text-sm font-semibold ${
                           isDeleted ? 'text-rose-200 line-through' : 'text-[#EAECEF]'
@@ -1369,6 +1495,34 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {canEdit && !isDeleted && (
+                        <button
+                          type="button"
+                          disabled={downloadingSaleKey !== null}
+                          onClick={() => handleToggleSaleCompleted(s, !isCompleted)}
+                          className={
+                            isCompleted
+                              ? 'inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-[#C4C9D4]/35 bg-[#0B090E] hover:border-white text-[#E5E7EB] cursor-pointer whitespace-nowrap disabled:opacity-60'
+                              : 'inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-emerald-400/60 bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer whitespace-nowrap disabled:opacity-60'
+                          }
+                        >
+                          {isCompleted ? (
+                            <>
+                              <RotateCcw className="w-3 h-3" />
+                              <span>
+                                {downloadingSaleKey === `cmp-${s.id}` ? 'Güncelleniyor...' : 'Geri Al'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>
+                                {downloadingSaleKey === `cmp-${s.id}` ? 'İşaretleniyor...' : 'Tamamlandı'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={downloadingSaleKey !== null}
@@ -1415,6 +1569,19 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       )}
                     </div>
                   </div>
+                  {isCompleted && (
+                    <div className="text-[11px] text-emerald-200 bg-emerald-950/35 border border-emerald-500/35 rounded-lg px-3 py-1.5">
+                      <span className="font-semibold">Tamamlandı:</span>{' '}
+                      {s.completed_by_name || 'Yetkili'}
+                      {s.completed_at ? ` · ${s.completed_at.slice(0, 16).replace('T', ' ')}` : ''}
+                    </div>
+                  )}
+                  {!isDeleted && !isCompleted && overdueInfo?.overdue && (
+                    <div className="text-[11px] text-amber-100 bg-amber-950/40 border border-amber-500/40 rounded-lg px-3 py-1.5">
+                      <span className="font-semibold">Uyarı:</span> {overdueInfo.label}
+                      {s.reminder_sent_at ? ' · Bildirim kanalına bir kez uyarı gönderildi.' : ''}
+                    </div>
+                  )}
                   {isDeleted && archiveInfo && (
                     <div className={`text-[11px] border rounded-lg px-3 py-2 ${noticeBoxClass}`}>
                       <span className="font-semibold">
@@ -1434,7 +1601,10 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                     {s.appointment_date && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>Randevu: {s.appointment_date}</span>
+                        <span className="font-mono text-[#EAECEF]">
+                          Randevu: {s.appointment_date}
+                          {s.appointment_time ? ` ${s.appointment_time}` : ''}
+                        </span>
                       </>
                     )}
                     {s.product_type !== 'hizmet' && (

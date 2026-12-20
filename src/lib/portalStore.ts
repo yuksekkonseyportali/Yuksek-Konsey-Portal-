@@ -8,6 +8,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -1649,6 +1650,7 @@ export async function createSale(
     amount_received: number;
     sale_date: string;
     appointment_date: string;
+    appointment_time?: string;
     description: string;
     product_type: 'fiziki' | 'dijital' | 'hizmet';
     ship_due_date: string;
@@ -1701,6 +1703,7 @@ export async function createSale(
       amount_received: Math.max(0, Number(data.amount_received || 0)),
       sale_date: data.sale_date,
       appointment_date: data.appointment_date || '',
+      appointment_time: (data.appointment_time || '').trim().slice(0, 30),
       description: data.description.trim(),
       product_type: data.product_type,
       ship_due_date: data.ship_due_date || '',
@@ -1708,6 +1711,10 @@ export async function createSale(
       is_shipped: data.is_shipped ? 1 : 0,
       shipped_at: data.shipped_at || '',
       tracking_number: data.tracking_number || '',
+      is_completed: 0,
+      completed_at: '',
+      completed_by_name: '',
+      reminder_sent_at: '',
       author_uid: user.uid,
       author_name: user.full_name,
       attachment_ids: data.attachment_ids,
@@ -1753,6 +1760,233 @@ export async function updateSaleShipping(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
   }
+}
+
+export function getSaleOverdueStatus(
+  sale: Partial<SaleRecord>,
+  now: Date = new Date()
+): { overdue: boolean; reason: 'appointment' | 'shipping' | 'stale' | null; label: string } {
+  if (Number(sale.is_archived || 0) === 1 || Number(sale.is_completed || 0) === 1) {
+    return { overdue: false, reason: null, label: '' };
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+  // 1. Appointment date & optional time passed
+  if (sale.appointment_date) {
+    const appDate = String(sale.appointment_date).trim();
+    const appTime = String(sale.appointment_time || '').trim();
+    const timeMatch = appTime.match(/(\d{1,2})[:.](\d{2})/);
+    if (timeMatch) {
+      const hh = pad(Math.min(23, Math.max(0, Number(timeMatch[1]))));
+      const mm = pad(Math.min(59, Math.max(0, Number(timeMatch[2]))));
+      const dueTs = new Date(`${appDate}T${hh}:${mm}:00`).getTime();
+      if (!Number.isNaN(dueTs) && now.getTime() >= dueTs) {
+        return {
+          overdue: true,
+          reason: 'appointment',
+          label: `Randevu zamanı geçti (${appDate} ${hh}:${mm})`,
+        };
+      }
+      if (!Number.isNaN(dueTs)) {
+        return { overdue: false, reason: null, label: '' };
+      }
+    } else if (appDate < todayStr) {
+      return {
+        overdue: true,
+        reason: 'appointment',
+        label: `Randevu tarihi geçti (${appDate})`,
+      };
+    } else {
+      return { overdue: false, reason: null, label: '' };
+    }
+  }
+
+  // 2. Physical shipping due date passed
+  if (
+    sale.product_type === 'fiziki' &&
+    Number(sale.is_shipped || 0) === 0 &&
+    sale.ship_due_date
+  ) {
+    const dueDate = String(sale.ship_due_date).trim();
+    if (dueDate < todayStr) {
+      return {
+        overdue: true,
+        reason: 'shipping',
+        label: `Kargo / teslimat tarihi geçti (${dueDate})`,
+      };
+    }
+    return { overdue: false, reason: null, label: '' };
+  }
+
+  // 3. Uncompleted sale older than 3 days (72h)
+  if (sale.sale_date) {
+    const saleTs = new Date(`${String(sale.sale_date).trim()}T12:00:00`).getTime();
+    if (!Number.isNaN(saleTs)) {
+      const diffDays = (now.getTime() - saleTs) / (1000 * 3600 * 24);
+      if (diffDays >= 3) {
+        return {
+          overdue: true,
+          reason: 'stale',
+          label: `${Math.floor(diffDays)} gündür tamamlandı olarak işaretlenmedi`,
+        };
+      }
+    }
+  }
+
+  return { overdue: false, reason: null, label: '' };
+}
+
+export async function toggleSaleCompleted(
+  user: PortalUser,
+  sale: Partial<SaleRecord> & { id: string; council_id: string; unit_id: string },
+  completed: boolean
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+  const patch: Record<string, unknown> = completed
+    ? {
+        is_completed: 1,
+        completed_at: nowIso,
+        completed_by_name: user.full_name,
+      }
+    : {
+        is_completed: 0,
+        completed_at: '',
+        completed_by_name: '',
+      };
+
+  if (completed && sale.product_type === 'fiziki') {
+    patch.shipping_status = 'Tamamlandı';
+    patch.is_shipped = 1;
+    patch.shipped_at = sale.shipped_at || todayStr;
+  }
+
+  try {
+    await updateDoc(doc(db, 'sales', sale.id), patch);
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: completed ? 'Satış Tamamlandı' : 'Satış Tamamlanma Geri Alındı',
+      description: `${user.full_name}, ${sale.unit_name || '-'} birimindeki "${sale.item_name || 'Satış'}" (${sale.customer_name || '-'} · ${formatCurrency(Number(sale.amount_received || 0))}) kaydını ${completed ? 'tamamlandı olarak işaretledi' : 'tekrar bekliyor durumuna aldı'}.`,
+      councilName: sale.council_name || '',
+      unitName: sale.unit_name || '',
+      relatedEntityType: 'sale',
+      relatedEntityId: sale.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
+  }
+}
+
+export async function checkAndSendOverdueSaleReminders(
+  user: PortalUser,
+  preloadedSales?: SaleRecord[]
+): Promise<number> {
+  // Only authorized viewers/managers who have permission to stamp reminder_sent_at
+  const allowed =
+    user.scope === 'top_executive' ||
+    user.scope === 'high_council' ||
+    user.scope === 'council_chair' ||
+    user.scope === 'unit_head';
+  if (!allowed) return 0;
+
+  let candidates: SaleRecord[] = [];
+  if (preloadedSales) {
+    candidates = preloadedSales;
+  } else {
+    try {
+      let q;
+      if (isFullViewerUser(user)) {
+        q = query(collection(db, 'sales'), limit(300));
+      } else if (user.scope === 'council_chair' && user.council_id) {
+        q = query(collection(db, 'sales'), where('council_id', '==', user.council_id), limit(200));
+      } else if (user.unit_id) {
+        q = query(collection(db, 'sales'), where('unit_id', '==', user.unit_id), limit(200));
+      } else {
+        return 0;
+      }
+      const snap = await getDocs(q);
+      candidates = snap.docs.map((d) => ({
+        ...(d.data() as Omit<SaleRecord, 'attachments' | 'created_at'>),
+        attachments: [],
+        created_at: tsToIso(d.data().created_at),
+      }));
+    } catch {
+      return 0;
+    }
+  }
+
+  const now = new Date();
+  const dueList = candidates
+    .filter(
+      (s) =>
+        Boolean(s.id) &&
+        Number(s.is_archived || 0) === 0 &&
+        Number(s.is_completed || 0) === 0 &&
+        !s.reminder_sent_at &&
+        getSaleOverdueStatus(s, now).overdue
+    )
+    .slice(0, 15);
+
+  if (dueList.length === 0) return 0;
+
+  const directory = await getActiveDirectory();
+  let sentCount = 0;
+
+  for (const sale of dueList) {
+    const status = getSaleOverdueStatus(sale, now);
+    if (!status.overdue) continue;
+    const saleRef = doc(db, 'sales', sale.id);
+    const stampIso = new Date().toISOString();
+    let claimed = false;
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(saleRef);
+        if (!snap.exists()) return;
+        const d = snap.data();
+        if (
+          Number(d.is_archived || 0) === 1 ||
+          Number(d.is_completed || 0) === 1 ||
+          Boolean(d.reminder_sent_at)
+        ) {
+          return;
+        }
+        tx.update(saleRef, { reminder_sent_at: stampIso });
+        claimed = true;
+      });
+    } catch {
+      claimed = false;
+    }
+
+    if (!claimed) continue;
+
+    // Recipients: unit's authority (unit_head + author), council chair, and top executives
+    const recipientUids = new Set<string>();
+    if (sale.author_uid) recipientUids.add(sale.author_uid);
+    for (const dirUser of directory) {
+      if (dirUser.scope === 'top_executive') {
+        recipientUids.add(dirUser.uid);
+      } else if (dirUser.scope === 'council_chair' && dirUser.council_id === sale.council_id) {
+        recipientUids.add(dirUser.uid);
+      } else if (dirUser.scope === 'unit_head' && dirUser.unit_id === sale.unit_id) {
+        recipientUids.add(dirUser.uid);
+      }
+    }
+
+    const title =
+      status.reason === 'appointment'
+        ? `Randevu Uyarısı: ${sale.item_name}`
+        : status.reason === 'shipping'
+          ? `Teslimat / Kargo Uyarısı: ${sale.item_name}`
+          : `Tamamlanmamış Satış: ${sale.item_name}`;
+    const body = `${sale.unit_name || 'Birim'} — ${status.label}. Müşteri: ${sale.customer_name || '-'} (${formatCurrency(Number(sale.amount_received || 0))}). İşlem veya teslimat tamamlandıysa Satış Kayıtları bölümünden "Tamamlandı" olarak işaretleyin.`;
+
+    await sendNotifications([...recipientUids], 'randevu', title, body, 'notifications');
+    sentCount += 1;
+  }
+
+  return sentCount;
 }
 
 export type SaleArchiveKind = 'delete' | 'refund' | 'mistake';
@@ -4377,6 +4611,7 @@ export async function exportSingleSalePdf(
     amount_received: Number(sale.amount_received ?? 0),
     sale_date: sale.sale_date || '',
     appointment_date: sale.appointment_date || '',
+    appointment_time: sale.appointment_time || '',
     description: sale.description || '',
     product_type: sale.product_type || 'hizmet',
     ship_due_date: sale.ship_due_date || '',
@@ -4384,6 +4619,9 @@ export async function exportSingleSalePdf(
     is_shipped: Number(sale.is_shipped ?? 0),
     shipped_at: sale.shipped_at || '',
     tracking_number: sale.tracking_number || '',
+    is_completed: Number(sale.is_completed ?? 0),
+    completed_at: sale.completed_at || '',
+    completed_by_name: sale.completed_by_name || '',
     author_uid: sale.author_uid || '',
     author_name: sale.author_name || '',
     attachments: Array.isArray(sale.attachments)
@@ -4461,6 +4699,7 @@ export async function exportSalesZip(
     amount_received: Number(sale.amount_received ?? 0),
     sale_date: sale.sale_date || '',
     appointment_date: sale.appointment_date || '',
+    appointment_time: sale.appointment_time || '',
     description: sale.description || '',
     product_type: sale.product_type || 'hizmet',
     ship_due_date: sale.ship_due_date || '',
@@ -4468,6 +4707,9 @@ export async function exportSalesZip(
     is_shipped: Number(sale.is_shipped ?? 0),
     shipped_at: sale.shipped_at || '',
     tracking_number: sale.tracking_number || '',
+    is_completed: Number(sale.is_completed ?? 0),
+    completed_at: sale.completed_at || '',
+    completed_by_name: sale.completed_by_name || '',
     author_uid: sale.author_uid || '',
     author_name: sale.author_name || '',
     attachments: Array.isArray(sale.attachments)

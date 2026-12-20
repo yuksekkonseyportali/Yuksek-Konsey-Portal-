@@ -42,6 +42,7 @@ import { UnitWorkspace } from './components/UnitWorkspace';
 import { auth, PortalErrorBoundary } from './lib/firebase';
 import {
   canUserManageTaskPool,
+  checkAndSendOverdueSaleReminders,
   type DashboardPayload,
   fetchDashboard,
   fetchStructure,
@@ -95,6 +96,7 @@ function PortalShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const initializedViewUidRef = useRef<string | null>(null);
+  const overdueCheckUidRef = useRef<string | null>(null);
 
   const applyInitialViewForUser = useCallback((loggedUser: PortalUser) => {
     if (initializedViewUidRef.current === loggedUser.uid) return;
@@ -185,6 +187,12 @@ function PortalShell() {
   useEffect(() => {
     if (user) {
       loadStructureAndDashboard(user);
+      if (overdueCheckUidRef.current !== user.uid) {
+        overdueCheckUidRef.current = user.uid;
+        void checkAndSendOverdueSaleReminders(user).then((sent) => {
+          if (sent > 0) void loadStructureAndDashboard(user);
+        });
+      }
     }
   }, [user, loadStructureAndDashboard]);
 
@@ -213,6 +221,7 @@ function PortalShell() {
   const handleLogout = async () => {
     const active = user;
     initializedViewUidRef.current = null;
+    overdueCheckUidRef.current = null;
     setUser(null);
     setBootstrapFbUser(null);
     setDashboard(null);

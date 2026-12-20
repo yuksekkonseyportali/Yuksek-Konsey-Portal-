@@ -188,6 +188,7 @@ export interface SaleRecord {
   amount_received: number;
   sale_date: string;
   appointment_date: string;
+  appointment_time?: string;
   description: string;
   product_type: 'fiziki' | 'dijital' | 'hizmet';
   ship_due_date: string;
@@ -195,6 +196,10 @@ export interface SaleRecord {
   is_shipped: number;
   shipped_at: string;
   tracking_number: string;
+  is_completed?: number;
+  completed_at?: string;
+  completed_by_name?: string;
+  reminder_sent_at?: string;
   author_uid: string;
   author_name: string;
   attachment_ids?: string[];
@@ -413,7 +418,8 @@ export interface PortalNotification {
     | 'gorev'
     | 'kargo'
     | 'duyuru'
-    | 'gorev_cevabi';
+    | 'gorev_cevabi'
+    | 'randevu';
   title: string;
   body: string;
   link_section: string;

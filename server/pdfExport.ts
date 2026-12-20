@@ -357,6 +357,7 @@ export interface SaleExportPayload {
   amount_received?: number;
   sale_date?: string;
   appointment_date?: string;
+  appointment_time?: string;
   description?: string;
   product_type?: string;
   ship_due_date?: string;
@@ -364,6 +365,9 @@ export interface SaleExportPayload {
   is_shipped?: number;
   shipped_at?: string;
   tracking_number?: string;
+  is_completed?: number;
+  completed_at?: string;
+  completed_by_name?: string;
   author_uid?: string;
   author_name?: string;
   attachments?: Array<{
@@ -616,17 +620,28 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
     // 1. Genel Satış & Kurumsal Bilgiler
     drawSectionHeading('1. Genel Satış ve Birim Bilgileri');
     drawFieldRow([
-      { label: 'Satış Kayıt No', value: String(sale.id || '-'), weight: 1.2 },
-      { label: 'Satış Tarihi', value: String(sale.sale_date || '-'), weight: 0.9 },
+      { label: 'Satış Kayıt No', value: String(sale.id || '-'), weight: 1.1 },
+      { label: 'Satış Tarihi', value: String(sale.sale_date || '-'), weight: 0.8 },
       {
-        label: 'Randevu Tarihi',
-        value: sale.appointment_date ? String(sale.appointment_date) : 'Belirtilmedi',
-        weight: 0.9,
+        label: 'Randevu Tarihi / Saati',
+        value: sale.appointment_date
+          ? `${sale.appointment_date}${sale.appointment_time ? ` · ${sale.appointment_time}` : ''}`
+          : 'Belirtilmedi',
+        weight: 1.1,
       },
     ]);
     drawFieldRow([
       { label: 'Bağlı Kurul', value: String(sale.council_name || sale.council_id || '-') },
       { label: 'Satışı Yapan Birim', value: String(sale.unit_name || sale.unit_id || '-') },
+      {
+        label: 'Tamamlanma Durumu',
+        value:
+          Number(sale.is_completed || 0) === 1
+            ? `Tamamlandı${sale.completed_by_name ? ` (${sale.completed_by_name})` : ''}${sale.completed_at ? ` · ${String(sale.completed_at).slice(0, 16).replace('T', ' ')}` : ''}`
+            : 'Tamamlanmadı / Bekliyor',
+        highlight: Number(sale.is_completed || 0) === 1,
+        valueColor: Number(sale.is_completed || 0) === 1 ? '#166534' : '#92400E',
+      },
     ]);
 
     // 2. Ürün / Hizmet ve Ücret Bilgileri

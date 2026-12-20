@@ -204,19 +204,37 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {notifications.map((n) => (
+              {notifications.map((n) => {
+                const isSaleWarning = n.category === 'randevu';
+                const catLabel =
+                  n.category === 'randevu'
+                    ? 'RANDEVU / SATIŞ UYARISI'
+                    : n.category === 'gorev_cevabi'
+                      ? 'GÖREV CEVABI'
+                      : n.category === 'rapor_yanit'
+                        ? 'RAPOR YANITI'
+                        : n.category.toUpperCase();
+                return (
                 <div
                   key={n.id}
                   className={`border rounded-xl p-4 flex flex-wrap items-start justify-between gap-3 ${
                     n.is_read
                       ? 'border-[#C4C9D4]/20 bg-[#070609] opacity-85'
-                      : 'border-white/50 bg-[#0E0C12]'
+                      : isSaleWarning
+                        ? 'border-amber-400/60 bg-amber-950/25'
+                        : 'border-white/50 bg-[#0E0C12]'
                   }`}
                 >
                   <div className="space-y-1">
                     <div className="text-xs text-[#B8BDC7]">
-                      <span className="text-[#E5E7EB] font-semibold uppercase">{n.category}</span> ·{' '}
-                      <span className="font-mono tabular-nums">{formatDateTime(n.created_at)}</span>
+                      <span
+                        className={`font-semibold uppercase ${
+                          isSaleWarning ? 'text-amber-200' : 'text-[#E5E7EB]'
+                        }`}
+                      >
+                        {catLabel}
+                      </span>{' '}
+                      · <span className="font-mono tabular-nums">{formatDateTime(n.created_at)}</span>
                       {!n.is_read && <span className="text-white font-semibold"> · Okunmadı</span>}
                     </div>
                     <div className="font-medium text-sm text-white">{n.title}</div>
@@ -232,7 +250,8 @@ export const CommunicationsCenter: React.FC<CommunicationsCenterProps> = ({
                     </button>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

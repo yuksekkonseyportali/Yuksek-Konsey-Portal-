@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Archive,
   Building2,
+  CheckCircle2,
+  Clock,
   Crown,
   Download,
   ExternalLink,
@@ -18,9 +20,11 @@ import {
   exportSalesZip,
   exportSingleSalePdf,
   formatCurrency,
+  getSaleOverdueStatus,
   parseSaleArchiveInfo,
   SALE_ARCHIVE_META,
   softDeleteSale,
+  toggleSaleCompleted,
   type ArchiveCouncilStatSummary,
   type CollectedArchiveData,
   type SaleArchiveKind,
@@ -50,6 +54,16 @@ interface ArchiveItem {
   customer_name?: string;
   event_date?: string;
   sale_date?: string;
+  appointment_date?: string;
+  appointment_time?: string;
+  product_type?: string;
+  ship_due_date?: string;
+  is_shipped?: number;
+  shipped_at?: string;
+  is_completed?: number;
+  completed_at?: string;
+  completed_by_name?: string;
+  reminder_sent_at?: string;
   report_date?: string;
   minute_date?: string;
   entry_date?: string;
@@ -229,6 +243,30 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
     }
   };
 
+  const handleToggleSaleComplete = async (sale: Partial<SaleRecord>, completed: boolean) => {
+    if (!sale.id || !sale.council_id || !sale.unit_id) return;
+    setError(null);
+    setNotice(null);
+    setDownloadingKey(`sale-cmp-${sale.id}`);
+    try {
+      await toggleSaleCompleted(
+        currentUser,
+        sale as Partial<SaleRecord> & { id: string; council_id: string; unit_id: string },
+        completed
+      );
+      await loadArchive();
+      setNotice(
+        completed
+          ? `"${sale.item_name || 'Satış'}" tamamlandı olarak işaretlendi.`
+          : `"${sale.item_name || 'Satış'}" tekrar bekliyor durumuna alındı.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Durum güncellenemedi.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   const unifiedRecords = useMemo(() => {
     if (!archive) return [];
     const items: Array<{
@@ -241,6 +279,9 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
       title: string;
       detail: string;
       isDeleted?: boolean;
+      isCompleted?: boolean;
+      isOverdue?: boolean;
+      statusNote?: string;
       deleteKind?: SaleArchiveKind;
       deleteNote?: string;
       attachments?: FileAttachment[];
@@ -263,17 +304,35 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
 
     for (const s of archive.sales as ArchiveItem[]) {
       const isDel = Number(s.is_archived || 0) === 1;
+      const isCmp = !isDel && Number(s.is_completed || 0) === 1;
       const archInfo = isDel ? parseSaleArchiveInfo(s.archive_reason) : null;
+      const overdue = !isDel && !isCmp ? getSaleOverdueStatus(s as Partial<SaleRecord>) : null;
+      const appText = s.appointment_date
+        ? ` · Randevu: ${s.appointment_date}${s.appointment_time ? ` ${s.appointment_time}` : ''}`
+        : '';
       items.push({
         uid: `sale-${s.id}`,
         group: 'sales',
-        badge: archInfo ? `Satış (${archInfo.label})` : 'Satış',
+        badge: archInfo
+          ? `Satış (${archInfo.label})`
+          : isCmp
+            ? 'Satış (Tamamlandı)'
+            : overdue?.overdue
+              ? 'Satış (Süresi Geçti)'
+              : 'Satış (Bekliyor)',
         date: s.sale_date || String(s.created_at || '').slice(0, 10),
         source: `${s.council_name || ''} / ${s.unit_name || ''}`,
         author: s.author_name || '-',
         title: `${s.item_name || 'Satış'} (${s.quantity || 1} adet) — ${formatCurrency(Number(s.amount_received || 0))}`,
-        detail: `Müşteri: ${s.customer_name || '-'}${s.description ? ` · ${s.description}` : ''}`,
+        detail: `Müşteri: ${s.customer_name || '-'}${appText}${s.description ? ` · ${s.description}` : ''}`,
         isDeleted: isDel,
+        isCompleted: isCmp,
+        isOverdue: Boolean(overdue?.overdue),
+        statusNote: isCmp
+          ? `Tamamlandı: ${s.completed_by_name || 'Yetkili'}${s.completed_at ? ` (${String(s.completed_at).slice(0, 16).replace('T', ' ')})` : ''}`
+          : overdue?.overdue
+            ? `${overdue.label}${s.reminder_sent_at ? ' · Bildirim kanalına uyarı gönderildi.' : ''}`
+            : undefined,
         deleteKind: archInfo?.kind,
         deleteNote: archInfo
           ? `${archInfo.label} · ${s.archived_by_name || 'Yetkili'} (${String(s.archived_at || '-').slice(0, 16).replace('T', ' ')})${archInfo.detail ? ` · Sebep: ${archInfo.detail}` : ''}`
@@ -859,20 +918,28 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
         ) : (
           <div className="space-y-3">
             {unifiedRecords.map((item) => {
-              const cardTone = !item.isDeleted
-                ? 'border-[#C4C9D4]/25 bg-[#0E0C12]'
-                : item.deleteKind === 'refund'
+              const cardTone = item.isDeleted
+                ? item.deleteKind === 'refund'
                   ? 'border-amber-500/45 bg-amber-950/20'
                   : item.deleteKind === 'mistake'
                     ? 'border-purple-400/45 bg-purple-950/25'
-                    : 'border-rose-500/40 bg-rose-950/20';
-              const badgeTone = !item.isDeleted
-                ? 'bg-[#17131E] border border-[#C4C9D4]/30 text-[#EAECEF]'
-                : item.deleteKind === 'refund'
+                    : 'border-rose-500/40 bg-rose-950/20'
+                : item.isCompleted
+                  ? 'border-emerald-500/40 bg-emerald-950/15'
+                  : item.isOverdue
+                    ? 'border-amber-500/50 bg-amber-950/15'
+                    : 'border-[#C4C9D4]/25 bg-[#0E0C12]';
+              const badgeTone = item.isDeleted
+                ? item.deleteKind === 'refund'
                   ? 'bg-amber-950/60 border border-amber-500/45 text-amber-100'
                   : item.deleteKind === 'mistake'
                     ? 'bg-purple-950/65 border border-purple-400/45 text-purple-100'
-                    : 'bg-rose-950/60 border border-rose-500/40 text-rose-200';
+                    : 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
+                : item.isCompleted
+                  ? 'bg-emerald-950/60 border border-emerald-500/45 text-emerald-200'
+                  : item.isOverdue
+                    ? 'bg-amber-950/60 border border-amber-500/45 text-amber-100'
+                    : 'bg-[#17131E] border border-[#C4C9D4]/30 text-[#EAECEF]';
               const noteTone =
                 item.deleteKind === 'refund'
                   ? 'text-amber-100 bg-amber-950/40 border-amber-500/40'
@@ -897,6 +964,32 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                     </span>
                     {item.saleRecord && (
                       <>
+                        {canEditSales && !item.isDeleted && (
+                          <button
+                            type="button"
+                            disabled={downloadingKey !== null}
+                            onClick={() =>
+                              handleToggleSaleComplete(item.saleRecord!, !item.isCompleted)
+                            }
+                            className={
+                              item.isCompleted
+                                ? 'inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-[#C4C9D4]/35 bg-[#0B090E] hover:border-white text-[#E5E7EB] cursor-pointer whitespace-nowrap disabled:opacity-60'
+                                : 'inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-emerald-400/60 bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer whitespace-nowrap disabled:opacity-60'
+                            }
+                          >
+                            {item.isCompleted ? (
+                              <>
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Geri Al</span>
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Tamamlandı</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={downloadingKey !== null}
@@ -948,6 +1041,22 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                 <div className={`font-serif text-lg font-semibold ${item.isDeleted ? 'text-rose-100 line-through' : 'text-white'}`}>
                   {item.title}
                 </div>
+                {item.statusNote && (
+                  <div
+                    className={`text-[11px] border rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 ${
+                      item.isCompleted
+                        ? 'text-emerald-200 bg-emerald-950/35 border-emerald-500/35'
+                        : 'text-amber-100 bg-amber-950/40 border-amber-500/40'
+                    }`}
+                  >
+                    {item.isCompleted ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{item.statusNote}</span>
+                  </div>
+                )}
                 {item.deleteNote && (
                   <div className={`text-[11px] border rounded-lg px-2.5 py-1.5 ${noteTone}`}>
                     {item.deleteNote}
