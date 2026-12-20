@@ -1325,12 +1325,13 @@ service cloud.firestore {
         (!('is_archived' in existing()) || existing().is_archived == 0) && (
           (canEditUnit(existing().unit_id) && (
             incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) ||
             (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
               incoming().is_archived == 1 &&
               isStr(incoming().archived_by_name, 1, 120) &&
               isStr(incoming().archived_at, 4, 40))
           )) ||
+          ((canEditUnit(existing().unit_id) || isCouncilChairOf(existing().council_id)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at'])) ||
           ((isFullViewer() || isCouncilChairOf(existing().council_id) || canEditUnit(existing().unit_id)) &&
             (!('is_completed' in existing()) || existing().is_completed == 0) &&
             (!('reminder_sent_at' in existing()) || existing().reminder_sent_at == '') &&

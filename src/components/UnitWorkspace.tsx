@@ -109,6 +109,12 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     (currentUser.scope === 'top_executive' ||
       (currentUser.scope === 'unit_head' && currentUser.unit_id === unit.id));
 
+  const canToggleSaleCompletion =
+    !isRestrictedMember &&
+    (currentUser.scope === 'top_executive' ||
+      (currentUser.scope === 'unit_head' && currentUser.unit_id === unit.id) ||
+      (currentUser.scope === 'council_chair' && currentUser.council_id === unit.council_id));
+
   const panelType = unit.panel_type;
   const todayStr = new Date().toISOString().slice(0, 10);
   const currentMonth = todayStr.slice(0, 7);
@@ -163,6 +169,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const [isShipped, setIsShipped] = useState(false);
   const [shippedAt, setShippedAt] = useState('');
   const [trackingNo, setTrackingNo] = useState('');
+  const [saleIsCompleted, setSaleIsCompleted] = useState(false);
   const [saleAttachments, setSaleAttachments] = useState<FileAttachment[]>([]);
 
   // Audit & Minutes state
@@ -413,6 +420,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         is_shipped: isShipped,
         shipped_at: shippedAt || '',
         tracking_number: trackingNo || '',
+        is_completed: saleIsCompleted,
         attachment_ids: saleAttachments.map((a) => a.id),
       });
       setSelectedInvId('');
@@ -429,6 +437,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       setIsShipped(false);
       setShippedAt('');
       setTrackingNo('');
+      setSaleIsCompleted(false);
       setSaleAttachments([]);
       await loadAll();
       showSuccess('Satış kaydı oluşturuldu ve stok/arşiv güncellendi.');
@@ -1320,6 +1329,16 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 />
               </div>
 
+              <label className="flex items-center gap-2.5 p-3 rounded-lg border border-emerald-500/35 bg-emerald-950/25 text-xs text-emerald-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saleIsCompleted}
+                  onChange={(e) => setSaleIsCompleted(e.target.checked)}
+                  className="accent-emerald-400 w-4 h-4 shrink-0"
+                />
+                <span>Satış / randevu / teslimat tamamlandı olarak kaydet</span>
+              </label>
+
               <AttachmentUploader
                 attachments={saleAttachments}
                 onChange={setSaleAttachments}
@@ -1495,7 +1514,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {canEdit && !isDeleted && (
+                      {canToggleSaleCompletion && !isDeleted && (
                         <button
                           type="button"
                           disabled={downloadingSaleKey !== null}

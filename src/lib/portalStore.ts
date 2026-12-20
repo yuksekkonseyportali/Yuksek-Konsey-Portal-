@@ -1658,6 +1658,7 @@ export async function createSale(
     is_shipped: boolean;
     shipped_at: string;
     tracking_number: string;
+    is_completed?: boolean;
     attachment_ids: string[];
   }
 ): Promise<void> {
@@ -1711,9 +1712,9 @@ export async function createSale(
       is_shipped: data.is_shipped ? 1 : 0,
       shipped_at: data.shipped_at || '',
       tracking_number: data.tracking_number || '',
-      is_completed: 0,
-      completed_at: '',
-      completed_by_name: '',
+      is_completed: data.is_completed ? 1 : 0,
+      completed_at: data.is_completed ? new Date().toISOString() : '',
+      completed_by_name: data.is_completed ? user.full_name : '',
       reminder_sent_at: '',
       author_uid: user.uid,
       author_name: user.full_name,
