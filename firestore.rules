@@ -180,6 +180,10 @@ service cloud.firestore {
         (val.size() == 0 || (val[0] is string && val[0].size() <= maxItemLen));
     }
 
+    function isOptStrList(data, field, maxItems, maxItemLen) {
+      return !(field in data) || data[field] == null || isStrList(data[field], maxItems, maxItemLen);
+    }
+
     function isCreatedNow(data) {
       return data.created_at is timestamp && data.created_at == request.time;
     }
@@ -234,9 +238,9 @@ service cloud.firestore {
         isOptStr(data, 'unit_name', 150) &&
         isOptStr(data, 'unit_slug', 128) &&
         isOptStr(data, 'custom_title', 150) &&
-        (!('permissions' in data) || isStrList(data.permissions, 40, 80)) &&
-        isFlag(data.is_active) &&
-        isFlag(data.is_archived) &&
+        isOptStrList(data, 'permissions', 40, 80) &&
+        (isFlag(data.is_active) || data.is_active is bool) &&
+        isOptFlag(data, 'is_archived') &&
         isOptStr(data, 'last_login_at', 40) &&
         data.created_at is timestamp;
     }
@@ -592,7 +596,7 @@ service cloud.firestore {
         isOptStr(data, 'reminder_sent_at', 40) &&
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
-        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        isOptStrList(data, 'attachment_ids', 20, 128) &&
         isOptFlag(data, 'is_archived') &&
         isOptStr(data, 'archived_by_name', 120) &&
         isOptStr(data, 'archived_at', 40) &&
@@ -1342,24 +1346,50 @@ service cloud.firestore {
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming());
       allow update: if isValidId(docId) && isActiveOrTopExec() &&
-        isValidSale(incoming(), docId) &&
-        incoming().author_uid == existing().author_uid &&
-        incoming().created_at == existing().created_at &&
         isUnsetOrFalse(existing(), 'is_archived') && (
-          (canEditUnit(existing().unit_id) && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
+          // Standard full-schema validated update path
+          (isValidSale(incoming(), docId) &&
+            incoming().author_uid == existing().author_uid &&
+            incoming().created_at == existing().created_at && (
+              (canEditUnit(existing().unit_id) && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
+                (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+                  incoming().is_archived == 1 &&
+                  isStr(incoming().archived_by_name, 1, 120) &&
+                  isStr(incoming().archived_at, 4, 40))
+              )) ||
+              ((canEditUnit(existing().unit_id) || isCouncilChairOf(existing().council_id)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at'])) ||
+              ((isFullViewer() || isCouncilChairOf(existing().council_id) || canEditUnit(existing().unit_id)) &&
+                isUnsetOrFalse(existing(), 'is_completed') &&
+                isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
+                isStr(incoming().reminder_sent_at, 4, 40))
+            )) ||
+          // Legacy-safe, strictly field-scoped update path for Top Executive (prevents old doc fields from blocking completion/archive/shipping)
+          (isTopExecutive() && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
+              isFlag(incoming().is_completed) &&
+              isOptStr(incoming(), 'completed_at', 40) &&
+              isOptStr(incoming(), 'completed_by_name', 120) &&
+              isOptStr(incoming(), 'shipping_status', 50) &&
+              isOptFlag(incoming(), 'is_shipped') &&
+              isOptStr(incoming(), 'shipped_at', 40)) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) &&
+              isOptStr(incoming(), 'shipping_status', 50) &&
+              isOptFlag(incoming(), 'is_shipped') &&
+              isOptStr(incoming(), 'shipped_at', 40) &&
+              isOptStr(incoming(), 'tracking_number', 120)) ||
             (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
               incoming().is_archived == 1 &&
               isStr(incoming().archived_by_name, 1, 120) &&
-              isStr(incoming().archived_at, 4, 40))
-          )) ||
-          ((canEditUnit(existing().unit_id) || isCouncilChairOf(existing().council_id)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at'])) ||
-          ((isFullViewer() || isCouncilChairOf(existing().council_id) || canEditUnit(existing().unit_id)) &&
-            isUnsetOrFalse(existing(), 'is_completed') &&
-            isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
-            isStr(incoming().reminder_sent_at, 4, 40))
+              isStr(incoming().archived_at, 4, 40) &&
+              isOptStr(incoming(), 'archive_reason', 500)) ||
+            (isUnsetOrFalse(existing(), 'is_completed') &&
+              isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
+              isStr(incoming().reminder_sent_at, 4, 40))
+          ))
         );
       allow delete: if false;
     }

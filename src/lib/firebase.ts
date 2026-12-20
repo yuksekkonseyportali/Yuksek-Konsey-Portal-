@@ -66,7 +66,16 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   if (errMessage.toLowerCase().includes('permission-denied') || errMessage.includes('insufficient permissions')) {
-    throw new Error('Bu işlem için yetkiniz bulunmamaktadır veya oturum doğrulaması reddedildi.');
+    const safeOp = operationType.toUpperCase();
+    const safeSection = path ? path.split('/')[0] : 'veritabani';
+    const authState = !auth.currentUser
+      ? 'Oturum açık değil'
+      : auth.currentUser.emailVerified === false
+        ? 'Google e-posta doğrulaması eksik'
+        : 'Yetki kuralı reddetti';
+    throw new Error(
+      `Bu işlem için yetkiniz bulunmamaktadır veya oturum doğrulaması reddedildi. (${authState} · İşlem: ${safeOp} · Bölüm: ${safeSection})`
+    );
   }
   throw new Error(errMessage || 'Veritabanı işlemi gerçekleştirilemedi.');
 }
