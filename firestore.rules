@@ -51,13 +51,20 @@ service cloud.firestore {
 
     function isActiveUser() {
       return userDocExists() &&
-        currentUserData().is_active == 1 &&
-        currentUserData().is_archived == 0;
+        (currentUserData().is_active == 1 || currentUserData().is_active == true) &&
+        (!('is_archived' in currentUserData()) ||
+          currentUserData().is_archived == 0 ||
+          currentUserData().is_archived == false ||
+          currentUserData().is_archived == null);
     }
 
     function isTopExecutive() {
       return isBootstrappedOwnerEmail() ||
         (isActiveUser() && currentUserData().scope == 'top_executive');
+    }
+
+    function isActiveOrTopExec() {
+      return isTopExecutive() || isActiveUser();
     }
 
     function isFullViewer() {
@@ -72,11 +79,15 @@ service cloud.firestore {
             (s == 'unit_head' ? 2 : 1)));
     }
 
+    function currentScopeRank() {
+      return isBootstrappedOwnerEmail() ? 5 : scopeRank(currentUserData().scope);
+    }
+
     function hasUnitAuditPermission() {
-      return isActiveUser() && (
+      return isTopExecutive() || (isActiveUser() && (
         scopeRank(currentUserData().scope) >= 2 ||
         (('permissions' in currentUserData()) && 'unit_audit_view' in currentUserData().permissions)
-      );
+      ));
     }
 
     function isHighAdminCouncil() {
@@ -115,7 +126,7 @@ service cloud.firestore {
     }
 
     function canManageTaskPool() {
-      return isActiveUser() && scopeRank(currentUserData().scope) >= 2;
+      return isTopExecutive() || (isActiveUser() && scopeRank(currentUserData().scope) >= 2);
     }
 
     function canAccessTaskPoolUnit(councilId, unitId) {
@@ -126,9 +137,9 @@ service cloud.firestore {
 
     function canAssignTaskToUser(assigneeData) {
       return canManageTaskPool() &&
-        assigneeData.is_active == 1 &&
-        assigneeData.is_archived == 0 &&
-        scopeRank(assigneeData.scope) < scopeRank(currentUserData().scope) && (
+        (assigneeData.is_active == 1 || assigneeData.is_active == true) &&
+        (!('is_archived' in assigneeData) || assigneeData.is_archived == 0 || assigneeData.is_archived == false || assigneeData.is_archived == null) &&
+        scopeRank(assigneeData.scope) < currentScopeRank() && (
           isFullViewer() ||
           (currentUserData().scope == 'council_chair' && assigneeData.council_id == currentUserData().council_id) ||
           (currentUserData().scope == 'unit_head' && assigneeData.unit_id == currentUserData().unit_id)
@@ -140,7 +151,7 @@ service cloud.firestore {
     }
 
     function isOptStr(data, field, maxLen) {
-      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
 
     function isNum(val, minVal, maxVal) {
@@ -149,6 +160,18 @@ service cloud.firestore {
 
     function isFlag(val) {
       return val is int && (val == 0 || val == 1);
+    }
+
+    function isOptFlag(data, field) {
+      return !(field in data) || data[field] == null || isFlag(data[field]) || data[field] is bool;
+    }
+
+    function isUnsetOrFalse(data, field) {
+      return !(field in data) || data[field] == null || data[field] == 0 || data[field] == false;
+    }
+
+    function isUnsetOrEmptyStr(data, field) {
+      return !(field in data) || data[field] == null || data[field] == '';
     }
 
     function isStrList(val, maxItems, maxItemLen) {
@@ -560,17 +583,17 @@ service cloud.firestore {
         data.product_type in ['fiziki', 'dijital', 'hizmet'] &&
         isOptStr(data, 'ship_due_date', 30) &&
         isOptStr(data, 'shipping_status', 50) &&
-        (!('is_shipped' in data) || isFlag(data.is_shipped)) &&
+        isOptFlag(data, 'is_shipped') &&
         isOptStr(data, 'shipped_at', 40) &&
         isOptStr(data, 'tracking_number', 120) &&
-        (!('is_completed' in data) || isFlag(data.is_completed)) &&
+        isOptFlag(data, 'is_completed') &&
         isOptStr(data, 'completed_at', 40) &&
         isOptStr(data, 'completed_by_name', 120) &&
         isOptStr(data, 'reminder_sent_at', 40) &&
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
         (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
-        (!('is_archived' in data) || isFlag(data.is_archived)) &&
+        isOptFlag(data, 'is_archived') &&
         isOptStr(data, 'archived_by_name', 120) &&
         isOptStr(data, 'archived_at', 40) &&
         isOptStr(data, 'archive_reason', 500) &&
@@ -1118,8 +1141,8 @@ service cloud.firestore {
     }
 
     match /directory/{userId} {
-      allow get: if isValidId(userId) && isActiveUser();
-      allow list: if isActiveUser();
+      allow get: if isValidId(userId) && isActiveOrTopExec();
+      allow list: if isActiveOrTopExec();
       allow create: if isValidId(userId) && isSignedIn() &&
         isValidDirectoryEntry(incoming(), userId) && (
           isTopExecutive() ||
@@ -1163,8 +1186,8 @@ service cloud.firestore {
     }
 
     match /councils/{councilId} {
-      allow get: if isValidId(councilId) && isActiveUser();
-      allow list: if isActiveUser();
+      allow get: if isValidId(councilId) && isActiveOrTopExec();
+      allow list: if isActiveOrTopExec();
       allow create: if isValidId(councilId) && isTopExecutive() &&
         isValidCouncil(incoming(), councilId) && isCreatedNow(incoming());
       allow update: if isValidId(councilId) && isTopExecutive() &&
@@ -1175,8 +1198,8 @@ service cloud.firestore {
     }
 
     match /units/{unitId} {
-      allow get: if isValidId(unitId) && isActiveUser();
-      allow list: if isActiveUser();
+      allow get: if isValidId(unitId) && isActiveOrTopExec();
+      allow list: if isActiveOrTopExec();
       allow create: if isValidId(unitId) && isTopExecutive() &&
         isValidUnit(incoming(), unitId) && isCreatedNow(incoming());
       allow update: if isValidId(unitId) && isTopExecutive() &&
@@ -1187,8 +1210,8 @@ service cloud.firestore {
     }
 
     match /role_definitions/{roleId} {
-      allow get: if isValidId(roleId) && isActiveUser();
-      allow list: if isActiveUser();
+      allow get: if isValidId(roleId) && isActiveOrTopExec();
+      allow list: if isActiveOrTopExec();
       allow create: if isValidId(roleId) && isTopExecutive() &&
         isValidRoleDef(incoming(), roleId);
       allow update: if isValidId(roleId) && isTopExecutive() &&
@@ -1247,9 +1270,9 @@ service cloud.firestore {
     }
 
     match /files/{fileId} {
-      allow get: if isValidId(fileId) && isActiveUser() && canReadFileMeta(existing());
-      allow list: if isActiveUser() && canReadFileMeta(existing());
-      allow create: if isValidId(fileId) && isActiveUser() &&
+      allow get: if isValidId(fileId) && isActiveOrTopExec() && canReadFileMeta(existing());
+      allow list: if isActiveOrTopExec() && canReadFileMeta(existing());
+      allow create: if isValidId(fileId) && isActiveOrTopExec() &&
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == request.auth.uid &&
         isCreatedNow(incoming());
@@ -1262,9 +1285,9 @@ service cloud.firestore {
     }
 
     match /file_chunks/{chunkId} {
-      allow get: if isValidId(chunkId) && isActiveUser() && canReadFileMeta(existing());
-      allow list: if isActiveUser() && canReadFileMeta(existing());
-      allow create: if isValidId(chunkId) && isActiveUser() &&
+      allow get: if isValidId(chunkId) && isActiveOrTopExec() && canReadFileMeta(existing());
+      allow list: if isActiveOrTopExec() && canReadFileMeta(existing());
+      allow create: if isValidId(chunkId) && isActiveOrTopExec() &&
         isValidFileChunk(incoming(), chunkId) &&
         incoming().uploader_uid == request.auth.uid &&
         isCreatedNow(incoming());
@@ -1273,8 +1296,8 @@ service cloud.firestore {
 
     match /developments/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidDevelopment(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
@@ -1284,13 +1307,13 @@ service cloud.firestore {
 
     match /inventory_items/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidInventoryItem(incoming(), docId) &&
         incoming().created_by_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidInventoryItem(incoming(), docId) &&
         canEditUnit(existing().unit_id) &&
         incoming().created_by_uid == existing().created_by_uid &&
@@ -1301,8 +1324,8 @@ service cloud.firestore {
 
     match /inventory_history/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidInventoryHistory(incoming(), docId) &&
         incoming().actor_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
@@ -1312,17 +1335,17 @@ service cloud.firestore {
 
     match /sales/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidSale(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidSale(incoming(), docId) &&
         incoming().author_uid == existing().author_uid &&
         incoming().created_at == existing().created_at &&
-        (!('is_archived' in existing()) || existing().is_archived == 0) && (
+        isUnsetOrFalse(existing(), 'is_archived') && (
           (canEditUnit(existing().unit_id) && (
             incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
             (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
@@ -1333,8 +1356,8 @@ service cloud.firestore {
           ((canEditUnit(existing().unit_id) || isCouncilChairOf(existing().council_id)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at'])) ||
           ((isFullViewer() || isCouncilChairOf(existing().council_id) || canEditUnit(existing().unit_id)) &&
-            (!('is_completed' in existing()) || existing().is_completed == 0) &&
-            (!('reminder_sent_at' in existing()) || existing().reminder_sent_at == '') &&
+            isUnsetOrFalse(existing(), 'is_completed') &&
+            isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
             incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
             isStr(incoming().reminder_sent_at, 4, 40))
         );
@@ -1348,13 +1371,13 @@ service cloud.firestore {
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidAuditReport(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         (isTopExecutive() || (scopeRank(currentUserData().scope) >= 2 && currentUserData().unit_slug == 'denetim-birimi')) &&
@@ -1369,13 +1392,13 @@ service cloud.firestore {
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidAuditReply(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
@@ -1391,13 +1414,13 @@ service cloud.firestore {
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi')) ||
         isCouncilChairOf(existing().council_id) ||
         (hasUnitAuditPermission() && currentUserData().council_id == existing().council_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidAuditMinute(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/audit_reports/$(incoming().report_id)) &&
@@ -1408,13 +1431,13 @@ service cloud.firestore {
 
     match /marketing_goals/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidMarketingGoal(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidMarketingGoal(incoming(), docId) &&
         canEditUnit(existing().unit_id) &&
         incoming().author_uid == existing().author_uid &&
@@ -1425,8 +1448,8 @@ service cloud.firestore {
 
     match /marketing_strategies/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidMarketingStrategy(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
@@ -1436,14 +1459,14 @@ service cloud.firestore {
 
     match /financial_entries/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidFinancialEntry(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming()) &&
         isUpdatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidFinancialEntry(incoming(), docId) &&
         canEditUnit(existing().unit_id) &&
         incoming().author_uid == existing().author_uid &&
@@ -1455,8 +1478,8 @@ service cloud.firestore {
 
     match /financial_revisions/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveUser() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidFinancialRevision(incoming(), docId) &&
         incoming().editor_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/financial_entries/$(incoming().entry_id)) &&
@@ -1466,19 +1489,19 @@ service cloud.firestore {
     }
 
     match /intelligence_reports/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         (hasUnitAuditPermission() && existing().source_unit_id == currentUserData().unit_id) ||
         (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
         (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         (hasUnitAuditPermission() && existing().source_unit_id == currentUserData().unit_id) ||
         (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && existing().sent_to_crisis_unit == 1) ||
         (isCouncilChairOf(existing().council_id) && existing().sent_to_council_chair == 1 && existing().is_private_to_crisis == 0)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidIntelReport(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
         canEditUnit(incoming().source_unit_id) &&
@@ -1487,15 +1510,15 @@ service cloud.firestore {
     }
 
     match /emergency_broadcasts/{docId} {
-      allow get: if isValidId(docId) && isActiveUser();
-      allow list: if isActiveUser();
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow get: if isValidId(docId) && isActiveOrTopExec();
+      allow list: if isActiveOrTopExec();
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidEmergency(incoming(), docId) &&
         incoming().sender_uid == request.auth.uid &&
         incoming().status == 'aktif' &&
         incoming().published_at is timestamp && incoming().published_at == request.time &&
         (isTopExecutive() || currentUserData().unit_slug == 'guvenlik-ve-kriz');
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidEmergency(incoming(), docId) &&
         incoming().sender_uid == existing().sender_uid &&
         incoming().published_at == existing().published_at && (
@@ -1514,21 +1537,21 @@ service cloud.firestore {
     }
 
     match /directives/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         existing().sender_uid == request.auth.uid ||
         (existing().target_type == 'council' && existing().target_council_id == currentUserData().council_id) ||
         (existing().target_type == 'unit' && existing().target_unit_id == currentUserData().unit_id) ||
         (currentUserData().scope == 'council_chair' && existing().target_council_id == currentUserData().council_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         existing().sender_uid == request.auth.uid ||
         (existing().target_type == 'council' && existing().target_council_id == currentUserData().council_id) ||
         (existing().target_type == 'unit' && existing().target_unit_id == currentUserData().unit_id) ||
         (currentUserData().scope == 'council_chair' && existing().target_council_id == currentUserData().council_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidDirective(incoming(), docId) &&
         incoming().sender_uid == request.auth.uid &&
         isCreatedNow(incoming()) && (
@@ -1536,7 +1559,7 @@ service cloud.firestore {
           currentUserData().scope == 'council_chair' ||
           currentUserData().unit_slug in ['reklam-ve-kampanya', 'ic-istihbarat', 'dis-istihbarat', 'guvenlik-ve-kriz']
         );
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidDirective(incoming(), docId) &&
         existing().is_read == 0 &&
         incoming().is_read == 1 &&
@@ -1549,21 +1572,21 @@ service cloud.firestore {
     }
 
     match /correspondence/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         existing().sender_uid == request.auth.uid ||
         existing().recipient_council_id == currentUserData().council_id
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         existing().sender_uid == request.auth.uid ||
         existing().recipient_council_id == currentUserData().council_id
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidCorrespondence(incoming(), docId) &&
         incoming().sender_uid == request.auth.uid &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidCorrespondence(incoming(), docId) &&
         existing().is_read == 0 &&
         incoming().is_read == 1 &&
@@ -1573,13 +1596,13 @@ service cloud.firestore {
     }
 
     match /notifications/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && existing().user_uid == request.auth.uid;
-      allow list: if isActiveUser() && existing().user_uid == request.auth.uid;
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow get: if isValidId(docId) && isActiveOrTopExec() && existing().user_uid == request.auth.uid;
+      allow list: if isActiveOrTopExec() && existing().user_uid == request.auth.uid;
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidNotification(incoming(), docId) &&
         exists(userDocPath(incoming().user_uid)) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidNotification(incoming(), docId) &&
         existing().user_uid == request.auth.uid &&
         incoming().user_uid == existing().user_uid &&
@@ -1589,27 +1612,27 @@ service cloud.firestore {
     }
 
     match /tasks/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         existing().assignee_uid == request.auth.uid ||
         existing().created_by_uid == request.auth.uid ||
         isCouncilChairOf(existing().council_id) ||
         (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         existing().assignee_uid == request.auth.uid ||
         existing().created_by_uid == request.auth.uid ||
         isCouncilChairOf(existing().council_id) ||
         (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidTask(incoming(), docId) &&
         incoming().created_by_uid == request.auth.uid &&
         exists(userDocPath(incoming().assignee_uid)) &&
         canAssignTaskToUser(get(userDocPath(incoming().assignee_uid)).data) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidTask(incoming(), docId) &&
         incoming().created_by_uid == existing().created_by_uid &&
         incoming().created_at == existing().created_at &&
@@ -1661,21 +1684,21 @@ service cloud.firestore {
     }
 
     match /task_responses/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         existing().responder_uid == request.auth.uid ||
         existing().task_creator_uid == request.auth.uid ||
         isCouncilChairOf(existing().council_id) ||
         (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         existing().responder_uid == request.auth.uid ||
         existing().task_creator_uid == request.auth.uid ||
         isCouncilChairOf(existing().council_id) ||
         (currentUserData().scope == 'unit_head' && currentUserData().unit_id == existing().unit_id)
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidTaskResponse(incoming(), docId) &&
         incoming().responder_uid == request.auth.uid &&
         exists(/databases/$(database)/documents/tasks/$(incoming().task_id)) &&
@@ -1691,26 +1714,26 @@ service cloud.firestore {
     }
 
     match /archive_documents/{docId} {
-      allow get: if isValidId(docId) && isActiveUser() && (
+      allow get: if isValidId(docId) && isActiveOrTopExec() && (
         isFullViewer() ||
         existing().visibility == 'all' ||
         (existing().visibility == 'council' && ('council_id' in existing()) && existing().council_id == currentUserData().council_id) ||
         (existing().visibility == 'unit' && ('unit_id' in existing()) && existing().unit_id == currentUserData().unit_id) ||
         existing().uploader_uid == request.auth.uid
       );
-      allow list: if isActiveUser() && (
+      allow list: if isActiveOrTopExec() && (
         isFullViewer() ||
         existing().visibility == 'all' ||
         (existing().visibility == 'council' && ('council_id' in existing()) && existing().council_id == currentUserData().council_id) ||
         (existing().visibility == 'unit' && ('unit_id' in existing()) && existing().unit_id == currentUserData().unit_id) ||
         existing().uploader_uid == request.auth.uid
       );
-      allow create: if isValidId(docId) && isActiveUser() &&
+      allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidArchiveDoc(incoming(), docId) &&
         incoming().uploader_uid == request.auth.uid &&
         incoming().is_archived == 0 &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveUser() &&
+      allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isValidArchiveDoc(incoming(), docId) &&
         existing().is_archived == 0 &&
         incoming().is_archived == 1 &&
@@ -1725,7 +1748,7 @@ service cloud.firestore {
     match /high_council_logs/{docId} {
       allow get: if isValidId(docId) && isFullViewer();
       allow list: if isFullViewer();
-      allow create: if isValidId(docId) && isSignedIn() && (isActiveUser() || isBootstrappedOwnerEmail()) &&
+      allow create: if isValidId(docId) && isSignedIn() && (isActiveOrTopExec() || isBootstrappedOwnerEmail()) &&
         isValidHighCouncilLog(incoming(), docId) &&
         incoming().actor_uid == request.auth.uid &&
         isCreatedNow(incoming());

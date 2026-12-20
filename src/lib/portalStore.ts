@@ -1689,36 +1689,37 @@ export async function createSale(
       });
     }
 
+    const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
     batch.set(doc(db, 'sales', id), {
       id,
       council_id: unit.council_id,
-      council_name: unit.council_name || '',
+      council_name: (unit.council_name || '').trim().slice(0, 150),
       unit_id: unit.id,
-      unit_name: unit.name,
+      unit_name: (unit.name || '').trim().slice(0, 150),
       inventory_id: data.inventory_item?.id || '',
-      item_name: data.item_name.trim(),
+      item_name: data.item_name.trim().slice(0, 200),
       quantity: qty,
-      customer_name: data.customer_name.trim(),
-      customer_info: data.customer_info.trim(),
+      customer_name: data.customer_name.trim().slice(0, 150),
+      customer_info: data.customer_info.trim().slice(0, 500),
       listed_price: Math.max(0, Number(data.listed_price || 0)),
       amount_received: Math.max(0, Number(data.amount_received || 0)),
-      sale_date: data.sale_date,
-      appointment_date: data.appointment_date || '',
+      sale_date: data.sale_date.trim().slice(0, 30),
+      appointment_date: (data.appointment_date || '').trim().slice(0, 30),
       appointment_time: (data.appointment_time || '').trim().slice(0, 30),
-      description: data.description.trim(),
+      description: data.description.trim().slice(0, 2000),
       product_type: data.product_type,
-      ship_due_date: data.ship_due_date || '',
-      shipping_status: data.shipping_status || 'Yeni sipariş',
+      ship_due_date: (data.ship_due_date || '').trim().slice(0, 30),
+      shipping_status: (data.shipping_status || 'Yeni sipariş').trim().slice(0, 50),
       is_shipped: data.is_shipped ? 1 : 0,
-      shipped_at: data.shipped_at || '',
-      tracking_number: data.tracking_number || '',
+      shipped_at: (data.shipped_at || '').trim().slice(0, 40),
+      tracking_number: (data.tracking_number || '').trim().slice(0, 120),
       is_completed: data.is_completed ? 1 : 0,
       completed_at: data.is_completed ? new Date().toISOString() : '',
-      completed_by_name: data.is_completed ? user.full_name : '',
+      completed_by_name: data.is_completed ? actorName : '',
       reminder_sent_at: '',
       author_uid: user.uid,
-      author_name: user.full_name,
-      attachment_ids: data.attachment_ids,
+      author_name: actorName,
+      attachment_ids: data.attachment_ids.slice(0, 20),
       is_archived: 0,
       created_at: serverTimestamp(),
     });
@@ -1746,10 +1747,10 @@ export async function updateSaleShipping(
 ): Promise<void> {
   try {
     await updateDoc(doc(db, 'sales', sale.id), {
-      shipping_status: patch.shipping_status,
+      shipping_status: String(patch.shipping_status || 'Yeni sipariş').trim().slice(0, 50),
       is_shipped: patch.is_shipped ? 1 : 0,
       shipped_at: patch.is_shipped ? new Date().toISOString().slice(0, 10) : '',
-      tracking_number: patch.tracking_number || sale.tracking_number || '',
+      tracking_number: String(patch.tracking_number || sale.tracking_number || '').trim().slice(0, 120),
     });
     await recordHighCouncilLog({
       actor: user,
@@ -1845,11 +1846,12 @@ export async function toggleSaleCompleted(
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   const todayStr = nowIso.slice(0, 10);
+  const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
   const patch: Record<string, unknown> = completed
     ? {
         is_completed: 1,
         completed_at: nowIso,
-        completed_by_name: user.full_name,
+        completed_by_name: actorName,
       }
     : {
         is_completed: 0,
@@ -1860,7 +1862,7 @@ export async function toggleSaleCompleted(
   if (completed && sale.product_type === 'fiziki') {
     patch.shipping_status = 'Tamamlandı';
     patch.is_shipped = 1;
-    patch.shipped_at = sale.shipped_at || todayStr;
+    patch.shipped_at = (sale.shipped_at || todayStr).slice(0, 40);
   }
 
   try {
@@ -2093,10 +2095,11 @@ export async function softDeleteSale(
   let restoredStock = false;
 
   try {
+    const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
     const batch = writeBatch(db);
     batch.update(doc(db, 'sales', sale.id), {
       is_archived: 1,
-      archived_by_name: user.full_name,
+      archived_by_name: actorName,
       archived_at: archivedAt,
       archive_reason: cleanReason,
     });
