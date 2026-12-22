@@ -1359,39 +1359,74 @@ service cloud.firestore {
     match /sales/{docId} {
       allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
       allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
-      allow create: if isValidId(docId) && isActiveOrTopExec() &&
-        isValidSale(incoming(), docId) &&
-        incoming().author_uid == request.auth.uid &&
-        canEditUnit(incoming().unit_id) &&
-        isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveOrTopExec() &&
-        isUnsetOrFalse(existing(), 'is_archived') && (
-          // Legacy-safe, strictly field-scoped update path for Top Executive (evaluated first; checks only changed fields)
+      allow create: if isValidId(docId) &&
+        isSignedIn() &&
+        (isTopExecutive() || (isActiveUser() && currentUserData().scope == 'unit_head' && currentUserData().unit_id == request.resource.data.unit_id)) &&
+        request.resource.data.id == docId &&
+        request.resource.data.author_uid == request.auth.uid &&
+        request.resource.data.created_at is timestamp &&
+        request.resource.data.created_at == request.time &&
+        request.resource.data.keys().hasAll([
+          'id', 'council_id', 'unit_id', 'item_name', 'quantity',
+          'listed_price', 'amount_received', 'sale_date', 'product_type',
+          'author_uid', 'created_at'
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          'id', 'council_id', 'council_name', 'unit_id', 'unit_name',
+          'inventory_id', 'item_name', 'quantity', 'customer_name',
+          'customer_info', 'listed_price', 'amount_received', 'sale_date',
+          'appointment_date', 'appointment_time', 'description', 'product_type',
+          'ship_due_date', 'shipping_status', 'is_shipped', 'shipped_at',
+          'tracking_number', 'is_completed', 'completed_at', 'completed_by_name',
+          'reminder_sent_at', 'author_uid', 'author_name', 'attachment_ids',
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
+          'created_at'
+        ]) &&
+        isValidId(request.resource.data.council_id) &&
+        isValidId(request.resource.data.unit_id) &&
+        request.resource.data.item_name is string &&
+        request.resource.data.item_name.size() >= 1 &&
+        request.resource.data.item_name.size() <= 200 &&
+        request.resource.data.quantity is number &&
+        request.resource.data.quantity >= 1 &&
+        request.resource.data.quantity <= 100000 &&
+        request.resource.data.listed_price is number &&
+        request.resource.data.listed_price >= 0 &&
+        request.resource.data.listed_price <= 100000000 &&
+        request.resource.data.amount_received is number &&
+        request.resource.data.amount_received >= 0 &&
+        request.resource.data.amount_received <= 100000000 &&
+        request.resource.data.sale_date is string &&
+        request.resource.data.sale_date.size() >= 4 &&
+        request.resource.data.sale_date.size() <= 30 &&
+        request.resource.data.product_type in ['fiziki', 'dijital', 'hizmet'] &&
+        (!('is_archived' in request.resource.data) || request.resource.data.is_archived == 0) &&
+        (!('attachment_ids' in request.resource.data) || (request.resource.data.attachment_ids is list && request.resource.data.attachment_ids.size() <= 20));
+      allow update: if isValidId(docId) && isSignedIn() &&
+        isUnsetOrFalse(resource.data, 'is_archived') && (
+          // Legacy-safe, flat field-scoped update path for Top Executive (no nested helpers)
           (isTopExecutive() && (
-            (incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
-              (!('is_completed' in incoming().diff(existing()).affectedKeys()) || isFlag(incoming().is_completed)) &&
-              isOptStrIfChanged(incoming(), existing(), 'completed_at', 40) &&
-              isOptStrIfChanged(incoming(), existing(), 'completed_by_name', 120) &&
-              isOptStrIfChanged(incoming(), existing(), 'shipping_status', 50) &&
-              isOptFlagIfChanged(incoming(), existing(), 'is_shipped') &&
-              isOptStrIfChanged(incoming(), existing(), 'shipped_at', 40)) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) &&
-              isOptStrIfChanged(incoming(), existing(), 'shipping_status', 50) &&
-              isOptFlagIfChanged(incoming(), existing(), 'is_shipped') &&
-              isOptStrIfChanged(incoming(), existing(), 'shipped_at', 40) &&
-              isOptStrIfChanged(incoming(), existing(), 'tracking_number', 120)) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
-              incoming().is_archived == 1 &&
-              isStr(incoming().archived_by_name, 1, 120) &&
-              isStr(incoming().archived_at, 4, 40) &&
-              isOptStrIfChanged(incoming(), existing(), 'archive_reason', 500)) ||
-            (isUnsetOrFalse(existing(), 'is_completed') &&
-              isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
-              isStr(incoming().reminder_sent_at, 4, 40))
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
+              (!('is_completed' in request.resource.data.diff(resource.data).affectedKeys()) || (request.resource.data.is_completed is int && (request.resource.data.is_completed == 0 || request.resource.data.is_completed == 1)))) ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number'])) ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+              request.resource.data.is_archived == 1 &&
+              request.resource.data.archived_by_name is string &&
+              request.resource.data.archived_by_name.size() >= 1 &&
+              request.resource.data.archived_by_name.size() <= 120 &&
+              request.resource.data.archived_at is string &&
+              request.resource.data.archived_at.size() >= 4 &&
+              request.resource.data.archived_at.size() <= 40) ||
+            (isUnsetOrFalse(resource.data, 'is_completed') &&
+              isUnsetOrEmptyStr(resource.data, 'reminder_sent_at') &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reminder_sent_at']) &&
+              request.resource.data.reminder_sent_at is string &&
+              request.resource.data.reminder_sent_at.size() >= 4 &&
+              request.resource.data.reminder_sent_at.size() <= 40)
           )) ||
-          // Standard full-schema validated update path
-          (isValidSale(incoming(), docId) &&
+          // Standard full-schema validated update path for unit heads & council chairs
+          (isActiveUser() &&
+            isValidSale(incoming(), docId) &&
             incoming().author_uid == existing().author_uid &&
             incoming().created_at == existing().created_at && (
               (canEditUnit(existing().unit_id) && (

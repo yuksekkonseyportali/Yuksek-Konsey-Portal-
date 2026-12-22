@@ -1699,9 +1699,43 @@ export async function createSale(
       ? data.inventory_item
       : null;
 
+  const salePayload = {
+    id,
+    council_id: safeCouncilId,
+    council_name: (unit.council_name || '').trim().slice(0, 150),
+    unit_id: safeUnitId,
+    unit_name: (unit.name || '').trim().slice(0, 150),
+    inventory_id: linkedInv ? String(linkedInv.id).trim().slice(0, 128) : '',
+    item_name: safeItemName,
+    quantity: qty,
+    customer_name: String(data.customer_name || '').trim().slice(0, 150),
+    customer_info: String(data.customer_info || '').trim().slice(0, 500),
+    listed_price: listedPrice,
+    amount_received: amountReceived,
+    sale_date: safeSaleDate,
+    appointment_date: String(data.appointment_date || '').trim().slice(0, 30),
+    appointment_time: String(data.appointment_time || '').trim().slice(0, 30),
+    description: String(data.description || '').trim().slice(0, 2000),
+    product_type: safeProductType,
+    ship_due_date: String(data.ship_due_date || '').trim().slice(0, 30),
+    shipping_status: (String(data.shipping_status || 'Yeni sipariş').trim() || 'Yeni sipariş').slice(0, 50),
+    is_shipped: data.is_shipped ? 1 : 0,
+    shipped_at: String(data.shipped_at || '').trim().slice(0, 40),
+    tracking_number: String(data.tracking_number || '').trim().slice(0, 120),
+    is_completed: data.is_completed ? 1 : 0,
+    completed_at: data.is_completed ? new Date().toISOString() : '',
+    completed_by_name: data.is_completed ? actorName : '',
+    reminder_sent_at: '',
+    author_uid: actorUid,
+    author_name: actorName,
+    attachment_ids: safeAttachmentIds,
+    is_archived: 0,
+    created_at: serverTimestamp(),
+  };
+
   try {
-    const batch = writeBatch(db);
     if (linkedInv) {
+      const batch = writeBatch(db);
       const rawPrevQty = Number(linkedInv.stock_quantity);
       const prevQty = Math.min(1000000, Math.max(0, Number.isFinite(rawPrevQty) ? rawPrevQty : 0));
       const nextQty = Math.min(1000000, Math.max(0, prevQty - qty));
@@ -1724,42 +1758,11 @@ export async function createSale(
         actor_name: actorName,
         created_at: serverTimestamp(),
       });
+      batch.set(doc(db, 'sales', id), salePayload);
+      await batch.commit();
+    } else {
+      await setDoc(doc(db, 'sales', id), salePayload);
     }
-
-    batch.set(doc(db, 'sales', id), {
-      id,
-      council_id: safeCouncilId,
-      council_name: (unit.council_name || '').trim().slice(0, 150),
-      unit_id: safeUnitId,
-      unit_name: (unit.name || '').trim().slice(0, 150),
-      inventory_id: linkedInv ? String(linkedInv.id).trim().slice(0, 128) : '',
-      item_name: safeItemName,
-      quantity: qty,
-      customer_name: String(data.customer_name || '').trim().slice(0, 150),
-      customer_info: String(data.customer_info || '').trim().slice(0, 500),
-      listed_price: listedPrice,
-      amount_received: amountReceived,
-      sale_date: safeSaleDate,
-      appointment_date: String(data.appointment_date || '').trim().slice(0, 30),
-      appointment_time: String(data.appointment_time || '').trim().slice(0, 30),
-      description: String(data.description || '').trim().slice(0, 2000),
-      product_type: safeProductType,
-      ship_due_date: String(data.ship_due_date || '').trim().slice(0, 30),
-      shipping_status: (String(data.shipping_status || 'Yeni sipariş').trim() || 'Yeni sipariş').slice(0, 50),
-      is_shipped: data.is_shipped ? 1 : 0,
-      shipped_at: String(data.shipped_at || '').trim().slice(0, 40),
-      tracking_number: String(data.tracking_number || '').trim().slice(0, 120),
-      is_completed: data.is_completed ? 1 : 0,
-      completed_at: data.is_completed ? new Date().toISOString() : '',
-      completed_by_name: data.is_completed ? actorName : '',
-      reminder_sent_at: '',
-      author_uid: actorUid,
-      author_name: actorName,
-      attachment_ids: safeAttachmentIds,
-      is_archived: 0,
-      created_at: serverTimestamp(),
-    });
-    await batch.commit();
 
     await recordHighCouncilLog({
       actor: user,
