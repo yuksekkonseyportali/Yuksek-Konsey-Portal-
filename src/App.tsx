@@ -827,6 +827,7 @@ function PortalShell() {
             if (!targetUnit) return null;
             return (
               <UnitWorkspace
+                key={targetUnit.id}
                 unit={targetUnit}
                 councils={councils}
                 units={units}

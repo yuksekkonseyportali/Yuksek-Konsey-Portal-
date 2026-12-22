@@ -12,7 +12,7 @@ service cloud.firestore {
     // =========================================================================
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -34,7 +34,7 @@ service cloud.firestore {
     }
 
     function emailKey(email) {
-      return email.lower().replace('[^a-z0-9_\\-]', '_');
+      return email.lower().replace('[^a-z0-9_-]', '_');
     }
 
     function userDocPath(uid) {
@@ -182,6 +182,18 @@ service cloud.firestore {
 
     function isOptStrList(data, field, maxItems, maxItemLen) {
       return !(field in data) || data[field] == null || isStrList(data[field], maxItems, maxItemLen);
+    }
+
+    function isOptStrIfChanged(a, b, field, maxLen) {
+      return !(field in a.diff(b).affectedKeys()) || isOptStr(a, field, maxLen);
+    }
+
+    function isOptFlagIfChanged(a, b, field) {
+      return !(field in a.diff(b).affectedKeys()) || isOptFlag(a, field);
+    }
+
+    function isNumIfChanged(a, b, field, minVal, maxVal) {
+      return !(field in a.diff(b).affectedKeys()) || isNum(a[field], minVal, maxVal);
     }
 
     function isCreatedNow(data) {
@@ -521,7 +533,7 @@ service cloud.firestore {
         isNum(data.unit_price, 0, 100000000) &&
         isStr(data.entry_date, 4, 30) &&
         isOptStr(data, 'description', 2000) &&
-        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        isOptStrList(data, 'attachment_ids', 20, 128) &&
         isStr(data.created_by_uid, 1, 128) &&
         isOptStr(data, 'created_by_name', 120) &&
         data.created_at is timestamp;
@@ -1317,12 +1329,19 @@ service cloud.firestore {
         incoming().created_by_uid == request.auth.uid &&
         canEditUnit(incoming().unit_id) &&
         isCreatedNow(incoming());
-      allow update: if isValidId(docId) && isActiveOrTopExec() &&
-        isValidInventoryItem(incoming(), docId) &&
-        canEditUnit(existing().unit_id) &&
-        incoming().created_by_uid == existing().created_by_uid &&
-        incoming().created_at == existing().created_at &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'unit_price', 'description']);
+      allow update: if isValidId(docId) && isActiveOrTopExec() && (
+        // Legacy-safe, strictly field-scoped update path for Top Executive & unit editors (prevents old inventory fields from blocking sale stock updates)
+        ((isTopExecutive() || (('unit_id' in existing()) && canEditUnit(existing().unit_id))) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'unit_price', 'description']) &&
+          isNumIfChanged(incoming(), existing(), 'stock_quantity', 0, 1000000) &&
+          isNumIfChanged(incoming(), existing(), 'unit_price', 0, 100000000) &&
+          isOptStrIfChanged(incoming(), existing(), 'description', 2000)) ||
+        (isValidInventoryItem(incoming(), docId) &&
+          canEditUnit(existing().unit_id) &&
+          incoming().created_by_uid == existing().created_by_uid &&
+          incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['stock_quantity', 'unit_price', 'description']))
+      );
       allow delete: if false;
     }
 
@@ -1347,6 +1366,30 @@ service cloud.firestore {
         isCreatedNow(incoming());
       allow update: if isValidId(docId) && isActiveOrTopExec() &&
         isUnsetOrFalse(existing(), 'is_archived') && (
+          // Legacy-safe, strictly field-scoped update path for Top Executive (evaluated first; checks only changed fields)
+          (isTopExecutive() && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
+              (!('is_completed' in incoming().diff(existing()).affectedKeys()) || isFlag(incoming().is_completed)) &&
+              isOptStrIfChanged(incoming(), existing(), 'completed_at', 40) &&
+              isOptStrIfChanged(incoming(), existing(), 'completed_by_name', 120) &&
+              isOptStrIfChanged(incoming(), existing(), 'shipping_status', 50) &&
+              isOptFlagIfChanged(incoming(), existing(), 'is_shipped') &&
+              isOptStrIfChanged(incoming(), existing(), 'shipped_at', 40)) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) &&
+              isOptStrIfChanged(incoming(), existing(), 'shipping_status', 50) &&
+              isOptFlagIfChanged(incoming(), existing(), 'is_shipped') &&
+              isOptStrIfChanged(incoming(), existing(), 'shipped_at', 40) &&
+              isOptStrIfChanged(incoming(), existing(), 'tracking_number', 120)) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
+              incoming().is_archived == 1 &&
+              isStr(incoming().archived_by_name, 1, 120) &&
+              isStr(incoming().archived_at, 4, 40) &&
+              isOptStrIfChanged(incoming(), existing(), 'archive_reason', 500)) ||
+            (isUnsetOrFalse(existing(), 'is_completed') &&
+              isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
+              isStr(incoming().reminder_sent_at, 4, 40))
+          )) ||
           // Standard full-schema validated update path
           (isValidSale(incoming(), docId) &&
             incoming().author_uid == existing().author_uid &&
@@ -1365,31 +1408,7 @@ service cloud.firestore {
                 isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
                 isStr(incoming().reminder_sent_at, 4, 40))
-            )) ||
-          // Legacy-safe, strictly field-scoped update path for Top Executive (prevents old doc fields from blocking completion/archive/shipping)
-          (isTopExecutive() && (
-            (incoming().diff(existing()).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
-              isFlag(incoming().is_completed) &&
-              isOptStr(incoming(), 'completed_at', 40) &&
-              isOptStr(incoming(), 'completed_by_name', 120) &&
-              isOptStr(incoming(), 'shipping_status', 50) &&
-              isOptFlag(incoming(), 'is_shipped') &&
-              isOptStr(incoming(), 'shipped_at', 40)) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) &&
-              isOptStr(incoming(), 'shipping_status', 50) &&
-              isOptFlag(incoming(), 'is_shipped') &&
-              isOptStr(incoming(), 'shipped_at', 40) &&
-              isOptStr(incoming(), 'tracking_number', 120)) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
-              incoming().is_archived == 1 &&
-              isStr(incoming().archived_by_name, 1, 120) &&
-              isStr(incoming().archived_at, 4, 40) &&
-              isOptStr(incoming(), 'archive_reason', 500)) ||
-            (isUnsetOrFalse(existing(), 'is_completed') &&
-              isUnsetOrEmptyStr(existing(), 'reminder_sent_at') &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['reminder_sent_at']) &&
-              isStr(incoming().reminder_sent_at, 4, 40))
-          ))
+            ))
         );
       allow delete: if false;
     }

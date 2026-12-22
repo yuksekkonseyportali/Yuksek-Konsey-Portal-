@@ -42,10 +42,11 @@ export interface FirestoreErrorInfo {
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  detail?: string
 ): never {
   const errMessage = error instanceof Error ? error.message : String(error);
-  const errInfo: FirestoreErrorInfo = {
+  const errInfo: FirestoreErrorInfo & { detail?: string } = {
     error: errMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -63,6 +64,7 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(detail ? { detail } : {}),
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   if (errMessage.toLowerCase().includes('permission-denied') || errMessage.includes('insufficient permissions')) {
@@ -73,8 +75,9 @@ export function handleFirestoreError(
       : auth.currentUser.emailVerified === false
         ? 'Google e-posta doğrulaması eksik'
         : 'Yetki kuralı reddetti';
+    const extra = detail ? ` · ${detail}` : '';
     throw new Error(
-      `Bu işlem için yetkiniz bulunmamaktadır veya oturum doğrulaması reddedildi. (${authState} · İşlem: ${safeOp} · Bölüm: ${safeSection})`
+      `Bu işlem için yetkiniz bulunmamaktadır veya oturum doğrulaması reddedildi. (${authState} · İşlem: ${safeOp} · Bölüm: ${safeSection}${extra})`
     );
   }
   throw new Error(errMessage || 'Veritabanı işlemi gerçekleştirilemedi.');

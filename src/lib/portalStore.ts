@@ -1663,63 +1663,99 @@ export async function createSale(
   }
 ): Promise<void> {
   const id = generateDocId('sale');
-  const qty = Math.max(1, Number(data.quantity || 1));
+  const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
+  const safeCouncilId = String(unit.council_id || '').trim();
+  const safeUnitId = String(unit.id || '').trim();
+  const safeItemName = String(data.item_name || '').trim().slice(0, 200);
+  if (!safeItemName) {
+    throw new Error('Ürün veya hizmet adı boş olamaz.');
+  }
+  if (!idPattern.test(safeCouncilId) || !idPattern.test(safeUnitId)) {
+    throw new Error('Birim veya kurul kimliği geçersiz biçimde olduğu için satış kaydedilemedi.');
+  }
+
+  const rawQty = Number(data.quantity);
+  const qty = Math.min(100000, Math.max(1, Math.round(Number.isFinite(rawQty) ? rawQty : 1)));
+  const rawListed = Number(data.listed_price);
+  const listedPrice = Math.min(100000000, Math.max(0, Number.isFinite(rawListed) ? rawListed : 0));
+  const rawAmount = Number(data.amount_received);
+  const amountReceived = Math.min(100000000, Math.max(0, Number.isFinite(rawAmount) ? rawAmount : 0));
+  const rawSaleDate = String(data.sale_date || '').trim();
+  const safeSaleDate = (rawSaleDate.length >= 4 ? rawSaleDate : new Date().toISOString().slice(0, 10)).slice(0, 30);
+  const safeProductType: 'fiziki' | 'dijital' | 'hizmet' =
+    data.product_type === 'fiziki' || data.product_type === 'dijital' || data.product_type === 'hizmet'
+      ? data.product_type
+      : 'hizmet';
+  const safeAttachmentIds = (Array.isArray(data.attachment_ids) ? data.attachment_ids : [])
+    .map((x) => String(x || '').trim())
+    .filter((x) => x.length >= 1 && x.length <= 128)
+    .slice(0, 20);
+  const actorUid = auth.currentUser?.uid || user.uid;
+  const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120) || 'Yetkili';
+  const linkedInv =
+    data.inventory_item &&
+    idPattern.test(String(data.inventory_item.id || '').trim()) &&
+    (!data.inventory_item.unit_id || data.inventory_item.unit_id === safeUnitId)
+      ? data.inventory_item
+      : null;
+
   try {
     const batch = writeBatch(db);
-    if (data.inventory_item) {
-      const prevQty = Number(data.inventory_item.stock_quantity);
-      const nextQty = Math.max(0, prevQty - qty);
-      batch.update(doc(db, 'inventory_items', data.inventory_item.id), {
+    if (linkedInv) {
+      const rawPrevQty = Number(linkedInv.stock_quantity);
+      const prevQty = Math.min(1000000, Math.max(0, Number.isFinite(rawPrevQty) ? rawPrevQty : 0));
+      const nextQty = Math.min(1000000, Math.max(0, prevQty - qty));
+      const safeInvId = String(linkedInv.id).trim();
+      batch.update(doc(db, 'inventory_items', safeInvId), {
         stock_quantity: nextQty,
       });
       const histId = generateDocId('invh');
       batch.set(doc(db, 'inventory_history', histId), {
         id: histId,
-        council_id: unit.council_id,
-        unit_id: unit.id,
-        inventory_id: data.inventory_item.id,
-        product_name: data.inventory_item.product_name,
+        council_id: safeCouncilId,
+        unit_id: safeUnitId,
+        inventory_id: safeInvId,
+        product_name: String(linkedInv.product_name || safeItemName).trim().slice(0, 200) || 'Ürün',
         change_amount: -qty,
         previous_qty: prevQty,
         new_qty: nextQty,
-        reason: `Satış çıkışı (${data.customer_name || 'Müşteri'})`,
-        actor_uid: user.uid,
-        actor_name: user.full_name,
+        reason: `Satış çıkışı (${String(data.customer_name || 'Müşteri').trim()})`.slice(0, 480),
+        actor_uid: actorUid,
+        actor_name: actorName,
         created_at: serverTimestamp(),
       });
     }
 
-    const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
     batch.set(doc(db, 'sales', id), {
       id,
-      council_id: unit.council_id,
+      council_id: safeCouncilId,
       council_name: (unit.council_name || '').trim().slice(0, 150),
-      unit_id: unit.id,
+      unit_id: safeUnitId,
       unit_name: (unit.name || '').trim().slice(0, 150),
-      inventory_id: data.inventory_item?.id || '',
-      item_name: data.item_name.trim().slice(0, 200),
+      inventory_id: linkedInv ? String(linkedInv.id).trim().slice(0, 128) : '',
+      item_name: safeItemName,
       quantity: qty,
-      customer_name: data.customer_name.trim().slice(0, 150),
-      customer_info: data.customer_info.trim().slice(0, 500),
-      listed_price: Math.max(0, Number(data.listed_price || 0)),
-      amount_received: Math.max(0, Number(data.amount_received || 0)),
-      sale_date: data.sale_date.trim().slice(0, 30),
-      appointment_date: (data.appointment_date || '').trim().slice(0, 30),
-      appointment_time: (data.appointment_time || '').trim().slice(0, 30),
-      description: data.description.trim().slice(0, 2000),
-      product_type: data.product_type,
-      ship_due_date: (data.ship_due_date || '').trim().slice(0, 30),
-      shipping_status: (data.shipping_status || 'Yeni sipariş').trim().slice(0, 50),
+      customer_name: String(data.customer_name || '').trim().slice(0, 150),
+      customer_info: String(data.customer_info || '').trim().slice(0, 500),
+      listed_price: listedPrice,
+      amount_received: amountReceived,
+      sale_date: safeSaleDate,
+      appointment_date: String(data.appointment_date || '').trim().slice(0, 30),
+      appointment_time: String(data.appointment_time || '').trim().slice(0, 30),
+      description: String(data.description || '').trim().slice(0, 2000),
+      product_type: safeProductType,
+      ship_due_date: String(data.ship_due_date || '').trim().slice(0, 30),
+      shipping_status: (String(data.shipping_status || 'Yeni sipariş').trim() || 'Yeni sipariş').slice(0, 50),
       is_shipped: data.is_shipped ? 1 : 0,
-      shipped_at: (data.shipped_at || '').trim().slice(0, 40),
-      tracking_number: (data.tracking_number || '').trim().slice(0, 120),
+      shipped_at: String(data.shipped_at || '').trim().slice(0, 40),
+      tracking_number: String(data.tracking_number || '').trim().slice(0, 120),
       is_completed: data.is_completed ? 1 : 0,
       completed_at: data.is_completed ? new Date().toISOString() : '',
       completed_by_name: data.is_completed ? actorName : '',
       reminder_sent_at: '',
-      author_uid: user.uid,
+      author_uid: actorUid,
       author_name: actorName,
-      attachment_ids: data.attachment_ids.slice(0, 20),
+      attachment_ids: safeAttachmentIds,
       is_archived: 0,
       created_at: serverTimestamp(),
     });
@@ -1728,15 +1764,19 @@ export async function createSale(
     await recordHighCouncilLog({
       actor: user,
       actionType: 'Satış Kaydedildi',
-      description: `${unit.name} — ${data.item_name} (${qty} adet) · ${formatCurrency(data.amount_received)} | Müşteri: ${data.customer_name}`,
+      description: `${unit.name} — ${safeItemName} (${qty} adet) · ${formatCurrency(amountReceived)} | Müşteri: ${data.customer_name}`,
       councilName: unit.council_name || '',
       unitName: unit.name,
       relatedEntityType: 'sale',
       relatedEntityId: id,
-      attachmentIds: data.attachment_ids,
+      attachmentIds: safeAttachmentIds,
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `sales/${id}`);
+    const errPath = linkedInv ? `sales/${id}+inventory_items/${linkedInv.id}` : `sales/${id}`;
+    const uidOk = auth.currentUser?.uid === actorUid ? 'E' : 'H';
+    const verifOk = auth.currentUser?.emailVerified === true ? 'E' : 'H';
+    const diag = `Rol: ${user.scope} · Stok: ${linkedInv ? 'Evet' : 'Hayir'} · BirimEslesme: ${user.unit_id === safeUnitId ? 'E' : 'H'} · Tur: ${safeProductType} · Ek: ${safeAttachmentIds.length} · UidOk: ${uidOk} · Verif: ${verifOk} · Adet: ${qty} · Tarih: ${safeSaleDate}`;
+    handleFirestoreError(err, OperationType.CREATE, errPath, diag);
   }
 }
 
@@ -1862,7 +1902,7 @@ export async function toggleSaleCompleted(
   if (completed && sale.product_type === 'fiziki') {
     patch.shipping_status = 'Tamamlandı';
     patch.is_shipped = 1;
-    patch.shipped_at = (sale.shipped_at || todayStr).slice(0, 40);
+    patch.shipped_at = String(sale.shipped_at || todayStr).slice(0, 40);
   }
 
   try {
@@ -2108,9 +2148,9 @@ export async function softDeleteSale(
       const invSnap = await getDoc(doc(db, 'inventory_items', sale.inventory_id));
       if (invSnap.exists()) {
         const invData = invSnap.data();
-        const prevQty = Number(invData.stock_quantity || 0);
-        const returnQty = Math.max(1, Number(sale.quantity || 1));
-        const nextQty = prevQty + returnQty;
+        const prevQty = Math.min(1000000, Math.max(0, Number(invData.stock_quantity || 0)));
+        const returnQty = Math.min(1000000, Math.max(1, Number(sale.quantity || 1)));
+        const nextQty = Math.min(1000000, Math.max(0, prevQty + returnQty));
         batch.update(doc(db, 'inventory_items', sale.inventory_id), {
           stock_quantity: nextQty,
         });
@@ -2120,13 +2160,13 @@ export async function softDeleteSale(
           council_id: sale.council_id,
           unit_id: sale.unit_id,
           inventory_id: sale.inventory_id,
-          product_name: String(invData.product_name || sale.item_name || 'Ürün'),
+          product_name: String(invData.product_name || sale.item_name || 'Ürün').trim().slice(0, 200) || 'Ürün',
           change_amount: returnQty,
           previous_qty: prevQty,
           new_qty: nextQty,
           reason: `${meta.stockReasonPrefix} (${sale.customer_name || 'Müşteri'}): ${userReason}`.slice(0, 480),
           actor_uid: user.uid,
-          actor_name: user.full_name,
+          actor_name: actorName,
           created_at: serverTimestamp(),
         });
         restoredStock = true;
@@ -2148,7 +2188,11 @@ export async function softDeleteSale(
 
     return { restoredStock };
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
+    const errPath =
+      restoredStock && sale.inventory_id
+        ? `sales/${sale.id}+inventory_items/${sale.inventory_id}`
+        : `sales/${sale.id}`;
+    handleFirestoreError(err, OperationType.UPDATE, errPath);
   }
 }
 
