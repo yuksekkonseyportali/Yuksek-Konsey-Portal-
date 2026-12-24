@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Upload, X } from 'lucide-react';
+import { Download, Eye, FileText, Image as ImageIcon, Loader2, Mic, Paperclip, Upload, X } from 'lucide-react';
 import {
   downloadFirestoreFile,
   fetchFileObjectUrl,
@@ -17,6 +17,103 @@ function isPdfAttachment(file: FileAttachment): boolean {
   const mime = String(file.mime_type || '').toLowerCase();
   return mime === 'application/pdf' || /\.pdf$/i.test(String(file.original_name || ''));
 }
+
+function isAudioAttachment(file: FileAttachment): boolean {
+  const mime = String(file.mime_type || '').toLowerCase();
+  if (mime.startsWith('audio/')) return true;
+  return /\.(webm|ogg|mp3|wav|m4a|aac|opus)$/i.test(String(file.original_name || ''));
+}
+
+interface InlineAudioPlayerProps {
+  file: FileAttachment;
+  onDownload?: (file: FileAttachment) => void;
+  onRemove?: (file: FileAttachment) => void;
+}
+
+const InlineAudioPlayer: React.FC<InlineAudioPlayerProps> = ({ file, onDownload, onRemove }) => {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setFailed(false);
+
+    fetchFileObjectUrl(file.id)
+      .then((objectUrl) => {
+        if (!active) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        createdUrl = objectUrl;
+        setUrl(objectUrl);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) {
+          setFailed(true);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [file.id]);
+
+  return (
+    <div className="rounded-lg border border-[#C4C9D4]/30 bg-[#070609] p-2.5 space-y-2 w-full">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <Mic className="w-3.5 h-3.5 text-[#D1D5DB] shrink-0" />
+          <span className="text-white truncate">{file.original_name}</span>
+          {file.size_bytes > 0 && (
+            <span className="text-[#9CA3AF] font-mono tabular-nums text-[10px] shrink-0">
+              {(file.size_bytes / 1024).toFixed(0)} KB
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onDownload && (
+            <button
+              type="button"
+              onClick={() => onDownload(file)}
+              className="p-1 text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+              title="Ses kaydını indir"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={() => onRemove(file)}
+              className="p-1 text-[#9CA3AF] hover:text-rose-400 transition-colors cursor-pointer"
+              title="Ses kaydını kaldır"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      {loading && (
+        <div className="flex items-center gap-2 text-[11px] text-[#9CA3AF]">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>Ses kaydı yükleniyor...</span>
+        </div>
+      )}
+      {!loading && failed && (
+        <p className="text-[11px] text-rose-400">Ses kaydı yüklenemedi.</p>
+      )}
+      {!loading && !failed && url && (
+        <audio controls preload="metadata" src={url} className="w-full h-9" />
+      )}
+    </div>
+  );
+};
 
 interface InlineImageThumbProps {
   file: FileAttachment;
@@ -205,7 +302,7 @@ interface AttachmentUploaderProps {
   onChange: (next: FileAttachment[]) => void;
   currentUser: PortalUser;
   category?: string;
-  visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam';
+  visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
   councilId?: string | null;
   unitId?: string | null;
   label?: string;
@@ -286,7 +383,8 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
   };
 
   const imageFiles = attachments.filter(isImageAttachment);
-  const docFiles = attachments.filter((f) => !isImageAttachment(f));
+  const audioFiles = attachments.filter((f) => !isImageAttachment(f) && isAudioAttachment(f));
+  const docFiles = attachments.filter((f) => !isImageAttachment(f) && !isAudioAttachment(f));
 
   return (
     <div className="space-y-2">
@@ -314,6 +412,18 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
               file={file}
               compact
               onPreview={handlePreview}
+              onRemove={(target) => onChange(attachments.filter((a) => a.id !== target.id))}
+            />
+          ))}
+        </div>
+      )}
+      {audioFiles.length > 0 && (
+        <div className="space-y-2 pt-1">
+          {audioFiles.map((file) => (
+            <InlineAudioPlayer
+              key={file.id}
+              file={file}
+              onDownload={handleDownload}
               onRemove={(target) => onChange(attachments.filter((a) => a.id !== target.id))}
             />
           ))}
@@ -407,7 +517,8 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
   };
 
   const imageFiles = attachments.filter(isImageAttachment);
-  const docFiles = attachments.filter((f) => !isImageAttachment(f));
+  const audioFiles = attachments.filter((f) => !isImageAttachment(f) && isAudioAttachment(f));
+  const docFiles = attachments.filter((f) => !isImageAttachment(f) && !isAudioAttachment(f));
 
   return (
     <div className="mt-2 space-y-2">
@@ -420,6 +531,18 @@ export const AttachmentList: React.FC<{ attachments?: FileAttachment[] }> = ({ a
               key={file.id}
               file={file}
               onPreview={handlePreview}
+              onDownload={handleDownload}
+            />
+          ))}
+        </div>
+      )}
+
+      {audioFiles.length > 0 && (
+        <div className="space-y-2">
+          {audioFiles.map((file) => (
+            <InlineAudioPlayer
+              key={file.id}
+              file={file}
               onDownload={handleDownload}
             />
           ))}

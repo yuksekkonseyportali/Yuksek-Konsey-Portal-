@@ -28,6 +28,7 @@ import type {
   DirectiveRecord,
   DirectoryUser,
   EmergencyBroadcast,
+  ExamActivityLog,
   ExamName,
   ExamResult,
   FileAttachment,
@@ -40,6 +41,7 @@ import type {
   MarketingGoal,
   MarketingGoalDispatch,
   MarketingStrategy,
+  PersonalNote,
   PortalNotification,
   PortalUser,
   ProvinceEvent,
@@ -137,6 +139,17 @@ export function getScopeRank(scope: RoleScope | string | undefined): number {
 
 export function isFullViewerUser(user: PortalUser): boolean {
   return user.scope === 'top_executive' || user.scope === 'high_council';
+}
+
+export function isQueenUser(user: PortalUser): boolean {
+  if (!user) return false;
+  if ((user.email || '').trim().toLowerCase() === 'z.pantheas@gmail.com') return true;
+  if (user.scope !== 'top_executive') return false;
+  return (
+    user.role_key === 'queen' ||
+    user.role_title === 'Cadıların Kraliçesi' ||
+    user.custom_title === 'Cadıların Kraliçesi'
+  );
 }
 
 export function isRestrictedUnitMember(user: PortalUser): boolean {
@@ -738,7 +751,7 @@ export async function uploadFilesToFirestore(
   fileList: FileList | File[],
   meta: {
     category?: string;
-    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam';
+    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
     council_id?: string | null;
     unit_id?: string | null;
   },
@@ -2887,7 +2900,7 @@ export async function listFinancialEntries(
   unitId: string,
   councilId: string,
   periodMonth: string
-): Promise<{ entries: FinancialEntry[]; periods: string[] }> {
+): Promise<{ entries: FinancialEntry[]; allEntries: FinancialEntry[]; periods: string[] }> {
   try {
     const qEntries = isFullViewerUser(user)
       ? query(collection(db, 'financial_entries'), limit(1000))
@@ -2916,7 +2929,7 @@ export async function listFinancialEntries(
     }
 
     const periodSet = new Set<string>();
-    const allEntries: FinancialEntry[] = await Promise.all(
+    const manualEntries: FinancialEntry[] = await Promise.all(
       eSnap.docs.map(async (d) => {
         const raw = d.data();
         const pm = String(raw.period_month || '');
@@ -2926,6 +2939,10 @@ export async function listFinancialEntries(
         revs.sort((a, b) => b.created_at.localeCompare(a.created_at));
         return {
           ...(raw as Omit<FinancialEntry, 'attachments' | 'revisions' | 'created_at' | 'updated_at'>),
+          related_province_code: raw.related_province_code ? String(raw.related_province_code) : '',
+          related_province_name: raw.related_province_name ? String(raw.related_province_name) : '',
+          source_type: 'manual' as const,
+          source_id: eid,
           attachments: await hydrateAttachments(raw.attachment_ids),
           revisions: revs,
           created_at: tsToIso(raw.created_at),
@@ -2934,11 +2951,208 @@ export async function listFinancialEntries(
       })
     );
 
-    const filtered = allEntries
-      .filter((e) => !periodMonth || periodMonth === 'all' || e.period_month === periodMonth)
-      .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at));
+    const syntheticEntries: FinancialEntry[] = [];
+    const canReadAllSales =
+      isFullViewerUser(user) ||
+      (getScopeRank(user.scope) >= 2 && user.unit_slug === 'butce-ve-kaynak');
 
-    return { entries: filtered, periods: [...periodSet].sort((a, b) => b.localeCompare(a)) };
+    // Reflect unit sales & sale refunds item-by-item (parça parça)
+    if (canReadAllSales || user.scope === 'council_chair') {
+      try {
+        const qSales = canReadAllSales
+          ? query(collection(db, 'sales'), limit(1000))
+          : query(collection(db, 'sales'), where('council_id', '==', councilId), limit(1000));
+        const sSnap = await getDocs(qSales);
+        for (const d of sSnap.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          const amount = Number(raw.amount_received || 0);
+          if (amount <= 0) continue;
+          const sid = String(raw.id || d.id);
+          const saleDate = String(raw.sale_date || tsToIso(raw.created_at).slice(0, 10)).slice(0, 10);
+          const salePeriod = saleDate.slice(0, 7);
+          if (salePeriod) periodSet.add(salePeriod);
+          const unitName = String(raw.unit_name || 'Birim');
+          const itemName = String(raw.item_name || 'Satış');
+          const customerName = String(raw.customer_name || '-');
+          const qty = Number(raw.quantity || 1);
+          const isArchived = Number(raw.is_archived || 0) === 1;
+          const archiveInfo = isArchived ? parseSaleArchiveInfo(String(raw.archive_reason || '')) : null;
+          // Skip mistaken/deleted sales (not real cash flow), keep active & refunded sales transparently
+          if (isArchived && archiveInfo?.kind !== 'refund') continue;
+
+          syntheticEntries.push({
+            id: `auto_sale_${sid}`,
+            council_id: String(raw.council_id || councilId),
+            unit_id: String(raw.unit_id || unitId),
+            period_month: salePeriod,
+            entry_type: 'gelir',
+            source_or_place: `${unitName} — ${itemName}`,
+            category: 'Birim Satışı',
+            description: `Müşteri: ${customerName} · Adet: ${qty}${raw.description ? ` · ${String(raw.description)}` : ''}`,
+            amount,
+            entry_date: saleDate,
+            related_council_id: String(raw.council_id || ''),
+            related_council_name: String(raw.council_name || ''),
+            related_unit_id: String(raw.unit_id || ''),
+            related_unit_name: unitName,
+            related_province_code: '',
+            related_province_name: '',
+            source_type: 'sale',
+            source_id: sid,
+            author_uid: String(raw.author_uid || ''),
+            author_name: String(raw.author_name || 'Satış Kaydı'),
+            attachment_ids: [],
+            attachments: [],
+            revisions: [],
+            created_at: tsToIso(raw.created_at),
+            updated_at: tsToIso(raw.created_at),
+          });
+
+          if (isArchived && archiveInfo?.kind === 'refund') {
+            const refundDate = String(raw.archived_at || saleDate).slice(0, 10);
+            const refundPeriod = refundDate.slice(0, 7);
+            if (refundPeriod) periodSet.add(refundPeriod);
+            syntheticEntries.push({
+              id: `auto_saleref_${sid}`,
+              council_id: String(raw.council_id || councilId),
+              unit_id: String(raw.unit_id || unitId),
+              period_month: refundPeriod,
+              entry_type: 'gider',
+              source_or_place: `Satış İadesi — ${itemName}`,
+              category: 'Satış İadesi',
+              description: `${unitName} · Müşteri: ${customerName}${archiveInfo.detail ? ` · Sebep: ${archiveInfo.detail}` : ''}`,
+              amount,
+              entry_date: refundDate,
+              related_council_id: String(raw.council_id || ''),
+              related_council_name: String(raw.council_name || ''),
+              related_unit_id: String(raw.unit_id || ''),
+              related_unit_name: unitName,
+              related_province_code: '',
+              related_province_name: '',
+              source_type: 'sale_refund',
+              source_id: sid,
+              author_uid: String(raw.author_uid || ''),
+              author_name: String(raw.archived_by_name || raw.author_name || 'İade'),
+              attachment_ids: [],
+              attachments: [],
+              revisions: [],
+              created_at: String(raw.archived_at || tsToIso(raw.created_at)),
+              updated_at: String(raw.archived_at || tsToIso(raw.created_at)),
+            });
+          }
+        }
+      } catch (saleErr) {
+        console.warn('Satışlar bütçe defterine yansıtılamadı:', saleErr);
+      }
+    }
+
+    // Reflect province organization events & cancellations/refunds item-by-item
+    if (canManageAllOrganizations(user)) {
+      try {
+        const peSnap = await getDocs(query(collection(db, 'province_events'), limit(1000)));
+        for (const d of peSnap.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          const fee = Number(raw.fee_amount || 0);
+          if (fee <= 0) continue;
+          const evId = String(raw.id || d.id);
+          const evDate = String(raw.event_date || tsToIso(raw.created_at).slice(0, 10)).slice(0, 10);
+          const evPeriod = evDate.slice(0, 7);
+          if (evPeriod) periodSet.add(evPeriod);
+          const title = String(raw.title || 'Teşkilat Etkinliği');
+          const originCode = String(raw.origin_province_code || '');
+          const originName = originCode ? getProvinceName(originCode) : '';
+          const pCodes = Array.isArray(raw.province_codes) ? raw.province_codes.map(String) : [];
+          const pNames = Array.isArray(raw.province_names) ? raw.province_names.map(String) : [];
+          const primaryCode = originCode || pCodes[0] || '';
+          const primaryName = originName || pNames[0] || 'Genel Merkez';
+          const evStatus = String(raw.status || 'Planlandı');
+          const isCanceled = Number(raw.is_archived || 0) === 1 || evStatus === 'İptal';
+          const provincesSummary =
+            pNames.length > 0
+              ? `${pNames.slice(0, 5).join(', ')}${pNames.length > 5 ? ` +${pNames.length - 5} il` : ''}`
+              : primaryName;
+
+          syntheticEntries.push({
+            id: `auto_pevt_${evId}`,
+            council_id: councilId,
+            unit_id: unitId,
+            period_month: evPeriod,
+            entry_type: 'gelir',
+            source_or_place: `Teşkilat Etkinliği — ${title}`,
+            category: 'Bilet / Etkinlik Geliri',
+            description: `Düzenleyen: ${originName ? `${originCode} ${originName}` : 'Genel Merkez'} · İller (${pCodes.length}): ${provincesSummary}${raw.fee_notes ? ` · ${String(raw.fee_notes)}` : ''}`,
+            amount: fee,
+            entry_date: evDate,
+            related_council_id: '',
+            related_council_name: '',
+            related_unit_id: '',
+            related_unit_name: 'Teşkilatlar',
+            related_province_code: primaryCode,
+            related_province_name: primaryName,
+            source_type: 'province_event',
+            source_id: evId,
+            author_uid: String(raw.author_uid || ''),
+            author_name: String(raw.author_name || 'Teşkilat Etkinliği'),
+            attachment_ids: [],
+            attachments: [],
+            revisions: [],
+            created_at: tsToIso(raw.created_at),
+            updated_at: tsToIso(raw.updated_at),
+          });
+
+          if (isCanceled) {
+            const refundDate = String(raw.archived_at || evDate).slice(0, 10);
+            const refundPeriod = refundDate.slice(0, 7);
+            if (refundPeriod) periodSet.add(refundPeriod);
+            syntheticEntries.push({
+              id: `auto_pevtref_${evId}`,
+              council_id: councilId,
+              unit_id: unitId,
+              period_month: refundPeriod,
+              entry_type: 'gider',
+              source_or_place: `Etkinlik İptal / İade — ${title}`,
+              category: 'Etkinlik İadesi',
+              description: `${originName ? `${originCode} ${originName}` : 'Genel Merkez'} · İller (${pCodes.length}): ${provincesSummary}`,
+              amount: fee,
+              entry_date: refundDate,
+              related_council_id: '',
+              related_council_name: '',
+              related_unit_id: '',
+              related_unit_name: 'Teşkilatlar',
+              related_province_code: primaryCode,
+              related_province_name: primaryName,
+              source_type: 'province_event_refund',
+              source_id: evId,
+              author_uid: String(raw.author_uid || ''),
+              author_name: String(raw.archived_by_name || raw.author_name || 'Teşkilat İade'),
+              attachment_ids: [],
+              attachments: [],
+              revisions: [],
+              created_at: String(raw.archived_at || tsToIso(raw.updated_at)),
+              updated_at: String(raw.archived_at || tsToIso(raw.updated_at)),
+            });
+          }
+        }
+      } catch (peErr) {
+        console.warn('Teşkilat etkinlikleri bütçe defterine yansıtılamadı:', peErr);
+      }
+    }
+
+    const allEntries = [...manualEntries, ...syntheticEntries].sort(
+      (a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at)
+    );
+
+    const filtered = allEntries.filter((e) => {
+      if (!periodMonth || periodMonth === 'all') return true;
+      if (/^\d{4}$/.test(periodMonth)) return e.period_month.startsWith(`${periodMonth}-`);
+      return e.period_month === periodMonth;
+    });
+
+    return {
+      entries: filtered,
+      allEntries,
+      periods: [...periodSet].sort((a, b) => b.localeCompare(a)),
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'financial_entries');
   }
@@ -2958,12 +3172,18 @@ export async function createFinancialEntry(
     entry_date: string;
     related_council_id: string;
     related_unit_id: string;
+    related_province_code?: string;
     attachment_ids: string[];
   }
 ): Promise<void> {
   const id = generateDocId('fin');
   const relCouncil = councils.find((c) => c.id === data.related_council_id);
   const relUnit = units.find((u) => u.id === data.related_unit_id);
+  const relProvCode =
+    data.related_province_code && PROVINCE_BY_CODE.has(data.related_province_code)
+      ? data.related_province_code
+      : '';
+  const relProvName = relProvCode ? getProvinceName(relProvCode) : '';
   try {
     await setDoc(doc(db, 'financial_entries', id), {
       id,
@@ -2980,6 +3200,8 @@ export async function createFinancialEntry(
       related_council_name: relCouncil?.name || relUnit?.council_name || '',
       related_unit_id: relUnit?.id || '',
       related_unit_name: relUnit?.name || '',
+      related_province_code: relProvCode,
+      related_province_name: relProvName,
       author_uid: user.uid,
       author_name: user.full_name,
       attachment_ids: data.attachment_ids,
@@ -4627,9 +4849,9 @@ export async function collectClientArchiveData(options: {
     const allEmg = emSnap.docs.map((d) => mapDocWithAttachments(d.data()));
     const allTasks = taskSnap.docs.map((d) => mapDocWithAttachments(d.data()));
     const allArch = archSnap.docs.map((d) => mapDocWithAttachments(d.data()));
-    // Exclude roster/exam files from general HighCouncil operational archive
+    // Exclude roster/exam/private_note files from general HighCouncil operational archive
     const allOperationalFiles = [...rawFileMap.values()].filter(
-      (f) => f.visibility !== 'roster' && f.visibility !== 'exam'
+      (f) => f.visibility !== 'roster' && f.visibility !== 'exam' && f.visibility !== 'private_note'
     );
 
     allDevs.forEach((x) => trackMonth((x as Record<string, unknown>).event_date));
@@ -5541,8 +5763,13 @@ export async function createExamResult(
     session2_wrong: number;
     notes: string;
     attachment_ids: string[];
+    source_app?: string;
+    external_id?: string;
+    exam_status?: ExamResult['exam_status'];
+    exam_date?: string;
+    promoted_to_roster?: number;
   }
-): Promise<void> {
+): Promise<string> {
   const id = generateDocId('exam');
   const unitObj = data.target_unit_id ? units.find((u) => u.id === data.target_unit_id) : undefined;
   const resolvedCouncilId = data.target_council_id || unitObj?.council_id || '';
@@ -5572,6 +5799,11 @@ export async function createExamResult(
       archived_by_name: '',
       archived_at: '',
       archive_reason: '',
+      source_app: (data.source_app || '').trim().slice(0, 100),
+      external_id: (data.external_id || '').trim().slice(0, 128),
+      exam_status: data.exam_status || '',
+      exam_date: (data.exam_date || '').trim().slice(0, 30),
+      promoted_to_roster: data.promoted_to_roster ? 1 : 0,
       created_at: serverTimestamp(),
     });
 
@@ -5583,6 +5815,7 @@ export async function createExamResult(
       relatedEntityId: id,
       attachmentIds: data.attachment_ids,
     });
+    return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `exam_results/${id}`);
   }
@@ -5856,9 +6089,54 @@ export async function assignFromTaskPool(
 // PROVINCIAL ORGANIZATIONS (TEŞKİLATLAR) — 81 PROVINCES
 // =========================================================================
 
-export async function listProvinceOrganizations(): Promise<ProvinceOrganization[]> {
+export function canManageAllOrganizations(user: PortalUser): boolean {
+  return isFullViewerUser(user) || getScopeRank(user.scope) >= 2;
+}
+
+export function isProvinceLeaderUser(user: PortalUser): boolean {
+  return Boolean(
+    user.province_code &&
+      user.province_code.length >= 2 &&
+      (user.province_role === 'bas_il_temsilcilik_baskani' ||
+        user.province_role === 'il_baskani' ||
+        user.province_role === 'baskan_yardimcisi')
+  );
+}
+
+async function syncUserProvinceRole(
+  actor: PortalUser,
+  linkedUid: string,
+  provinceCode: string,
+  roleType: ProvinceMemberRole | ''
+): Promise<void> {
+  if (!linkedUid || actor.scope !== 'top_executive') return;
+  const isLeaderRole =
+    roleType === 'bas_il_temsilcilik_baskani' ||
+    roleType === 'il_baskani' ||
+    roleType === 'baskan_yardimcisi';
   try {
-    const snap = await getDocs(query(collection(db, 'province_organizations'), limit(120)));
+    await updateDoc(doc(db, 'users', linkedUid), {
+      province_code: isLeaderRole ? provinceCode : '',
+      province_role: isLeaderRole ? roleType : '',
+    });
+  } catch (err) {
+    console.warn('Kullanıcı il liderlik bağlantısı güncellenemedi:', err);
+  }
+}
+
+export async function listProvinceOrganizations(
+  user?: PortalUser
+): Promise<ProvinceOrganization[]> {
+  try {
+    const q =
+      user && !canManageAllOrganizations(user) && isProvinceLeaderUser(user) && user.province_code
+        ? query(
+            collection(db, 'province_organizations'),
+            where('province_code', '==', user.province_code),
+            limit(5)
+          )
+        : query(collection(db, 'province_organizations'), limit(120));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
       return {
@@ -5946,9 +6224,17 @@ export async function saveProvinceOrganization(
   }
 }
 
-export async function listProvinceMembers(): Promise<ProvinceMember[]> {
+export async function listProvinceMembers(user?: PortalUser): Promise<ProvinceMember[]> {
   try {
-    const snap = await getDocs(query(collection(db, 'province_members'), limit(1000)));
+    const q =
+      user && !canManageAllOrganizations(user) && isProvinceLeaderUser(user) && user.province_code
+        ? query(
+            collection(db, 'province_members'),
+            where('province_code', '==', user.province_code),
+            limit(300)
+          )
+        : query(collection(db, 'province_members'), limit(1000));
+    const snap = await getDocs(q);
     const items = snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
       return {
@@ -6027,6 +6313,9 @@ export async function createProvinceMember(
       created_at: serverTimestamp(),
       updated_at: serverTimestamp(),
     });
+    if (data.linked_uid) {
+      await syncUserProvinceRole(actor, data.linked_uid.trim(), prov.code, data.role_type);
+    }
     await recordHighCouncilLog({
       actor,
       actionType: 'İl Kadrosuna Kişi Eklendi',
@@ -6055,6 +6344,7 @@ export async function updateProvinceMember(
 ): Promise<void> {
   const cleanName = patch.full_name.trim().slice(0, 150);
   if (!cleanName) throw new Error('Kişinin adı soyadı boş bırakılamaz.');
+  const nextLinkedUid = String(patch.linked_uid || '').trim().slice(0, 128);
   try {
     await updateDoc(doc(db, 'province_members', member.id), {
       role_type: patch.role_type,
@@ -6062,10 +6352,16 @@ export async function updateProvinceMember(
       title: patch.title.trim().slice(0, 150),
       phone: patch.phone.trim().slice(0, 60),
       email: patch.email.trim().slice(0, 180),
-      linked_uid: String(patch.linked_uid || '').trim().slice(0, 128),
+      linked_uid: nextLinkedUid,
       notes: patch.notes.trim().slice(0, 1500),
       updated_at: serverTimestamp(),
     });
+    if (member.linked_uid && member.linked_uid !== nextLinkedUid) {
+      await syncUserProvinceRole(actor, member.linked_uid, '', '');
+    }
+    if (nextLinkedUid) {
+      await syncUserProvinceRole(actor, nextLinkedUid, member.province_code, patch.role_type);
+    }
     await recordHighCouncilLog({
       actor,
       actionType: 'İl Kadrosu Güncellendi',
@@ -6090,6 +6386,9 @@ export async function archiveProvinceMember(
       archived_at: new Date().toISOString().slice(0, 32),
       updated_at: serverTimestamp(),
     });
+    if (member.linked_uid) {
+      await syncUserProvinceRole(actor, member.linked_uid, '', '');
+    }
     await recordHighCouncilLog({
       actor,
       actionType: 'İl Kadrosu Arşivlendi',
@@ -6102,14 +6401,39 @@ export async function archiveProvinceMember(
   }
 }
 
-export async function listProvinceEvents(): Promise<ProvinceEvent[]> {
+export async function listProvinceEvents(user?: PortalUser): Promise<ProvinceEvent[]> {
   try {
-    const snap = await getDocs(query(collection(db, 'province_events'), limit(500)));
+    let rawDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+    if (user && !canManageAllOrganizations(user) && isProvinceLeaderUser(user) && user.province_code) {
+      const [inTargetsSnap, originSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'province_events'),
+            where('province_codes', 'array-contains', user.province_code),
+            limit(300)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'province_events'),
+            where('origin_province_code', '==', user.province_code),
+            limit(300)
+          )
+        ),
+      ]);
+      const seen = new Map<string, Record<string, unknown>>();
+      for (const d of [...inTargetsSnap.docs, ...originSnap.docs]) {
+        seen.set(d.id, d.data() as Record<string, unknown>);
+      }
+      rawDocs = Array.from(seen.entries()).map(([id, data]) => ({ id, data }));
+    } else {
+      const snap = await getDocs(query(collection(db, 'province_events'), limit(500)));
+      rawDocs = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+    }
     const items = await Promise.all(
-      snap.docs.map(async (d) => {
-        const raw = d.data() as Record<string, unknown>;
+      rawDocs.map(async ({ id, data: raw }) => {
         return {
-          id: String(raw.id || d.id),
+          id: String(raw.id || id),
           title: String(raw.title || ''),
           topic: String(raw.topic || ''),
           description: String(raw.description || ''),
@@ -6402,4 +6726,441 @@ export async function archiveProvinceEvent(
     handleFirestoreError(err, OperationType.UPDATE, `province_events/${event.id}`);
   }
 }
+
+// =========================================================================
+// EXAM INTEGRATION: ACTIVITY LOGS, BATCH IMPORT & ROSTER PROMOTION
+// =========================================================================
+
+const ALLOWED_EXAM_NAMES: ExamName[] = [
+  'Birim Başkanlığı Sınavı',
+  'Birim Üyeliği Sınavı',
+  'Kurul Başkanlığı Sınavı',
+];
+
+const ALLOWED_EXAM_STATUSES = new Set([
+  '',
+  'Giriş Yapıldı',
+  'Devam Ediyor',
+  'Tamamlandı',
+  'Değerlendirildi',
+  'Başarılı',
+  'Başarısız',
+]);
+
+export async function updateExamResultPromoted(
+  actor: PortalUser,
+  examId: string,
+  candidateFullName: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'exam_results', examId), {
+      promoted_to_roster: 1,
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Sınav Adayı Yönetim Kadrosuna Aktarıldı',
+      description: `${candidateFullName} sınav sonucu üzerinden Yönetim Kadrosuna aktarıldı.`,
+      relatedEntityType: 'exam_result',
+      relatedEntityId: examId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `exam_results/${examId}`);
+  }
+}
+
+export async function listExamActivityLogs(): Promise<ExamActivityLog[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'exam_activity_logs'), limit(400)));
+    const items = snap.docs.map((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      return {
+        id: String(raw.id || d.id),
+        source_app: String(raw.source_app || ''),
+        external_id: raw.external_id ? String(raw.external_id) : '',
+        event_type: String(raw.event_type || ''),
+        candidate_name: raw.candidate_name ? String(raw.candidate_name) : '',
+        exam_name: raw.exam_name ? String(raw.exam_name) : '',
+        detail: String(raw.detail || ''),
+        occurred_at: String(raw.occurred_at || ''),
+        imported_by_uid: String(raw.imported_by_uid || ''),
+        imported_by_name: String(raw.imported_by_name || ''),
+        created_at: tsToIso(raw.created_at),
+      };
+    });
+    return items.sort(
+      (a, b) =>
+        b.occurred_at.localeCompare(a.occurred_at) || b.created_at.localeCompare(a.created_at)
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'exam_activity_logs');
+  }
+}
+
+export async function createExamActivityLog(
+  actor: PortalUser,
+  data: {
+    source_app: string;
+    external_id?: string;
+    event_type: string;
+    candidate_name?: string;
+    exam_name?: string;
+    detail: string;
+    occurred_at?: string;
+  }
+): Promise<string> {
+  const id = generateDocId('elog');
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  try {
+    await setDoc(doc(db, 'exam_activity_logs', id), {
+      id,
+      source_app: (data.source_app || 'Harici Sınav Uygulaması').trim().slice(0, 100),
+      external_id: (data.external_id || '').trim().slice(0, 128),
+      event_type: (data.event_type || 'Sınav Hareketi').trim().slice(0, 100),
+      candidate_name: (data.candidate_name || '').trim().slice(0, 150),
+      exam_name: (data.exam_name || '').trim().slice(0, 150),
+      detail: (data.detail || '-').trim().slice(0, 2000),
+      occurred_at: (data.occurred_at || new Date().toISOString()).trim().slice(0, 40),
+      imported_by_uid: actor.uid,
+      imported_by_name: actorName,
+      created_at: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `exam_activity_logs/${id}`);
+  }
+}
+
+export interface IncomingExamResultPayload {
+  external_id?: string;
+  source_app?: string;
+  exam_name?: string;
+  candidate_first_name: string;
+  candidate_last_name: string;
+  candidate_phone?: string;
+  candidate_birth_date?: string;
+  target_council_id?: string;
+  target_council_name?: string;
+  target_unit_id?: string;
+  target_unit_name?: string;
+  session1_correct?: number;
+  session1_wrong?: number;
+  session2_correct?: number;
+  session2_wrong?: number;
+  exam_status?: string;
+  exam_date?: string;
+  notes?: string;
+}
+
+export interface IncomingExamActivityPayload {
+  external_id?: string;
+  source_app?: string;
+  event_type: string;
+  candidate_name?: string;
+  exam_name?: string;
+  detail: string;
+  occurred_at?: string;
+}
+
+export async function importExamBatch(
+  actor: PortalUser,
+  councils: Council[],
+  units: Unit[],
+  incomingResults: IncomingExamResultPayload[],
+  incomingActivities: IncomingExamActivityPayload[]
+): Promise<{ importedResults: number; skippedResults: number; importedActivities: number; skippedActivities: number; ackedIds: string[] }> {
+  const existingExams = await listExamResults();
+  const existingActivities = await listExamActivityLogs();
+  const existingExamExtIds = new Set(
+    existingExams.map((e) => (e.external_id || '').trim()).filter(Boolean)
+  );
+  const existingActExtIds = new Set(
+    existingActivities.map((a) => (a.external_id || '').trim()).filter(Boolean)
+  );
+
+  let importedResults = 0;
+  let skippedResults = 0;
+  let importedActivities = 0;
+  let skippedActivities = 0;
+  const ackedIds: string[] = [];
+
+  for (const r of incomingResults) {
+    const extId = String(r.external_id || '').trim().slice(0, 128);
+    if (extId && existingExamExtIds.has(extId)) {
+      skippedResults += 1;
+      ackedIds.push(extId);
+      continue;
+    }
+    const firstName = String(r.candidate_first_name || '').trim().slice(0, 100);
+    const lastName = String(r.candidate_last_name || '').trim().slice(0, 100);
+    if (!firstName || !lastName) {
+      skippedResults += 1;
+      continue;
+    }
+    const examName: ExamName = ALLOWED_EXAM_NAMES.includes(r.exam_name as ExamName)
+      ? (r.exam_name as ExamName)
+      : 'Birim Üyeliği Sınavı';
+    const statusRaw = String(r.exam_status || '').trim();
+    const examStatus = (ALLOWED_EXAM_STATUSES.has(statusRaw) ? statusRaw : 'Tamamlandı') as ExamResult['exam_status'];
+
+    const matchedCouncil =
+      councils.find((c) => c.id === r.target_council_id) ||
+      (r.target_council_name
+        ? councils.find((c) => c.name.toLowerCase() === r.target_council_name!.trim().toLowerCase())
+        : undefined);
+    const matchedUnit =
+      units.find((u) => u.id === r.target_unit_id) ||
+      (r.target_unit_name
+        ? units.find((u) => u.name.toLowerCase() === r.target_unit_name!.trim().toLowerCase())
+        : undefined);
+
+    await createExamResult(actor, councils, units, {
+      exam_name: examName,
+      candidate_first_name: firstName,
+      candidate_last_name: lastName,
+      candidate_phone: String(r.candidate_phone || ''),
+      candidate_birth_date: String(r.candidate_birth_date || ''),
+      target_council_id: matchedCouncil?.id || matchedUnit?.council_id || '',
+      target_unit_id: matchedUnit?.id || '',
+      session1_correct: Math.max(0, Number(r.session1_correct || 0)),
+      session1_wrong: Math.max(0, Number(r.session1_wrong || 0)),
+      session2_correct: Math.max(0, Number(r.session2_correct || 0)),
+      session2_wrong: Math.max(0, Number(r.session2_wrong || 0)),
+      notes: String(r.notes || ''),
+      attachment_ids: [],
+      source_app: String(r.source_app || 'Harici Sınav Uygulaması'),
+      external_id: extId,
+      exam_status: examStatus,
+      exam_date: String(r.exam_date || new Date().toISOString().slice(0, 10)),
+      promoted_to_roster: 0,
+    });
+    importedResults += 1;
+    if (extId) {
+      existingExamExtIds.add(extId);
+      ackedIds.push(extId);
+    }
+  }
+
+  for (const a of incomingActivities) {
+    const extId = String(a.external_id || '').trim().slice(0, 128);
+    if (extId && existingActExtIds.has(extId)) {
+      skippedActivities += 1;
+      ackedIds.push(extId);
+      continue;
+    }
+    if (!String(a.detail || '').trim() && !String(a.event_type || '').trim()) {
+      skippedActivities += 1;
+      continue;
+    }
+    await createExamActivityLog(actor, {
+      source_app: String(a.source_app || 'Harici Sınav Uygulaması'),
+      external_id: extId,
+      event_type: String(a.event_type || 'Sınav Hareketi'),
+      candidate_name: String(a.candidate_name || ''),
+      exam_name: String(a.exam_name || ''),
+      detail: String(a.detail || a.event_type || '-'),
+      occurred_at: String(a.occurred_at || new Date().toISOString()),
+    });
+    importedActivities += 1;
+    if (extId) {
+      existingActExtIds.add(extId);
+      ackedIds.push(extId);
+    }
+  }
+
+  if (importedResults > 0 || importedActivities > 0) {
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Harici Sınav Verisi Aktarıldı',
+      description: `${importedResults} sınav sonucu, ${importedActivities} sınav hareketi aktarıldı (${skippedResults + skippedActivities} mükerrer/eksik atlandı).`,
+      relatedEntityType: 'exam_result',
+      relatedEntityId: 'batch_import',
+    });
+  }
+
+  return { importedResults, skippedResults, importedActivities, skippedActivities, ackedIds };
+}
+
+// =========================================================================
+// PERSONAL NOTES (STRICTLY PRIVATE; QUEEN-ONLY CONTROL PANEL)
+// =========================================================================
+
+async function hydratePersonalNote(raw: Record<string, unknown>, id: string): Promise<PersonalNote> {
+  const attachmentIds = Array.isArray(raw.attachment_ids)
+    ? raw.attachment_ids.filter((x): x is string => typeof x === 'string')
+    : [];
+  const attachments = await hydrateAttachments(attachmentIds);
+  return {
+    id: String(raw.id || id),
+    owner_uid: String(raw.owner_uid || ''),
+    owner_name: String(raw.owner_name || ''),
+    owner_title: String(raw.owner_title || ''),
+    owner_scope: String(raw.owner_scope || ''),
+    page_number: Number(raw.page_number || 1),
+    title: String(raw.title || 'İsimsiz Sayfa'),
+    body_text: String(raw.body_text || ''),
+    attachment_ids: attachmentIds,
+    attachments,
+    is_archived: Number(raw.is_archived || 0),
+    created_at: tsToIso(raw.created_at),
+    updated_at: tsToIso(raw.updated_at),
+  };
+}
+
+export async function listMyPersonalNotes(user: PortalUser): Promise<PersonalNote[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'personal_notes'), where('owner_uid', '==', user.uid), limit(300))
+    );
+    const items = await Promise.all(
+      snap.docs.map((d) => hydratePersonalNote(d.data() as Record<string, unknown>, d.id))
+    );
+    return items
+      .filter((n) => n.is_archived === 0)
+      .sort((a, b) => a.page_number - b.page_number || a.created_at.localeCompare(b.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'personal_notes');
+  }
+}
+
+export async function listAllPersonalNotesForQueen(queenUser: PortalUser): Promise<PersonalNote[]> {
+  if (!isQueenUser(queenUser)) {
+    throw new Error('Diğer yetkililerin notlarına yalnızca Cadıların Kraliçesi erişebilir.');
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'personal_notes'), limit(1000)));
+    const items = await Promise.all(
+      snap.docs.map((d) => hydratePersonalNote(d.data() as Record<string, unknown>, d.id))
+    );
+    return items
+      .filter((n) => n.is_archived === 0)
+      .sort(
+        (a, b) =>
+          a.owner_name.localeCompare(b.owner_name, 'tr') ||
+          a.page_number - b.page_number ||
+          a.created_at.localeCompare(b.created_at)
+      );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'personal_notes');
+  }
+}
+
+export async function listPersonalNotesByOwnerForQueen(
+  queenUser: PortalUser,
+  ownerUid: string
+): Promise<PersonalNote[]> {
+  if (!isQueenUser(queenUser) && queenUser.uid !== ownerUid) {
+    throw new Error('Diğer yetkililerin notlarına yalnızca Cadıların Kraliçesi erişebilir.');
+  }
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'personal_notes'), where('owner_uid', '==', ownerUid), limit(300))
+    );
+    const items = await Promise.all(
+      snap.docs.map((d) => hydratePersonalNote(d.data() as Record<string, unknown>, d.id))
+    );
+    return items
+      .filter((n) => n.is_archived === 0)
+      .sort((a, b) => a.page_number - b.page_number || a.created_at.localeCompare(b.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'personal_notes');
+  }
+}
+
+export async function createPersonalNote(
+  user: PortalUser,
+  data: {
+    page_number: number;
+    title: string;
+    body_text?: string;
+    attachment_ids?: string[];
+  }
+): Promise<PersonalNote> {
+  const id = generateDocId('pnote');
+  const title = (data.title.trim() || `Sayfa ${data.page_number}`).slice(0, 200);
+  const bodyText = String(data.body_text || '').slice(0, 20000);
+  const attachmentIds = (data.attachment_ids || []).slice(0, 40);
+  const ownerTitle = (user.custom_title || user.role_title || '').slice(0, 150);
+  const ownerName = (user.full_name || user.username || 'Yetkili').slice(0, 150);
+  try {
+    await setDoc(doc(db, 'personal_notes', id), {
+      id,
+      owner_uid: user.uid,
+      owner_name: ownerName,
+      owner_title: ownerTitle,
+      owner_scope: user.scope,
+      page_number: Math.max(1, Math.floor(data.page_number)),
+      title,
+      body_text: bodyText,
+      attachment_ids: attachmentIds,
+      is_archived: 0,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp(),
+    });
+    const nowIso = new Date().toISOString();
+    return {
+      id,
+      owner_uid: user.uid,
+      owner_name: ownerName,
+      owner_title: ownerTitle,
+      owner_scope: user.scope,
+      page_number: Math.max(1, Math.floor(data.page_number)),
+      title,
+      body_text: bodyText,
+      attachment_ids: attachmentIds,
+      attachments: await hydrateAttachments(attachmentIds),
+      is_archived: 0,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `personal_notes/${id}`);
+  }
+}
+
+export async function updatePersonalNote(
+  user: PortalUser,
+  note: PersonalNote,
+  patch: {
+    title?: string;
+    body_text?: string;
+    page_number?: number;
+    attachment_ids?: string[];
+  }
+): Promise<void> {
+  if (note.owner_uid !== user.uid) {
+    throw new Error('Yalnızca kendi not sayfalarınızı düzenleyebilirsiniz.');
+  }
+  try {
+    await updateDoc(doc(db, 'personal_notes', note.id), {
+      owner_name: (user.full_name || user.username || note.owner_name).slice(0, 150),
+      owner_title: (user.custom_title || user.role_title || note.owner_title).slice(0, 150),
+      owner_scope: user.scope,
+      title: (patch.title !== undefined ? patch.title.trim() || `Sayfa ${note.page_number}` : note.title).slice(0, 200),
+      body_text: (patch.body_text !== undefined ? patch.body_text : note.body_text).slice(0, 20000),
+      page_number: patch.page_number !== undefined ? Math.max(1, Math.floor(patch.page_number)) : note.page_number,
+      attachment_ids: (patch.attachment_ids !== undefined ? patch.attachment_ids : note.attachment_ids).slice(0, 40),
+      updated_at: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `personal_notes/${note.id}`);
+  }
+}
+
+export async function softArchivePersonalNote(
+  user: PortalUser,
+  note: PersonalNote
+): Promise<void> {
+  if (note.owner_uid !== user.uid) {
+    throw new Error('Yalnızca kendi not sayfalarınızı arşivleyebilirsiniz.');
+  }
+  try {
+    await updateDoc(doc(db, 'personal_notes', note.id), {
+      is_archived: 1,
+      updated_at: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `personal_notes/${note.id}`);
+  }
+}
+
 

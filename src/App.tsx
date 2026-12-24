@@ -9,6 +9,7 @@ import {
   Activity,
   Award,
   Bell,
+  BookOpen,
   Building2,
   CheckSquare,
   Crown,
@@ -35,6 +36,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { ManagementRosterView } from './components/ManagementRosterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrganizationsView } from './components/OrganizationsView';
+import { PersonalNotesView } from './components/PersonalNotesView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SystemMovementsView } from './components/SystemMovementsView';
 import { TaskPoolView } from './components/TaskPoolView';
@@ -52,6 +54,7 @@ import {
   hasUnitAuditPermission,
   isFullViewerUser,
   isHighAdminUser,
+  isProvinceLeaderUser,
   isRestrictedUnitMember,
   resolveSignedInSession,
   signOutPortal,
@@ -82,6 +85,7 @@ type NavView =
   | { type: 'management_roster' }
   | { type: 'exam_results' }
   | { type: 'organizations' }
+  | { type: 'personal_notes'; inspectUid?: string }
   | { type: 'admin' };
 
 function PortalShell() {
@@ -272,6 +276,7 @@ function PortalShell() {
     if (view.type === 'management_roster') return 'Yönetim Kadrosu';
     if (view.type === 'exam_results') return 'Sınav Sonuçları';
     if (view.type === 'organizations') return 'Teşkilatlar';
+    if (view.type === 'personal_notes') return 'Notlarım';
     if (view.type === 'admin') return 'Yönetici Paneli';
     return 'Portal';
   }, [view, units, councils]);
@@ -292,6 +297,7 @@ function PortalShell() {
   const isFullViewer = isFullViewerUser(user);
   const canViewExams = isHighAdminUser(user);
   const isUnitMemberRole = isRestrictedUnitMember(user);
+  const canAccessOrganizations = !isUnitMemberRole || isProvinceLeaderUser(user);
   const canManageTaskPool = canUserManageTaskPool(user);
   const canViewMyUnitAudit = hasUnitAuditPermission(user);
   const myUnit = user.unit_id ? units.find((u) => u.id === user.unit_id) : undefined;
@@ -468,33 +474,46 @@ function PortalShell() {
             )}
 
             {!isUnitMemberRole && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigate({ type: 'archive' })}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                    view.type === 'archive'
-                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-                  }`}
-                >
-                  <FolderArchive className="w-4 h-4 shrink-0" />
-                  <span>Dijital Arşiv</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate({ type: 'organizations' })}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                    view.type === 'organizations'
-                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-                  }`}
-                >
-                  <MapPin className="w-4 h-4 shrink-0" />
-                  <span>Teşkilatlar</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => navigate({ type: 'archive' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'archive'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                }`}
+              >
+                <FolderArchive className="w-4 h-4 shrink-0" />
+                <span>Dijital Arşiv</span>
+              </button>
             )}
+
+            {canAccessOrganizations && (
+              <button
+                type="button"
+                onClick={() => navigate({ type: 'organizations' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'organizations'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                }`}
+              >
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span>Teşkilatlar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate({ type: 'personal_notes' })}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                view.type === 'personal_notes'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+              }`}
+            >
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span>Notlarım</span>
+            </button>
           </div>
 
           {/* Scoped Unit Workspace */}
@@ -917,6 +936,7 @@ function PortalShell() {
               currentUser={user}
               councils={councils}
               units={units}
+              onOpenOfficialNotes={(uid) => navigate({ type: 'personal_notes', inspectUid: uid })}
             />
           )}
 
@@ -928,11 +948,19 @@ function PortalShell() {
             />
           )}
 
-          {view.type === 'organizations' && !isUnitMemberRole && (
+          {view.type === 'organizations' && canAccessOrganizations && (
             <OrganizationsView
               currentUser={user}
               directory={directory}
               onDataChanged={() => loadStructureAndDashboard(user)}
+            />
+          )}
+
+          {view.type === 'personal_notes' && (
+            <PersonalNotesView
+              currentUser={user}
+              directory={directory}
+              initialInspectUid={view.inspectUid}
             />
           )}
 

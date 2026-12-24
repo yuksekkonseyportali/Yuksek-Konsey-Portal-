@@ -31,6 +31,8 @@
         "unit_name": { "type": "string", "maxLength": 150 },
         "unit_slug": { "type": "string", "maxLength": 128 },
         "custom_title": { "type": "string", "maxLength": 150 },
+        "province_code": { "type": "string", "maxLength": 4 },
+        "province_role": { "type": "string", "enum": ["", "bas_il_temsilcilik_baskani", "il_baskani", "baskan_yardimcisi"] },
         "permissions": { "type": "array" },
         "is_active": { "type": "number" },
         "is_archived": { "type": "number" },
@@ -190,6 +192,11 @@
         "archived_by_name": { "type": "string", "maxLength": 120 },
         "archived_at": { "type": "string", "maxLength": 40 },
         "archive_reason": { "type": "string", "maxLength": 500 },
+        "source_app": { "type": "string", "maxLength": 100 },
+        "external_id": { "type": "string", "maxLength": 128 },
+        "exam_status": { "type": "string", "enum": ["", "Giriş Yapıldı", "Devam Ediyor", "Tamamlandı", "Değerlendirildi", "Başarılı", "Başarısız"] },
+        "exam_date": { "type": "string", "maxLength": 30 },
+        "promoted_to_roster": { "type": "number" },
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "exam_name", "candidate_first_name", "candidate_last_name", "session1_correct", "session1_wrong", "session2_correct", "session2_wrong", "author_uid", "author_name", "is_archived", "created_at"]
@@ -451,6 +458,8 @@
         "related_council_name": { "type": "string", "maxLength": 150 },
         "related_unit_id": { "type": "string", "maxLength": 128 },
         "related_unit_name": { "type": "string", "maxLength": 150 },
+        "related_province_code": { "type": "string", "maxLength": 4 },
+        "related_province_name": { "type": "string", "maxLength": 80 },
         "author_uid": { "type": "string", "maxLength": 128 },
         "author_name": { "type": "string", "maxLength": 120 },
         "attachment_ids": { "type": "array" },
@@ -814,6 +823,45 @@
         "updated_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "event_date", "province_codes", "fee_amount", "status", "is_sent", "is_archived", "author_uid", "created_at", "updated_at"]
+    },
+    "PersonalNote": {
+      "title": "PersonalNote",
+      "description": "Private multi-page note owned strictly by one official; only Cadıların Kraliçesi may inspect others' notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "owner_name": { "type": "string", "maxLength": 150 },
+        "owner_title": { "type": "string", "maxLength": 150 },
+        "owner_scope": { "type": "string", "maxLength": 40 },
+        "page_number": { "type": "number" },
+        "title": { "type": "string", "maxLength": 200 },
+        "body_text": { "type": "string", "maxLength": 20000 },
+        "attachment_ids": { "type": "array" },
+        "is_archived": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "owner_uid", "owner_name", "page_number", "title", "is_archived", "created_at", "updated_at"]
+    },
+    "ExamActivityLog": {
+      "title": "ExamActivityLog",
+      "description": "Immutable activity and login events imported from the external exam application.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "source_app": { "type": "string", "maxLength": 100 },
+        "external_id": { "type": "string", "maxLength": 128 },
+        "event_type": { "type": "string", "maxLength": 100 },
+        "candidate_name": { "type": "string", "maxLength": 150 },
+        "exam_name": { "type": "string", "maxLength": 150 },
+        "detail": { "type": "string", "maxLength": 2000 },
+        "occurred_at": { "type": "string", "maxLength": 40 },
+        "imported_by_uid": { "type": "string", "maxLength": 128 },
+        "imported_by_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "source_app", "event_type", "detail", "occurred_at", "imported_by_uid", "imported_by_name", "created_at"]
     }
   },
   "firestore": {
@@ -852,6 +900,8 @@
     "/security_events/{docId}": { "schema": { "$ref": "#/entities/SecurityEvent" }, "description": "Security event logs" },
     "/province_organizations/{docId}": { "schema": { "$ref": "#/entities/ProvinceOrganization" }, "description": "Provincial organization metadata across 81 Turkish provinces" },
     "/province_members/{docId}": { "schema": { "$ref": "#/entities/ProvinceMember" }, "description": "Provincial organization roster members" },
-    "/province_events/{docId}": { "schema": { "$ref": "#/entities/ProvinceEvent" }, "description": "Events planned and dispatched across 81 Turkish provinces" }
+    "/province_events/{docId}": { "schema": { "$ref": "#/entities/ProvinceEvent" }, "description": "Events planned and dispatched across 81 Turkish provinces" },
+    "/personal_notes/{noteId}": { "schema": { "$ref": "#/entities/PersonalNote" }, "description": "Strictly private per-official note pages; readable by owner and Cadıların Kraliçesi only" },
+    "/exam_activity_logs/{logId}": { "schema": { "$ref": "#/entities/ExamActivityLog" }, "description": "External exam application login and movement logs" }
   }
 }

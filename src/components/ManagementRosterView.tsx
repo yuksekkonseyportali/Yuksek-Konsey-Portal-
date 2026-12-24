@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Calendar,
   Camera,
   CheckCircle2,
@@ -28,6 +29,7 @@ import type {
 import {
   compressImageToFile,
   fetchFileObjectUrl,
+  isQueenUser,
   listRosterMembers,
   createRosterMember,
   updateRosterMember,
@@ -40,6 +42,7 @@ interface ManagementRosterViewProps {
   currentUser: PortalUser;
   councils: Council[];
   units: Unit[];
+  onOpenOfficialNotes?: (uid: string) => void;
 }
 
 const CATEGORY_LABELS: Record<RosterCategory, string> = {
@@ -53,11 +56,13 @@ const CATEGORY_LABELS: Record<RosterCategory, string> = {
 function RosterAvatar({
   photoFileId,
   fullName,
-  sizeClass = 'h-14 w-14',
+  sizeClass = 'h-20 w-20',
+  onZoom,
 }: {
   photoFileId?: string;
   fullName: string;
   sizeClass?: string;
+  onZoom?: (url: string, fullName: string) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
 
@@ -95,7 +100,16 @@ function RosterAvatar({
     .join('');
 
   if (url) {
-    return (
+    return onZoom ? (
+      <button
+        type="button"
+        onClick={() => onZoom(url, fullName)}
+        className={`${sizeClass} shrink-0 overflow-hidden rounded-xl border border-[#C4C9D4]/45 shadow-md hover:border-white transition-colors cursor-pointer`}
+        title="Fotoğrafı büyüt"
+      >
+        <img src={url} alt={fullName} className="h-full w-full object-cover" />
+      </button>
+    ) : (
       <img
         src={url}
         alt={fullName}
@@ -106,7 +120,7 @@ function RosterAvatar({
 
   return (
     <div
-      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-xl border border-[#C4C9D4]/35 bg-[#17131E] font-semibold text-white`}
+      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-xl border border-[#C4C9D4]/35 bg-[#17131E] text-base font-semibold text-white`}
     >
       {initials || '?'}
     </div>
@@ -117,8 +131,11 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
   currentUser,
   councils,
   units,
+  onOpenOfficialNotes,
 }) => {
   const isTopExec = currentUser.scope === 'top_executive';
+  const isQueen = isQueenUser(currentUser);
+  const [zoomPhoto, setZoomPhoto] = useState<{ url: string; fullName: string } | null>(null);
   const [members, setMembers] = useState<RosterMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -381,8 +398,13 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
           : 'border-[#C4C9D4]/25 bg-[#070609] hover:border-white/50'
       }`}
     >
-      <div className="flex items-start gap-3.5">
-        <RosterAvatar photoFileId={m.photo_file_id} fullName={m.full_name} sizeClass="h-14 w-14" />
+      <div className="flex items-start gap-4">
+        <RosterAvatar
+          photoFileId={m.photo_file_id}
+          fullName={m.full_name}
+          sizeClass="h-20 w-20"
+          onZoom={(url, name) => setZoomPhoto({ url, fullName: name })}
+        />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -445,6 +467,16 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
               <Edit3 className="h-3.5 w-3.5" />
               Bilgileri Düzenle
             </button>
+            {isQueen && onOpenOfficialNotes && m.linked_uid && (
+              <button
+                type="button"
+                onClick={() => onOpenOfficialNotes(m.linked_uid)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAECEF]/50 bg-[#17131E] px-2.5 py-1 text-xs font-medium text-[#EAECEF] hover:border-white cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Notlar Kontrolü
+              </button>
+            )}
             {m.is_archived === 0 && (
               <button
                 type="button"
@@ -801,19 +833,31 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
                 <div className="flex-1">
                   <div className="text-xs font-semibold text-white">Yetkili Fotoğrafı</div>
                   <p className="text-[11px] text-[#9CA3AF]">
-                    Görsel otomatik sıkıştırılarak kalıcı bulut arşivine kaydedilir.
+                    Fotoğraf kartlarda doğrudan görünür ve tıklanınca büyütülür.
                   </p>
-                  <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#C4C9D4]/35 bg-[#0E0C12] px-3 py-1.5 text-xs font-medium text-white hover:border-white">
-                    <Camera className="h-3.5 w-3.5" />
-                    {uploadingPhoto ? 'Fotoğraf Yükleniyor...' : photoFileId ? 'Fotoğrafı Değiştir' : 'Fotoğraf Yükle'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      disabled={uploadingPhoto}
-                      className="hidden"
-                    />
-                  </label>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#C4C9D4]/35 bg-[#0E0C12] px-3 py-1.5 text-xs font-medium text-white hover:border-white">
+                      <Camera className="h-3.5 w-3.5" />
+                      {uploadingPhoto ? 'Fotoğraf Yükleniyor...' : photoFileId ? 'Fotoğrafı Değiştir' : 'Fotoğraf Yükle'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePhotoUpload}
+                        disabled={uploadingPhoto}
+                        className="hidden"
+                      />
+                    </label>
+                    {photoFileId && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoFileId('')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/45 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Fotoğrafı Kaldır
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1017,6 +1061,37 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
               >
                 {archivingBusy ? 'İşaretleniyor...' : 'Silindi İşaretle'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Photo Lightbox Modal */}
+      {zoomPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          onClick={() => setZoomPhoto(null)}
+        >
+          <div
+            className="max-w-2xl w-full rounded-2xl border border-[#C4C9D4]/40 bg-[#0E0C12] overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#C4C9D4]/25 px-4 py-3">
+              <span className="text-sm font-semibold text-white">{zoomPhoto.fullName}</span>
+              <button
+                type="button"
+                onClick={() => setZoomPhoto(null)}
+                className="rounded-lg p-1 text-[#9CA3AF] hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-center bg-[#070609] p-4">
+              <img
+                src={zoomPhoto.url}
+                alt={zoomPhoto.fullName}
+                className="max-h-[75vh] rounded-xl object-contain"
+              />
             </div>
           </div>
         </div>

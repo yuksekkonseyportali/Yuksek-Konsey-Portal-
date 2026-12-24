@@ -63,6 +63,17 @@ service cloud.firestore {
         (isActiveUser() && currentUserData().scope == 'top_executive');
     }
 
+    function isQueen() {
+      return isBootstrappedOwnerEmail() || (
+        isActiveUser() &&
+        currentUserData().scope == 'top_executive' && (
+          currentUserData().role_key == 'queen' ||
+          currentUserData().role_title == 'Cadıların Kraliçesi' ||
+          (('custom_title' in currentUserData()) && currentUserData().custom_title == 'Cadıların Kraliçesi')
+        )
+      );
+    }
+
     function isActiveOrTopExec() {
       return isTopExecutive() || isActiveUser();
     }
@@ -116,6 +127,12 @@ service cloud.firestore {
       return isFullViewer() ||
         isCouncilChairOf(councilId) ||
         (hasUnitAuditPermission() && currentUserData().unit_id == unitId);
+    }
+
+    function isBudgetUnitViewer() {
+      return isActiveUser() &&
+        scopeRank(currentUserData().scope) >= 2 &&
+        currentUserData().unit_slug == 'butce-ve-kaynak';
     }
 
     function canEditUnit(unitId) {
@@ -234,7 +251,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'email', 'username', 'full_name', 'role_key', 'role_title',
           'scope', 'council_id', 'council_name', 'unit_id', 'unit_name',
-          'unit_slug', 'custom_title', 'permissions', 'is_active',
+          'unit_slug', 'custom_title', 'province_code', 'province_role',
+          'permissions', 'is_active',
           'is_archived', 'last_login_at', 'created_at'
         ]) &&
         data.uid == uid &&
@@ -250,6 +268,8 @@ service cloud.firestore {
         isOptStr(data, 'unit_name', 150) &&
         isOptStr(data, 'unit_slug', 128) &&
         isOptStr(data, 'custom_title', 150) &&
+        isOptStr(data, 'province_code', 4) &&
+        (!('province_role' in data) || data.province_role in ['', 'bas_il_temsilcilik_baskani', 'il_baskani', 'baskan_yardimcisi']) &&
         isOptStrList(data, 'permissions', 40, 80) &&
         (isFlag(data.is_active) || data.is_active is bool) &&
         isOptFlag(data, 'is_archived') &&
@@ -402,7 +422,9 @@ service cloud.firestore {
           'target_council_name', 'target_unit_id', 'target_unit_name',
           'session1_correct', 'session1_wrong', 'session2_correct', 'session2_wrong',
           'notes', 'attachment_ids', 'author_uid', 'author_name',
-          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason', 'created_at'
+          'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
+          'source_app', 'external_id', 'exam_status', 'exam_date', 'promoted_to_roster',
+          'created_at'
         ]) &&
         data.id == examId &&
         data.exam_name in ['Birim Başkanlığı Sınavı', 'Birim Üyeliği Sınavı', 'Kurul Başkanlığı Sınavı'] &&
@@ -426,6 +448,58 @@ service cloud.firestore {
         isOptStr(data, 'archived_by_name', 120) &&
         isOptStr(data, 'archived_at', 40) &&
         isOptStr(data, 'archive_reason', 500) &&
+        isOptStr(data, 'source_app', 100) &&
+        isOptStr(data, 'external_id', 128) &&
+        (!('exam_status' in data) || data.exam_status in ['', 'Giriş Yapıldı', 'Devam Ediyor', 'Tamamlandı', 'Değerlendirildi', 'Başarılı', 'Başarısız']) &&
+        isOptStr(data, 'exam_date', 30) &&
+        (!('promoted_to_roster' in data) || isFlag(data.promoted_to_roster)) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidPersonalNote(data, noteId) {
+      return data.keys().hasAll([
+          'id', 'owner_uid', 'owner_name', 'page_number', 'title',
+          'is_archived', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'owner_uid', 'owner_name', 'owner_title', 'owner_scope',
+          'page_number', 'title', 'body_text', 'attachment_ids',
+          'is_archived', 'created_at', 'updated_at'
+        ]) &&
+        data.id == noteId &&
+        isStr(data.owner_uid, 1, 128) &&
+        isStr(data.owner_name, 1, 150) &&
+        isOptStr(data, 'owner_title', 150) &&
+        isOptStr(data, 'owner_scope', 40) &&
+        isNum(data.page_number, 1, 100000) &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'body_text', 20000) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 40, 128)) &&
+        isFlag(data.is_archived) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidExamActivityLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'source_app', 'event_type', 'detail', 'occurred_at',
+          'imported_by_uid', 'imported_by_name', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'source_app', 'external_id', 'event_type',
+          'candidate_name', 'exam_name', 'detail', 'occurred_at',
+          'imported_by_uid', 'imported_by_name', 'created_at'
+        ]) &&
+        data.id == logId &&
+        isStr(data.source_app, 1, 100) &&
+        isOptStr(data, 'external_id', 128) &&
+        isStr(data.event_type, 1, 100) &&
+        isOptStr(data, 'candidate_name', 150) &&
+        isOptStr(data, 'exam_name', 150) &&
+        isStr(data.detail, 1, 2000) &&
+        isStr(data.occurred_at, 4, 40) &&
+        isStr(data.imported_by_uid, 1, 128) &&
+        isStr(data.imported_by_name, 1, 120) &&
         data.created_at is timestamp;
     }
 
@@ -447,7 +521,7 @@ service cloud.firestore {
         isOptStr(data, 'category', 80) &&
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
         isStr(data.uploader_uid, 1, 128) &&
         isFlag(data.is_archived) &&
         data.created_at is timestamp;
@@ -468,25 +542,27 @@ service cloud.firestore {
         isStr(data.uploader_uid, 1, 128) &&
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
         data.created_at is timestamp;
     }
 
     function canReadFileMeta(data) {
-      return isFullViewer() ||
-        data.uploader_uid == request.auth.uid ||
-        data.visibility == 'all' ||
-        (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
-          (isCouncilMember(data.council_id) ||
-           (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
-        (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
-          (isUnitMember(data.unit_id, data.council_id) ||
-           (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
-        (data.visibility == 'exam' && isHighAdminCouncil()) ||
-        (data.visibility == 'executive' && isTopExecutive()) ||
-        (data.visibility == 'roster' && isTopExecutive()) ||
-        (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
-        (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat');
+      return data.visibility == 'private_note'
+        ? (data.uploader_uid == request.auth.uid || isQueen())
+        : (isFullViewer() ||
+          data.uploader_uid == request.auth.uid ||
+          data.visibility == 'all' ||
+          (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
+            (isCouncilMember(data.council_id) ||
+             (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
+          (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
+            (isUnitMember(data.unit_id, data.council_id) ||
+             (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
+          (data.visibility == 'exam' && isHighAdminCouncil()) ||
+          (data.visibility == 'executive' && isTopExecutive()) ||
+          (data.visibility == 'roster' && isTopExecutive()) ||
+          (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
+          (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat'));
     }
 
     function isValidDevelopment(data, docId) {
@@ -713,6 +789,15 @@ service cloud.firestore {
       );
     }
 
+    function isProvinceLeader() {
+      return isActiveUser() &&
+        ('province_code' in currentUserData()) &&
+        currentUserData().province_code is string &&
+        currentUserData().province_code.size() >= 2 &&
+        ('province_role' in currentUserData()) &&
+        currentUserData().province_role in ['bas_il_temsilcilik_baskani', 'il_baskani', 'baskan_yardimcisi'];
+    }
+
     function isValidProvinceOrganization(data, docId) {
       return data.keys().hasAll([
           'id', 'province_code', 'province_name', 'status', 'updated_by_uid', 'updated_at'
@@ -836,7 +921,8 @@ service cloud.firestore {
           'id', 'council_id', 'unit_id', 'period_month', 'entry_type',
           'source_or_place', 'category', 'description', 'amount', 'entry_date',
           'related_council_id', 'related_council_name', 'related_unit_id',
-          'related_unit_name', 'author_uid', 'author_name', 'attachment_ids',
+          'related_unit_name', 'related_province_code', 'related_province_name',
+          'author_uid', 'author_name', 'attachment_ids',
           'created_at', 'updated_at'
         ]) &&
         data.id == docId &&
@@ -853,6 +939,8 @@ service cloud.firestore {
         isOptStr(data, 'related_council_name', 150) &&
         isOptStr(data, 'related_unit_id', 128) &&
         isOptStr(data, 'related_unit_name', 150) &&
+        isOptStr(data, 'related_province_code', 4) &&
+        isOptStr(data, 'related_province_name', 80) &&
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
         (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
@@ -1381,9 +1469,49 @@ service cloud.firestore {
               'target_council_name', 'target_unit_id', 'target_unit_name',
               'session1_correct', 'session1_wrong', 'session2_correct', 'session2_wrong',
               'notes', 'attachment_ids',
-              'is_archived', 'archived_by_name', 'archived_at', 'archive_reason'
+              'is_archived', 'archived_by_name', 'archived_at', 'archive_reason',
+              'source_app', 'external_id', 'exam_status', 'exam_date', 'promoted_to_roster'
             ]))
         );
+      allow delete: if false;
+    }
+
+    // STRICTLY TOP EXECUTIVE + YÜKSEK İDARE KURULU ("Sınav Hareketleri")
+    match /exam_activity_logs/{logId} {
+      allow get: if isValidId(logId) && isHighAdminCouncil();
+      allow list: if isHighAdminCouncil();
+      allow create: if isValidId(logId) && isHighAdminCouncil() &&
+        isValidExamActivityLog(incoming(), logId) &&
+        incoming().imported_by_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    // STRICTLY PRIVATE TO OWNER; ONLY "Cadıların Kraliçesi" MAY INSPECT OTHERS' NOTES
+    match /personal_notes/{noteId} {
+      allow get: if isValidId(noteId) && isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow list: if isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow create: if isValidId(noteId) && isActiveOrTopExec() &&
+        isValidPersonalNote(incoming(), noteId) &&
+        incoming().owner_uid == request.auth.uid &&
+        incoming().is_archived == 0 &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(noteId) && isActiveOrTopExec() &&
+        existing().owner_uid == request.auth.uid &&
+        isValidPersonalNote(incoming(), noteId) &&
+        incoming().owner_uid == existing().owner_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'owner_name', 'owner_title', 'owner_scope',
+          'page_number', 'title', 'body_text', 'attachment_ids',
+          'is_archived', 'updated_at'
+        ]);
       allow delete: if false;
     }
 
@@ -1394,7 +1522,11 @@ service cloud.firestore {
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == request.auth.uid &&
         isCreatedNow(incoming());
-      allow update: if isValidId(fileId) && isTopExecutive() &&
+      allow update: if isValidId(fileId) && isActiveOrTopExec() && (
+        existing().visibility == 'private_note'
+          ? (existing().uploader_uid == request.auth.uid || isQueen())
+          : isTopExecutive()
+      ) &&
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == existing().uploader_uid &&
         incoming().created_at == existing().created_at &&
@@ -1459,8 +1591,8 @@ service cloud.firestore {
     }
 
     match /sales/{docId} {
-      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow get: if isValidId(docId) && (isUnitMember(existing().unit_id, existing().council_id) || isBudgetUnitViewer());
+      allow list: if isActiveOrTopExec() && (isUnitMember(existing().unit_id, existing().council_id) || isBudgetUnitViewer());
       allow create: if isValidId(docId) &&
         isSignedIn() &&
         (isTopExecutive() || (isActiveUser() && currentUserData().scope == 'unit_head' && currentUserData().unit_id == request.resource.data.unit_id)) &&
@@ -1994,8 +2126,12 @@ service cloud.firestore {
 
     // Provincial Organizations (Teşkilatlar) — 81 provinces
     match /province_organizations/{docId} {
-      allow get: if isValidId(docId) && canManageOrganizations();
-      allow list: if canManageOrganizations();
+      allow get: if isValidId(docId) && (
+        canManageOrganizations() ||
+        (isProvinceLeader() && docId == 'il_' + currentUserData().province_code)
+      );
+      allow list: if canManageOrganizations() ||
+        (isProvinceLeader() && resource.data.province_code == currentUserData().province_code);
       allow create: if isValidId(docId) && canManageOrganizations() &&
         isValidProvinceOrganization(incoming(), docId) &&
         incoming().updated_by_uid == request.auth.uid &&
@@ -2013,8 +2149,12 @@ service cloud.firestore {
     }
 
     match /province_members/{docId} {
-      allow get: if isValidId(docId) && canManageOrganizations();
-      allow list: if canManageOrganizations();
+      allow get: if isValidId(docId) && (
+        canManageOrganizations() ||
+        (isProvinceLeader() && resource.data.province_code == currentUserData().province_code)
+      );
+      allow list: if canManageOrganizations() ||
+        (isProvinceLeader() && resource.data.province_code == currentUserData().province_code);
       allow create: if isValidId(docId) && canManageOrganizations() &&
         isValidProvinceMember(incoming(), docId) &&
         incoming().created_by_uid == request.auth.uid &&
@@ -2034,8 +2174,18 @@ service cloud.firestore {
     }
 
     match /province_events/{docId} {
-      allow get: if isValidId(docId) && canManageOrganizations();
-      allow list: if canManageOrganizations();
+      allow get: if isValidId(docId) && (
+        canManageOrganizations() ||
+        (isProvinceLeader() && (
+          currentUserData().province_code in resource.data.province_codes ||
+          resource.data.origin_province_code == currentUserData().province_code
+        ))
+      );
+      allow list: if canManageOrganizations() ||
+        (isProvinceLeader() && (
+          currentUserData().province_code in resource.data.province_codes ||
+          resource.data.origin_province_code == currentUserData().province_code
+        ));
       allow create: if isValidId(docId) && canManageOrganizations() &&
         isValidProvinceEvent(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&

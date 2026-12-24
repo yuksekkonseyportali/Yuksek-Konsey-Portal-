@@ -18,9 +18,11 @@ import {
 import {
   archiveProvinceEvent,
   archiveProvinceMember,
+  canManageAllOrganizations,
   createProvinceEvent,
   createProvinceMember,
   formatCurrency,
+  isProvinceLeaderUser,
   listProvinceEvents,
   listProvinceMembers,
   listProvinceOrganizations,
@@ -247,9 +249,15 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
   onDataChanged,
 }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
+  const currentMonth = todayStr.slice(0, 7);
+  const canManageAll = canManageAllOrganizations(currentUser);
+  const isLeaderOnly = !canManageAll && isProvinceLeaderUser(currentUser);
+  const leaderProvinceCode = isLeaderOnly ? currentUser.province_code || null : null;
 
-  const [tab, setTab] = useState<OrgTab>('events');
-  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string | null>(null);
+  const [tab, setTab] = useState<OrgTab>(isLeaderOnly ? 'provinces' : 'events');
+  const [selectedProvinceCode, setSelectedProvinceCode] = useState<string | null>(
+    leaderProvinceCode
+  );
 
   const [orgs, setOrgs] = useState<ProvinceOrganization[]>([]);
   const [members, setMembers] = useState<ProvinceMember[]>([]);
@@ -344,9 +352,9 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
     setLoading(true);
     try {
       const [oList, mList, eList] = await Promise.all([
-        listProvinceOrganizations(),
-        listProvinceMembers(),
-        listProvinceEvents(),
+        listProvinceOrganizations(currentUser),
+        listProvinceMembers(currentUser),
+        listProvinceEvents(currentUser),
       ]);
       setOrgs(oList);
       setMembers(mList);
@@ -356,20 +364,34 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (isLeaderOnly && currentUser.province_code) {
+      setSelectedProvinceCode(currentUser.province_code);
+    }
+  }, [isLeaderOnly, currentUser.province_code]);
 
   const activeMembers = useMemo(
     () => members.filter((m) => m.is_archived === 0),
     [members]
   );
 
+  // Only show current month, future, or still-open events in Organizations panel;
+  // past completed/canceled events are tracked in Budget & Resource Management's monthly/annual ledger.
   const activeEvents = useMemo(
-    () => events.filter((e) => e.is_archived === 0),
-    [events]
+    () =>
+      events.filter(
+        (e) =>
+          e.is_archived === 0 &&
+          ((e.event_date || '').slice(0, 7) >= currentMonth ||
+            (e.status !== 'Tamamlandı' && e.status !== 'İptal'))
+      ),
+    [events, currentMonth]
   );
 
   const orgByCode = useMemo(() => {
@@ -800,7 +822,7 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
           {ev.topic && <div className="text-xs text-[#D1D5DB]">Konu: {ev.topic}</div>}
         </div>
         <div className="text-right shrink-0">
-          <div className="text-[11px] text-[#9CA3AF]">Alınan Ücret</div>
+          <div className="text-[11px] text-[#9CA3AF]">Bilet / Etkinlik Geliri</div>
           <div className="font-mono tabular-nums text-lg font-semibold text-white">
             {ev.fee_amount > 0 ? formatCurrency(ev.fee_amount) : 'Ücretsiz'}
           </div>
@@ -863,42 +885,44 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
           Oluşturan: {ev.author_name || '-'}
           {ev.sent_by_name ? ` · Gönderen: ${ev.sent_by_name}` : ''}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleSendEvent(ev)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{ev.is_sent === 1 ? 'Tekrar Gönder' : 'İllere Gönder'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openEditEvent(ev)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-white whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>Düzenle</span>
-          </button>
-          {ev.status !== 'Tamamlandı' && (
+        {canManageAll && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleMarkEventComplete(ev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-emerald-300 hover:text-emerald-200 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => void handleSendEvent(ev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Tamamlandı</span>
+              <Send className="w-3.5 h-3.5" />
+              <span>{ev.is_sent === 1 ? 'Tekrar Gönder' : 'İllere Gönder'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleArchiveEvent(ev)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#9CA3AF] hover:text-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Arşivle</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => openEditEvent(ev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white hover:border-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Düzenle</span>
+            </button>
+            {ev.status !== 'Tamamlandı' && (
+              <button
+                type="button"
+                onClick={() => void handleMarkEventComplete(ev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-emerald-300 hover:text-emerald-200 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Tamamlandı</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleArchiveEvent(ev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#9CA3AF] hover:text-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Arşivle</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -908,10 +932,16 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
       {/* Header */}
       <div className="border-b border-[#C4C9D4]/25 pb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-xs text-[#E5E7EB] mb-1">81 İl Teşkilat ve Etkinlik Yönetimi</div>
+          <div className="text-xs text-[#E5E7EB] mb-1">
+            {isLeaderOnly
+              ? `${getProvinceName(currentUser.province_code)} İl Teşkilatı · Salt Okunur Erişim`
+              : '81 İl Teşkilat ve Etkinlik Yönetimi'}
+          </div>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white">Teşkilatlar</h1>
           <p className="text-sm text-[#D1D5DB] mt-1">
-            81 il genelinde etkinlik planlama, il bazlı gönderim, ücret takibi ve teşkilat kadro yönetimi.
+            {isLeaderOnly
+              ? 'Kendi il teşkilatınızın kadro bilgilerini, unvanını ve mevcut/açık etkinliklerini görüntüleyebilirsiniz.'
+              : '81 il genelinde etkinlik planlama, il bazlı gönderim, ücret takibi ve teşkilat kadro yönetimi.'}
           </p>
         </div>
       </div>
@@ -936,81 +966,106 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
       )}
 
       {/* 4-column KPI strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-          <div className="text-xs text-[#D1D5DB]">Toplam İl Teşkilatı</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-            {kpi.totalProvinces}
+      {isLeaderOnly ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Yetkili İl Teşkilatı</div>
+            <div className="font-serif text-2xl font-semibold text-white mt-1">
+              {currentUser.province_code} {getProvinceName(currentUser.province_code)}
+            </div>
+          </div>
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">İl Kadro Üyesi</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+              {selectedProvinceMembers.length}
+            </div>
+          </div>
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Mevcut / Açık Etkinlik</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+              {selectedProvinceEvents.length}
+            </div>
           </div>
         </div>
-        <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-          <div className="text-xs text-[#D1D5DB]">Kadrolu İl</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-            {kpi.staffedProvinces} / 81
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Toplam İl Teşkilatı</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+              {kpi.totalProvinces}
+            </div>
+          </div>
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Kadrolu İl</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+              {kpi.staffedProvinces} / 81
+            </div>
+          </div>
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Aktif Kadro Üyesi</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
+              {kpi.activeMemberCount}
+            </div>
+          </div>
+          <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
+            <div className="text-xs text-[#D1D5DB]">Açık Etkinlik / Bilet Geliri</div>
+            <div className="font-mono tabular-nums text-xl font-semibold text-white mt-1">
+              {kpi.activeEventCount} · {formatCurrency(kpi.totalFees)}
+            </div>
           </div>
         </div>
-        <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-          <div className="text-xs text-[#D1D5DB]">Aktif Kadro Üyesi</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-white mt-1">
-            {kpi.activeMemberCount}
-          </div>
-        </div>
-        <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4">
-          <div className="text-xs text-[#D1D5DB]">Etkinlik / Toplam Ücret</div>
-          <div className="font-mono tabular-nums text-xl font-semibold text-white mt-1">
-            {kpi.activeEventCount} · {formatCurrency(kpi.totalFees)}
-          </div>
-        </div>
-      </div>
+      )}
 
-      {/* Main tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#C4C9D4]/20 pb-3">
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedProvinceCode(null);
-            setTab('events');
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tab === 'events' && !selectedProvinceCode
-              ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-              : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
-          }`}
-        >
-          <CalendarPlus className="w-3.5 h-3.5" />
-          <span>Etkinlik Planla & Etkinlikler ({activeEvents.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedProvinceCode(null);
-            setTab('provinces');
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tab === 'provinces' || Boolean(selectedProvinceCode)
-              ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-              : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
-          }`}
-        >
-          <MapPin className="w-3.5 h-3.5" />
-          <span>81 İl Teşkilatları & Kadro</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedProvinceCode(null);
-            setTab('roster');
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tab === 'roster' && !selectedProvinceCode
-              ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-              : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Tüm Kadro Arama ({activeMembers.length})</span>
-        </button>
-      </div>
+      {/* Main tabs (hidden for single-province leaders) */}
+      {!isLeaderOnly && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#C4C9D4]/20 pb-3">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedProvinceCode(null);
+              setTab('events');
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'events' && !selectedProvinceCode
+                ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
+            }`}
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            <span>Etkinlik Planla & Etkinlikler ({activeEvents.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedProvinceCode(null);
+              setTab('provinces');
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'provinces' || Boolean(selectedProvinceCode)
+                ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>81 İl Teşkilatları & Kadro</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedProvinceCode(null);
+              setTab('roster');
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'roster' && !selectedProvinceCode
+                ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                : 'border border-[#C4C9D4]/25 bg-[#0E0C12] text-[#E5E7EB] hover:border-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Tüm Kadro Arama ({activeMembers.length})</span>
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-10 text-center text-sm text-[#D1D5DB]">
@@ -1019,34 +1074,36 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
       ) : selectedProvince ? (
         /* PROVINCE DETAIL & ROSTER EDITOR */
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => setSelectedProvinceCode(null)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white hover:border-white cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>81 İle Dön</span>
-            </button>
-            <div className="flex flex-wrap items-center gap-2">
+          {canManageAll && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => planEventForProvince(selectedProvince.code)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white hover:border-white cursor-pointer"
+                onClick={() => setSelectedProvinceCode(null)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white hover:border-white cursor-pointer"
               >
-                <CalendarPlus className="w-3.5 h-3.5" />
-                <span>Bu İl İçin Etkinlik Planla</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>81 İle Dön</span>
               </button>
-              <button
-                type="button"
-                onClick={() => openAddMember(selectedProvince.code, 'teskilat_uyesi')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Kadroya Kişi Ekle</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => planEventForProvince(selectedProvince.code)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#C4C9D4]/30 bg-[#0E0C12] text-white hover:border-white cursor-pointer"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  <span>Bu İl İçin Etkinlik Planla</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAddMember(selectedProvince.code, 'teskilat_uyesi')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Kadroya Kişi Ekle</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-6 space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#C4C9D4]/20 pb-3">
@@ -1069,73 +1126,100 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleSaveOrg} className="space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs text-[#D1D5DB]">İl Teşkilat Unvanı</label>
-                  <select
-                    value={orgDesignation}
-                    onChange={(e) => setOrgDesignation(e.target.value as ProvinceOrgDesignation)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                  >
-                    <option value="standart">İl Teşkilatı (Standart)</option>
-                    <option value="bas_il_merkez">Baş İl Merkez</option>
-                    <option value="bas_il_temsilcilik">Baş İl Temsilcilik</option>
-                  </select>
+            {canManageAll ? (
+              <form onSubmit={handleSaveOrg} className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs text-[#D1D5DB]">İl Teşkilat Unvanı</label>
+                    <select
+                      value={orgDesignation}
+                      onChange={(e) => setOrgDesignation(e.target.value as ProvinceOrgDesignation)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
+                    >
+                      <option value="standart">İl Teşkilatı (Standart)</option>
+                      <option value="bas_il_merkez">Baş İl Merkez</option>
+                      <option value="bas_il_temsilcilik">Baş İl Temsilcilik</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-[#D1D5DB]">Teşkilat Durumu</label>
+                    <select
+                      value={orgStatus}
+                      onChange={(e) => setOrgStatus(e.target.value as ProvinceOrgStatus)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
+                    >
+                      <option value="aktif">Aktif</option>
+                      <option value="kurulum">Kurulum Aşamasında</option>
+                      <option value="pasif">Pasif</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-[#D1D5DB]">İletişim Bilgisi</label>
+                    <input
+                      type="text"
+                      placeholder="Telefon, e-posta veya iletişim sorumlusu"
+                      value={orgContact}
+                      onChange={(e) => setOrgContact(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-[#D1D5DB]">Adres / Buluşma Notu</label>
+                    <input
+                      type="text"
+                      placeholder="İlçe, mahalle veya temsilcilik notu"
+                      value={orgAddress}
+                      onChange={(e) => setOrgAddress(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
+                    />
+                  </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs text-[#D1D5DB]">Teşkilat Durumu</label>
-                  <select
-                    value={orgStatus}
-                    onChange={(e) => setOrgStatus(e.target.value as ProvinceOrgStatus)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                  >
-                    <option value="aktif">Aktif</option>
-                    <option value="kurulum">Kurulum Aşamasında</option>
-                    <option value="pasif">Pasif</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-[#D1D5DB]">İletişim Bilgisi</label>
-                  <input
-                    type="text"
-                    placeholder="Telefon, e-posta veya iletişim sorumlusu"
-                    value={orgContact}
-                    onChange={(e) => setOrgContact(e.target.value)}
+                  <label className="text-xs text-[#D1D5DB]">Genel Teşkilat Notları</label>
+                  <textarea
+                    rows={2}
+                    placeholder="İl teşkilatı hakkında yönetim notları..."
+                    value={orgNotes}
+                    onChange={(e) => setOrgNotes(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-[#D1D5DB]">Adres / Buluşma Notu</label>
-                  <input
-                    type="text"
-                    placeholder="İlçe, mahalle veya temsilcilik notu"
-                    value={orgAddress}
-                    onChange={(e) => setOrgAddress(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                  />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingOrg}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingOrg ? 'Kaydediliyor...' : 'İl Bilgilerini Kaydet'}
+                  </button>
                 </div>
+              </form>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <div className="text-[#9CA3AF]">İl Teşkilat Unvanı</div>
+                  <div className="text-white mt-0.5">{DESIGNATION_LABELS[orgDesignation]}</div>
+                </div>
+                <div>
+                  <div className="text-[#9CA3AF]">Teşkilat Durumu</div>
+                  <div className="text-white mt-0.5">{ORG_STATUS_LABELS[orgStatus]}</div>
+                </div>
+                <div>
+                  <div className="text-[#9CA3AF]">İletişim Bilgisi</div>
+                  <div className="text-white mt-0.5">{orgContact || 'Belirtilmedi'}</div>
+                </div>
+                <div>
+                  <div className="text-[#9CA3AF]">Adres / Buluşma Notu</div>
+                  <div className="text-white mt-0.5">{orgAddress || 'Belirtilmedi'}</div>
+                </div>
+                {orgNotes && (
+                  <div className="md:col-span-2 lg:col-span-4 pt-2 border-t border-[#C4C9D4]/15">
+                    <div className="text-[#9CA3AF]">Genel Teşkilat Notları</div>
+                    <div className="text-[#E5E7EB] mt-0.5">{orgNotes}</div>
+                  </div>
+                )}
               </div>
-              <div className="space-y-1">
-                <label className="text-xs text-[#D1D5DB]">Genel Teşkilat Notları</label>
-                <textarea
-                  rows={2}
-                  placeholder="İl teşkilatı hakkında yönetim notları..."
-                  value={orgNotes}
-                  onChange={(e) => setOrgNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                />
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingOrg}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] disabled:opacity-60 cursor-pointer"
-                >
-                  {savingOrg ? 'Kaydediliyor...' : 'İl Bilgilerini Kaydet'}
-                </button>
-              </div>
-            </form>
+            )}
           </div>
 
           {/* Province Roster Grouped by Role */}
@@ -1144,13 +1228,15 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
               <h3 className="font-serif text-2xl font-semibold text-white">
                 {selectedProvince.name} Teşkilat Kadrosu
               </h3>
-              <button
-                type="button"
-                onClick={() => openAddMember(selectedProvince.code, 'il_baskani')}
-                className="text-xs text-[#E5E7EB] hover:text-white hover:underline cursor-pointer"
-              >
-                + Yeni Yetkili / Üye Ekle
-              </button>
+              {canManageAll && (
+                <button
+                  type="button"
+                  onClick={() => openAddMember(selectedProvince.code, 'il_baskani')}
+                  className="text-xs text-[#E5E7EB] hover:text-white hover:underline cursor-pointer"
+                >
+                  + Yeni Yetkili / Üye Ekle
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1168,13 +1254,15 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
                           ({group.length})
                         </span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => openAddMember(selectedProvince.code, roleKey)}
-                        className="text-[11px] text-[#D1D5DB] hover:text-white hover:underline cursor-pointer"
-                      >
-                        + Ekle
-                      </button>
+                      {canManageAll && (
+                        <button
+                          type="button"
+                          onClick={() => openAddMember(selectedProvince.code, roleKey)}
+                          className="text-[11px] text-[#D1D5DB] hover:text-white hover:underline cursor-pointer"
+                        >
+                          + Ekle
+                        </button>
+                      )}
                     </div>
                     {group.length === 0 ? (
                       <div className="text-xs text-[#9CA3AF] py-2">Henüz atama yapılmadı.</div>
@@ -1192,24 +1280,26 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
                                   {m.title || ROLE_LABELS[m.role_type]}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditMember(m)}
-                                  className="p-1.5 rounded-md border border-[#C4C9D4]/25 text-[#E5E7EB] hover:border-white cursor-pointer"
-                                  title="Düzenle"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleArchiveMember(m)}
-                                  className="p-1.5 rounded-md border border-[#C4C9D4]/25 text-[#9CA3AF] hover:text-rose-300 hover:border-rose-300/60 cursor-pointer"
-                                  title="Arşive Al"
-                                >
-                                  <Archive className="w-3 h-3" />
-                                </button>
-                              </div>
+                              {canManageAll && (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditMember(m)}
+                                    className="p-1.5 rounded-md border border-[#C4C9D4]/25 text-[#E5E7EB] hover:border-white cursor-pointer"
+                                    title="Düzenle"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleArchiveMember(m)}
+                                    className="p-1.5 rounded-md border border-[#C4C9D4]/25 text-[#9CA3AF] hover:text-rose-300 hover:border-rose-300/60 cursor-pointer"
+                                    title="Arşive Al"
+                                  >
+                                    <Archive className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                             {(m.phone || m.email) && (
                               <div className="text-[11px] text-[#C4C9D4] font-mono">
@@ -1229,12 +1319,17 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
 
           {/* Events for this Province */}
           <div className="space-y-4">
-            <h3 className="font-serif text-2xl font-semibold text-white border-b border-[#C4C9D4]/20 pb-2">
-              {selectedProvince.name} İline Ait Etkinlikler ({selectedProvinceEvents.length})
-            </h3>
+            <div className="border-b border-[#C4C9D4]/20 pb-2">
+              <h3 className="font-serif text-2xl font-semibold text-white">
+                {selectedProvince.name} İline Ait Etkinlikler ({selectedProvinceEvents.length})
+              </h3>
+              <p className="text-[11px] text-[#9CA3AF] mt-1">
+                Yalnızca mevcut ay ({currentMonth}), gelecek ve henüz tamamlanmamış etkinlikler gösterilir. Geçmiş ayların tamamlanan/iptal edilen etkinlikleri Bütçe ve Kaynak Yönetim Birimi&apos;nde takip edilir.
+              </p>
+            </div>
             {selectedProvinceEvents.length === 0 ? (
               <div className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-8 text-center text-xs text-[#B8BDC7]">
-                Bu il için planlanmış veya düzenlenmiş etkinlik henüz bulunmuyor.
+                Bu il için mevcut veya gelecek dönem etkinlik henüz bulunmuyor.
               </div>
             ) : (
               <div className="space-y-4">
@@ -1320,7 +1415,7 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-[#D1D5DB]">Alınan Ücret (TL)</label>
+                <label className="text-xs text-[#D1D5DB]">Bilet / Etkinlik Ücreti (TL)</label>
                 <input
                   type="number"
                   min={0}
@@ -1330,6 +1425,9 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
                   placeholder="0"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white font-mono tabular-nums"
                 />
+                <div className="text-[10px] text-[#9CA3AF]">
+                  Gelir Bütçe defterine otomatik yansır; iptal/arşivde iade gideri oluşur.
+                </div>
               </div>
             </div>
 
@@ -1406,9 +1504,14 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
           {/* Events Filter & List */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="font-serif text-2xl font-semibold text-white">
-                Planlanan ve Gönderilen Etkinlikler ({filteredEvents.length})
-              </h3>
+              <div>
+                <h3 className="font-serif text-2xl font-semibold text-white">
+                  Planlanan ve Gönderilen Etkinlikler ({filteredEvents.length})
+                </h3>
+                <p className="text-[11px] text-[#9CA3AF] mt-1">
+                  Yalnızca mevcut ay ({currentMonth}), gelecek ve henüz tamamlanmamış etkinlikler gösterilir. Geçmiş ayların tamamlanan/iptal edilen etkinlikleri Bütçe ve Kaynak Yönetim Birimi&apos;nde takip edilir.
+                </p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[200px]">
                   <Search className="w-3.5 h-3.5 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1760,7 +1863,7 @@ export const OrganizationsView: React.FC<OrganizationsViewProps> = ({
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-[#D1D5DB]">Ücret (TL)</label>
+                <label className="text-xs text-[#D1D5DB]">Bilet / Etkinlik Ücreti (TL)</label>
                 <input
                   type="number"
                   min={0}

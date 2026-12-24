@@ -55,6 +55,8 @@ export interface PortalUser {
   unit_name?: string;
   unit_slug?: string;
   custom_title: string;
+  province_code?: string;
+  province_role?: '' | 'bas_il_temsilcilik_baskani' | 'il_baskani' | 'baskan_yardimcisi';
   permissions: string[];
   is_active: number;
   is_archived: number;
@@ -333,6 +335,10 @@ export interface FinancialEntry {
   related_council_name: string;
   related_unit_id: string;
   related_unit_name: string;
+  related_province_code?: string;
+  related_province_name?: string;
+  source_type?: 'manual' | 'sale' | 'sale_refund' | 'province_event' | 'province_event_refund';
+  source_id?: string;
   author_uid: string;
   author_name: string;
   attachment_ids?: string[];
@@ -613,7 +619,42 @@ export interface ExamResult {
   archived_by_name?: string;
   archived_at?: string;
   archive_reason?: string;
+  source_app?: string;
+  external_id?: string;
+  exam_status?: '' | 'Giriş Yapıldı' | 'Devam Ediyor' | 'Tamamlandı' | 'Değerlendirildi' | 'Başarılı' | 'Başarısız';
+  exam_date?: string;
+  promoted_to_roster?: number;
   created_at: string;
+}
+
+export interface ExamActivityLog {
+  id: string;
+  source_app: string;
+  external_id?: string;
+  event_type: string;
+  candidate_name?: string;
+  exam_name?: string;
+  detail: string;
+  occurred_at: string;
+  imported_by_uid: string;
+  imported_by_name: string;
+  created_at: string;
+}
+
+export interface PersonalNote {
+  id: string;
+  owner_uid: string;
+  owner_name: string;
+  owner_title: string;
+  owner_scope: string;
+  page_number: number;
+  title: string;
+  body_text: string;
+  attachment_ids: string[];
+  attachments: FileAttachment[];
+  is_archived: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export type TaskPoolPriority = 'Normal' | 'Öncelikli' | 'Acil';
