@@ -36,6 +36,7 @@ import {
   hasUnitAuditPermission,
   isRestrictedUnitMember,
   listAuditReports,
+  listAssignedMarketingGoals,
   listDevelopments,
   listFinancialEntries,
   listIntelligenceReports,
@@ -70,7 +71,7 @@ import type {
   ShippingStatus,
   Unit,
 } from '../types/portal';
-import { TURKEY_PROVINCES, TURKISH_MONTHS } from '../lib/turkeyProvinces';
+import { formatPeriodMonthTR, TURKEY_PROVINCES, TURKISH_MONTHS } from '../lib/turkeyProvinces';
 import { AttachmentList, AttachmentUploader } from './AttachmentField';
 import { DirectiveComposer } from './DirectiveComposer';
 import { MarketingWorkspacePanel } from './MarketingWorkspacePanel';
@@ -194,6 +195,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   // Marketing state
   const [goals, setGoals] = useState<MarketingGoal[]>([]);
   const [strategies, setStrategies] = useState<MarketingStrategy[]>([]);
+  const [assignedGoals, setAssignedGoals] = useState<MarketingGoal[]>([]);
 
   // Budget state
   const [allFinanceEntries, setAllFinanceEntries] = useState<FinancialEntry[]>([]);
@@ -304,6 +306,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
         const mkt = await listMarketingData(currentUser, unit.id, unit.council_id);
         setGoals(mkt.goals);
         setStrategies(mkt.strategies);
+        setAssignedGoals([]);
+      } else {
+        try {
+          const ag = await listAssignedMarketingGoals(currentUser, unit.id, unit.council_id);
+          setAssignedGoals(ag);
+        } catch {
+          setAssignedGoals([]);
+        }
       }
       if (panelType === 'budget') {
         const fin = await listFinancialEntries(currentUser, unit.id, unit.council_id, 'all');
@@ -760,7 +770,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       list.push({ id: 'exec_reports', label: 'Denetim Raporları & Tutanak Hazırlama' });
     }
     if (panelType === 'marketing') {
-      list.push({ id: 'mkt_goals', label: 'Aylık Hedefler & Stratejiler' });
+      list.push({ id: 'mkt_goals', label: 'Yıllık & Aylık Hedefler' });
       if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
     }
     if (panelType === 'budget') {
@@ -781,11 +791,14 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     if (canViewAuditExtension && panelType !== 'audit' && panelType !== 'executive_minutes') {
       list.push({ id: 'audit_reports', label: 'Birim / Kurul Denetim Raporları' });
     }
+    if (panelType !== 'marketing' && assignedGoals.length > 0) {
+      list.push({ id: 'assigned_goals', label: `İletilen Hedefler (${assignedGoals.length})` });
+    }
     if (canEdit && currentUser.scope === 'unit_head') {
       list.push({ id: 'chair_note', label: 'Kurul Başkanına Yazı Gönder' });
     }
     return list;
-  }, [panelType, canEdit, currentUser.scope, canViewAuditExtension]);
+  }, [panelType, canEdit, currentUser.scope, canViewAuditExtension, assignedGoals.length]);
 
   // Finance computed totals (monthly & yearly)
   const activeBudgetPeriod = `${budgetYear}-${budgetMonth}`;
@@ -3458,6 +3471,82 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
           units={units}
           onSent={onDataChanged}
         />
+      )}
+
+      {/* TAB: ASSIGNED CAMPAIGN GOALS (READ-ONLY FOR RECEIVING UNITS) */}
+      {activeTab === 'assigned_goals' && (
+        <div className="space-y-4">
+          <div className="border-b border-[#C4C9D4]/20 pb-3">
+            <h3 className="font-serif text-xl font-semibold text-white">
+              İletilen Kampanya Hedefleri
+            </h3>
+            <p className="text-xs text-[#B8BDC7] mt-1">
+              Reklam ve Kampanya Yönetim Birimi tarafından bu birim veya kurul üzerinden ilerlemesi için iletilen yıllık ve aylık hedefler.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {assignedGoals.map((g) => {
+              const items = Array.isArray(g.items) ? g.items : [];
+              const rate = Math.min(100, Math.max(0, Number(g.completion_rate || 0)));
+              return (
+                <div
+                  key={g.id}
+                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B8BDC7] font-mono tabular-nums">
+                    <span>
+                      {formatPeriodMonthTR(g.period_month)}
+                      {g.start_date ? ` · Başlama: ${g.start_date}` : ''}
+                      {g.duration_label ? ` · ${g.duration_label}` : ''}
+                      {g.target_date ? ` · Bitiş: ${g.target_date}` : ''}
+                    </span>
+                    <span className={g.status === 'Tamamlandı' ? 'text-emerald-300' : 'text-white'}>
+                      {g.status} · %{rate}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {g.parent_annual_goal_title && (
+                      <div className="text-[11px] text-[#9CA3AF]">
+                        Yıllık hedeften aktarıldı: {g.parent_annual_goal_title}
+                      </div>
+                    )}
+                    <div className="font-serif text-lg font-semibold text-white">{g.title}</div>
+                    {g.description && (
+                      <p className="text-xs text-[#D1D5DB] whitespace-pre-wrap">{g.description}</p>
+                    )}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#1C1726] overflow-hidden">
+                    <div
+                      className={`h-full ${g.status === 'Tamamlandı' ? 'bg-emerald-300' : 'bg-[#EAECEF]'}`}
+                      style={{ width: `${rate}%` }}
+                    />
+                  </div>
+                  {items.length > 0 && (
+                    <div className="border border-[#C4C9D4]/15 bg-[#070609] rounded-lg divide-y divide-[#C4C9D4]/10 max-h-56 overflow-y-auto">
+                      {items.map((it, idx) => (
+                        <div key={it.id} className="px-3 py-2 text-xs flex items-start gap-2">
+                          <span className={it.completed ? 'text-emerald-300 font-mono' : 'text-[#9CA3AF] font-mono'}>
+                            {it.completed ? '[x]' : '[ ]'}
+                          </span>
+                          <div className="min-w-0">
+                            <div className={it.completed ? 'line-through text-[#9CA3AF]' : 'text-[#E5E7EB]'}>
+                              {idx + 1}. {it.text}
+                            </div>
+                            {(it.start_date || it.duration_label) && (
+                              <div className="text-[10px] text-[#9CA3AF] font-mono">
+                                {[it.start_date ? `Başlama: ${it.start_date}` : '', it.duration_label || ''].filter(Boolean).join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* TAB: UNIT TO CHAIR NOTE */}

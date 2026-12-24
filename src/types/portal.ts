@@ -270,16 +270,41 @@ export interface MarketingGoalDispatch {
   sent_at: string;
 }
 
+export interface MarketingGoalItem {
+  id: string;
+  text: string;
+  completed: boolean;
+  start_date?: string;
+  duration_label?: string;
+  target_month?: string;
+  assigned_council_id?: string;
+  assigned_council_name?: string;
+  assigned_unit_id?: string;
+  assigned_unit_name?: string;
+  transferred_months?: string[];
+}
+
 export interface MarketingGoal {
   id: string;
   council_id: string;
   unit_id: string;
   unit_name?: string;
   council_name?: string;
+  goal_type?: 'yillik' | 'aylik';
+  target_year?: string;
   period_month: string;
   title: string;
   description: string;
+  start_date?: string;
+  duration_label?: string;
   target_date: string;
+  parent_annual_goal_id?: string;
+  parent_annual_goal_title?: string;
+  assigned_council_id?: string;
+  assigned_council_name?: string;
+  assigned_unit_id?: string;
+  assigned_unit_name?: string;
+  items?: MarketingGoalItem[];
   status: string;
   completion_rate: number;
   sent_targets?: MarketingGoalDispatch[];

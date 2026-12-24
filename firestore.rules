@@ -782,17 +782,43 @@ service cloud.firestore {
           'status', 'completion_rate', 'author_uid', 'created_at'
         ]) &&
         data.keys().hasOnly([
-          'id', 'council_id', 'unit_id', 'period_month', 'title',
-          'description', 'target_date', 'status', 'completion_rate',
+          'id', 'council_id', 'unit_id', 'goal_type', 'target_year', 'period_month',
+          'title', 'description', 'start_date', 'duration_label', 'target_date',
+          'parent_annual_goal_id', 'parent_annual_goal_title',
+          'assigned_council_id', 'assigned_council_name',
+          'assigned_unit_id', 'assigned_unit_name',
+          'items', 'status', 'completion_rate',
           'sent_targets', 'author_uid', 'author_name', 'created_at'
         ]) &&
         data.id == docId &&
         isValidId(data.council_id) &&
         isValidId(data.unit_id) &&
+        (!('goal_type' in data) || data.goal_type in ['yillik', 'aylik']) &&
+        isOptStr(data, 'target_year', 4) &&
         isStr(data.period_month, 4, 10) &&
         isStr(data.title, 1, 200) &&
         isOptStr(data, 'description', 2000) &&
+        isOptStr(data, 'start_date', 30) &&
+        isOptStr(data, 'duration_label', 80) &&
         isOptStr(data, 'target_date', 30) &&
+        isOptStr(data, 'parent_annual_goal_id', 128) &&
+        isOptStr(data, 'parent_annual_goal_title', 200) &&
+        isOptStr(data, 'assigned_council_id', 128) &&
+        isOptStr(data, 'assigned_council_name', 150) &&
+        isOptStr(data, 'assigned_unit_id', 128) &&
+        isOptStr(data, 'assigned_unit_name', 150) &&
+        (!('items' in data) || (
+          data.items is list &&
+          data.items.size() <= 100 &&
+          (data.items.size() == 0 || (
+            data.items[0] is map &&
+            data.items[0].keys().hasAll(['id', 'text', 'completed']) &&
+            data.items[0].id is string &&
+            data.items[0].text is string &&
+            data.items[0].text.size() <= 400 &&
+            data.items[0].completed is bool
+          ))
+        )) &&
         isStr(data.status, 1, 40) &&
         isNum(data.completion_rate, 0, 100) &&
         (!('sent_targets' in data) || (data.sent_targets is list && data.sent_targets.size() <= 30)) &&
@@ -1817,8 +1843,18 @@ service cloud.firestore {
     }
 
     match /marketing_goals/{docId} {
-      allow get: if isValidId(docId) && isUnitMember(existing().unit_id, existing().council_id);
-      allow list: if isActiveOrTopExec() && isUnitMember(existing().unit_id, existing().council_id);
+      allow get: if isValidId(docId) && (
+        isUnitMember(existing().unit_id, existing().council_id) ||
+        (isActiveUser() && (
+          (('assigned_unit_id' in existing()) && existing().assigned_unit_id is string && existing().assigned_unit_id != '' && existing().assigned_unit_id == currentUserData().unit_id) ||
+          (('assigned_council_id' in existing()) && existing().assigned_council_id is string && existing().assigned_council_id != '' && existing().assigned_council_id == currentUserData().council_id)
+        ))
+      );
+      allow list: if isActiveOrTopExec() && (
+        isUnitMember(existing().unit_id, existing().council_id) ||
+        (('assigned_unit_id' in existing()) && existing().assigned_unit_id is string && existing().assigned_unit_id != '' && existing().assigned_unit_id == currentUserData().unit_id) ||
+        (('assigned_council_id' in existing()) && existing().assigned_council_id is string && existing().assigned_council_id != '' && existing().assigned_council_id == currentUserData().council_id)
+      );
       allow create: if isValidId(docId) && isActiveOrTopExec() &&
         isValidMarketingGoal(incoming(), docId) &&
         incoming().author_uid == request.auth.uid &&
@@ -1830,8 +1866,12 @@ service cloud.firestore {
         incoming().author_uid == existing().author_uid &&
         incoming().created_at == existing().created_at &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'period_month', 'title', 'description', 'target_date',
-          'status', 'completion_rate', 'sent_targets'
+          'goal_type', 'target_year', 'period_month', 'title', 'description',
+          'start_date', 'duration_label', 'target_date',
+          'parent_annual_goal_id', 'parent_annual_goal_title',
+          'assigned_council_id', 'assigned_council_name',
+          'assigned_unit_id', 'assigned_unit_name',
+          'items', 'status', 'completion_rate', 'sent_targets'
         ]);
       allow delete: if false;
     }

@@ -132,7 +132,14 @@ export const TURKISH_MONTHS: Array<{ value: string; label: string; short: string
 ];
 
 export function formatPeriodMonthTR(periodMonth?: string): string {
-  if (!periodMonth || !periodMonth.includes('-')) return periodMonth || '-';
+  if (!periodMonth) return '-';
+  if (/^\d{4}-YIL$/i.test(periodMonth)) {
+    return `${periodMonth.slice(0, 4)} Yıllık`;
+  }
+  if (/^\d{4}$/.test(periodMonth)) {
+    return `${periodMonth} Yıllık`;
+  }
+  if (!periodMonth.includes('-')) return periodMonth;
   const [year, month] = periodMonth.split('-');
   const m = TURKISH_MONTHS.find((x) => x.value === month);
   return m ? `${m.label} ${year}` : periodMonth;

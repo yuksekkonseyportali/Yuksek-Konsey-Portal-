@@ -40,6 +40,7 @@ import type {
   InventoryItem,
   MarketingGoal,
   MarketingGoalDispatch,
+  MarketingGoalItem,
   MarketingStrategy,
   PersonalNote,
   PortalNotification,
@@ -2606,45 +2607,138 @@ export async function listMarketingData(
   }
 }
 
+function sanitizeMarketingGoalItems(items?: MarketingGoalItem[]): MarketingGoalItem[] {
+  if (!Array.isArray(items)) return [];
+  const cleaned: MarketingGoalItem[] = [];
+  for (const raw of items) {
+    const text = String(raw?.text || '').trim().slice(0, 400);
+    if (!text) continue;
+    const item: MarketingGoalItem = {
+      id: String(raw?.id || generateDocId('gi')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || generateDocId('gi'),
+      text,
+      completed: Boolean(raw?.completed),
+    };
+    const startDate = String(raw?.start_date || '').trim().slice(0, 30);
+    if (startDate) item.start_date = startDate;
+    const duration = String(raw?.duration_label || '').trim().slice(0, 80);
+    if (duration) item.duration_label = duration;
+    const targetMonth = String(raw?.target_month || '').trim().slice(0, 2);
+    if (/^(0[1-9]|1[0-2])$/.test(targetMonth)) item.target_month = targetMonth;
+    const cId = String(raw?.assigned_council_id || '').trim().slice(0, 128);
+    if (cId) item.assigned_council_id = cId;
+    const cName = String(raw?.assigned_council_name || '').trim().slice(0, 150);
+    if (cName) item.assigned_council_name = cName;
+    const uId = String(raw?.assigned_unit_id || '').trim().slice(0, 128);
+    if (uId) item.assigned_unit_id = uId;
+    const uName = String(raw?.assigned_unit_name || '').trim().slice(0, 150);
+    if (uName) item.assigned_unit_name = uName;
+    if (Array.isArray(raw?.transferred_months) && raw.transferred_months.length > 0) {
+      item.transferred_months = Array.from(
+        new Set(raw.transferred_months.map((m) => String(m || '').trim().slice(0, 10)).filter(Boolean))
+      ).slice(0, 24);
+    }
+    cleaned.push(item);
+    if (cleaned.length >= 100) break;
+  }
+  return cleaned;
+}
+
+function formatGoalItemsForMessage(items?: MarketingGoalItem[]): string {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  const lines = items.map((it, idx) => {
+    const meta: string[] = [];
+    if (it.start_date) meta.push(`Başlama: ${it.start_date}`);
+    if (it.duration_label) meta.push(`Süre: ${it.duration_label}`);
+    if (it.assigned_unit_name) meta.push(`Birim: ${it.assigned_unit_name}`);
+    else if (it.assigned_council_name) meta.push(`Kurul: ${it.assigned_council_name}`);
+    return `${idx + 1}. [${it.completed ? 'x' : ' '}] ${it.text}${meta.length ? ` (${meta.join(' · ')})` : ''}`;
+  });
+  return `Hedef Maddeleri:\n${lines.join('\n')}`;
+}
+
+export function computeCompletionFromItems(items: MarketingGoalItem[], fallbackRate = 0): number {
+  if (!items.length) return Math.min(100, Math.max(0, Math.round(Number(fallbackRate || 0))));
+  const done = items.filter((i) => i.completed).length;
+  return Math.round((done / items.length) * 100);
+}
+
 export async function createMarketingGoal(
   user: PortalUser,
   unit: Unit,
   data: {
+    goal_type?: 'yillik' | 'aylik';
+    target_year?: string;
     period_month?: string;
     title: string;
     description: string;
+    start_date?: string;
+    duration_label?: string;
     target_date: string;
+    parent_annual_goal_id?: string;
+    parent_annual_goal_title?: string;
+    assigned_council_id?: string;
+    assigned_council_name?: string;
+    assigned_unit_id?: string;
+    assigned_unit_name?: string;
+    items?: MarketingGoalItem[];
     status: string;
     completion_rate: number;
   }
 ): Promise<string> {
   const id = generateDocId('goal');
+  const goalType: 'yillik' | 'aylik' = data.goal_type === 'yillik' ? 'yillik' : 'aylik';
+  const targetYear =
+    String(data.target_year || '').trim().slice(0, 4) ||
+    String(data.period_month || '').trim().slice(0, 4) ||
+    String(data.target_date || '').trim().slice(0, 4) ||
+    String(new Date().getFullYear());
   const safePeriod =
-    String(data.period_month || '').trim().slice(0, 7) ||
-    String(data.target_date || '').trim().slice(0, 7) ||
-    new Date().toISOString().slice(0, 7);
+    goalType === 'yillik'
+      ? `${targetYear}-YIL`
+      : String(data.period_month || '').trim().slice(0, 7) ||
+        String(data.target_date || '').trim().slice(0, 7) ||
+        new Date().toISOString().slice(0, 7);
   const safeTitle = data.title.trim().slice(0, 200);
   if (!safeTitle) throw new Error('Hedef başlığı boş bırakılamaz.');
+  const safeItems = sanitizeMarketingGoalItems(data.items);
+  const rate =
+    safeItems.length > 0 && Number(data.completion_rate || 0) === 0
+      ? computeCompletionFromItems(safeItems, 0)
+      : Math.min(100, Math.max(0, Math.round(Number(data.completion_rate || 0))));
+
+  const docData: Record<string, unknown> = {
+    id,
+    council_id: unit.council_id,
+    unit_id: unit.id,
+    goal_type: goalType,
+    target_year: targetYear,
+    period_month: safePeriod,
+    title: safeTitle,
+    description: data.description.trim().slice(0, 2000),
+    start_date: String(data.start_date || '').trim().slice(0, 30),
+    duration_label: String(data.duration_label || '').trim().slice(0, 80),
+    target_date: String(data.target_date || (goalType === 'yillik' ? `${targetYear}-12-31` : `${safePeriod}-28`)).slice(0, 30),
+    parent_annual_goal_id: String(data.parent_annual_goal_id || '').trim().slice(0, 128),
+    parent_annual_goal_title: String(data.parent_annual_goal_title || '').trim().slice(0, 200),
+    assigned_council_id: String(data.assigned_council_id || '').trim().slice(0, 128),
+    assigned_council_name: String(data.assigned_council_name || '').trim().slice(0, 150),
+    assigned_unit_id: String(data.assigned_unit_id || '').trim().slice(0, 128),
+    assigned_unit_name: String(data.assigned_unit_name || '').trim().slice(0, 150),
+    items: safeItems,
+    status: String(data.status || 'Planlandı').slice(0, 40),
+    completion_rate: rate,
+    sent_targets: [],
+    author_uid: user.uid,
+    author_name: (user.full_name || user.username || 'Yetkili').slice(0, 120),
+    created_at: serverTimestamp(),
+  };
+
   try {
-    await setDoc(doc(db, 'marketing_goals', id), {
-      id,
-      council_id: unit.council_id,
-      unit_id: unit.id,
-      period_month: safePeriod,
-      title: safeTitle,
-      description: data.description.trim().slice(0, 2000),
-      target_date: String(data.target_date || `${safePeriod}-28`).slice(0, 30),
-      status: String(data.status || 'Planlandı').slice(0, 40),
-      completion_rate: Math.min(100, Math.max(0, Math.round(Number(data.completion_rate || 0)))),
-      sent_targets: [],
-      author_uid: user.uid,
-      author_name: (user.full_name || user.username || 'Yetkili').slice(0, 120),
-      created_at: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'marketing_goals', id), docData);
     await recordHighCouncilLog({
       actor: user,
-      actionType: 'Kampanya Hedefi Eklendi',
-      description: `${formatPeriodMonthTR(safePeriod)} — ${safeTitle} (${data.status})`,
+      actionType: goalType === 'yillik' ? 'Yıllık Kampanya Hedefi Eklendi' : 'Aylık Kampanya Hedefi Eklendi',
+      description: `${formatPeriodMonthTR(safePeriod)} — ${safeTitle} (${safeItems.length} madde · ${data.status})`,
       councilName: unit.council_name || '',
       unitName: unit.name,
       relatedEntityType: 'marketing_goal',
@@ -2660,10 +2754,21 @@ export async function updateMarketingGoal(
   user: PortalUser,
   goalId: string,
   patch: {
+    goal_type?: 'yillik' | 'aylik';
+    target_year?: string;
     period_month?: string;
     title?: string;
     description?: string;
+    start_date?: string;
+    duration_label?: string;
     target_date?: string;
+    parent_annual_goal_id?: string;
+    parent_annual_goal_title?: string;
+    assigned_council_id?: string;
+    assigned_council_name?: string;
+    assigned_unit_id?: string;
+    assigned_unit_name?: string;
+    items?: MarketingGoalItem[];
     status: string;
     completion_rate: number;
   }
@@ -2673,8 +2778,14 @@ export async function updateMarketingGoal(
       status: String(patch.status || 'Planlandı').slice(0, 40),
       completion_rate: Math.min(100, Math.max(0, Math.round(Number(patch.completion_rate || 0)))),
     };
+    if (patch.goal_type !== undefined) {
+      payload.goal_type = patch.goal_type === 'yillik' ? 'yillik' : 'aylik';
+    }
+    if (patch.target_year !== undefined) {
+      payload.target_year = String(patch.target_year).trim().slice(0, 4);
+    }
     if (patch.period_month !== undefined) {
-      payload.period_month = String(patch.period_month).trim().slice(0, 7);
+      payload.period_month = String(patch.period_month).trim().slice(0, 10);
     }
     if (patch.title !== undefined) {
       const cleanTitle = patch.title.trim().slice(0, 200);
@@ -2684,8 +2795,35 @@ export async function updateMarketingGoal(
     if (patch.description !== undefined) {
       payload.description = patch.description.trim().slice(0, 2000);
     }
+    if (patch.start_date !== undefined) {
+      payload.start_date = String(patch.start_date).trim().slice(0, 30);
+    }
+    if (patch.duration_label !== undefined) {
+      payload.duration_label = String(patch.duration_label).trim().slice(0, 80);
+    }
     if (patch.target_date !== undefined) {
       payload.target_date = String(patch.target_date).trim().slice(0, 30);
+    }
+    if (patch.parent_annual_goal_id !== undefined) {
+      payload.parent_annual_goal_id = String(patch.parent_annual_goal_id).trim().slice(0, 128);
+    }
+    if (patch.parent_annual_goal_title !== undefined) {
+      payload.parent_annual_goal_title = String(patch.parent_annual_goal_title).trim().slice(0, 200);
+    }
+    if (patch.assigned_council_id !== undefined) {
+      payload.assigned_council_id = String(patch.assigned_council_id).trim().slice(0, 128);
+    }
+    if (patch.assigned_council_name !== undefined) {
+      payload.assigned_council_name = String(patch.assigned_council_name).trim().slice(0, 150);
+    }
+    if (patch.assigned_unit_id !== undefined) {
+      payload.assigned_unit_id = String(patch.assigned_unit_id).trim().slice(0, 128);
+    }
+    if (patch.assigned_unit_name !== undefined) {
+      payload.assigned_unit_name = String(patch.assigned_unit_name).trim().slice(0, 150);
+    }
+    if (patch.items !== undefined) {
+      payload.items = sanitizeMarketingGoalItems(patch.items);
     }
     await updateDoc(doc(db, 'marketing_goals', goalId), payload);
     await recordHighCouncilLog({
@@ -2697,6 +2835,264 @@ export async function updateMarketingGoal(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `marketing_goals/${goalId}`);
+  }
+}
+
+export async function transferAnnualGoalToMonths(
+  user: PortalUser,
+  unit: Unit,
+  annualGoal: MarketingGoal,
+  options: {
+    targetYear: string;
+    selectedItemIds: string[];
+    targetMonths: string[]; // '01'..'12'
+    mode: 'split_even' | 'copy_all' | 'by_item_month';
+    itemMonthMap?: Record<string, string>; // itemId -> '01'..'12'
+    titlePrefix?: string;
+    assignedCouncilId?: string;
+    assignedCouncilName?: string;
+    assignedUnitId?: string;
+    assignedUnitName?: string;
+    autoDispatchToAssigned?: boolean;
+    councils?: Council[];
+    units?: Unit[];
+    directoryUsers?: DirectoryUser[];
+  }
+): Promise<{ createdCount: number; createdGoalIds: string[]; months: string[] }> {
+  const targetYear = String(options.targetYear || annualGoal.target_year || annualGoal.period_month.slice(0, 4) || new Date().getFullYear()).slice(0, 4);
+  const allItems = sanitizeMarketingGoalItems(annualGoal.items);
+  const chosenItems =
+    options.selectedItemIds.length > 0
+      ? allItems.filter((it) => options.selectedItemIds.includes(it.id))
+      : allItems;
+
+  const sortedUniqueMonths = Array.from(
+    new Set(options.targetMonths.filter((m) => /^(0[1-9]|1[0-2])$/.test(m)))
+  ).sort();
+
+  if (options.mode !== 'by_item_month' && sortedUniqueMonths.length === 0) {
+    throw new Error('Lütfen aktarım yapılacak en az bir ay seçin.');
+  }
+
+  // Build month -> items bucket
+  const buckets = new Map<string, MarketingGoalItem[]>();
+
+  if (options.mode === 'by_item_month') {
+    for (const it of chosenItems) {
+      const m = options.itemMonthMap?.[it.id] || it.target_month || '';
+      if (!/^(0[1-9]|1[0-2])$/.test(m)) continue;
+      const arr = buckets.get(m) || [];
+      arr.push({ ...it, target_month: m });
+      buckets.set(m, arr);
+    }
+    if (buckets.size === 0) {
+      throw new Error('Seçili maddeler için geçerli bir hedef ay belirlenmedi.');
+    }
+  } else if (options.mode === 'copy_all') {
+    for (const m of sortedUniqueMonths) {
+      buckets.set(
+        m,
+        chosenItems.map((it) => ({ ...it, target_month: m }))
+      );
+    }
+  } else {
+    // split_even: distribute items evenly across chosen months
+    sortedUniqueMonths.forEach((m) => buckets.set(m, []));
+    chosenItems.forEach((it, idx) => {
+      const m = sortedUniqueMonths[idx % sortedUniqueMonths.length];
+      buckets.get(m)!.push({ ...it, target_month: m });
+    });
+  }
+
+  const assignedCouncilId = String(options.assignedCouncilId ?? annualGoal.assigned_council_id ?? '').trim().slice(0, 128);
+  const assignedCouncilName = String(options.assignedCouncilName ?? annualGoal.assigned_council_name ?? '').trim().slice(0, 150);
+  const assignedUnitId = String(options.assignedUnitId ?? annualGoal.assigned_unit_id ?? '').trim().slice(0, 128);
+  const assignedUnitName = String(options.assignedUnitName ?? annualGoal.assigned_unit_name ?? '').trim().slice(0, 150);
+
+  const createdGoalIds: string[] = [];
+  const transferredMonthsResult: string[] = [];
+  const itemTransferredTo = new Map<string, Set<string>>();
+
+  const orderedBuckets = Array.from(buckets.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [mm, monthItems] of orderedBuckets) {
+    const period = `${targetYear}-${mm}`;
+    const lastDay = new Date(Number(targetYear), Number(mm), 0).getDate();
+    const monthStart = `${period}-01`;
+    const monthEnd = `${period}-${String(lastDay).padStart(2, '0')}`;
+    const startDate =
+      annualGoal.start_date && annualGoal.start_date > monthStart && annualGoal.start_date <= monthEnd
+        ? annualGoal.start_date
+        : monthStart;
+
+    const clonedItems: MarketingGoalItem[] = monthItems.map((it) => {
+      const set = itemTransferredTo.get(it.id) || new Set<string>();
+      set.add(period);
+      itemTransferredTo.set(it.id, set);
+      return {
+        ...it,
+        id: generateDocId('gi'),
+        completed: false,
+        target_month: mm,
+        start_date: it.start_date && it.start_date >= monthStart && it.start_date <= monthEnd ? it.start_date : startDate,
+      };
+    });
+
+    const baseTitle = (options.titlePrefix || annualGoal.title).trim();
+    const derivedTitle = `${baseTitle} (${formatPeriodMonthTR(period)})`.slice(0, 200);
+
+    const newGoalId = await createMarketingGoal(user, unit, {
+      goal_type: 'aylik',
+      target_year: targetYear,
+      period_month: period,
+      title: derivedTitle,
+      description: annualGoal.description || '',
+      start_date: startDate,
+      duration_label: annualGoal.duration_label || '1 Ay',
+      target_date: monthEnd,
+      parent_annual_goal_id: annualGoal.id,
+      parent_annual_goal_title: annualGoal.title.slice(0, 200),
+      assigned_council_id: assignedCouncilId,
+      assigned_council_name: assignedCouncilName,
+      assigned_unit_id: assignedUnitId,
+      assigned_unit_name: assignedUnitName,
+      items: clonedItems,
+      status: 'Planlandı',
+      completion_rate: 0,
+    });
+
+    createdGoalIds.push(newGoalId);
+    transferredMonthsResult.push(period);
+
+    if (options.autoDispatchToAssigned && (assignedUnitId || assignedCouncilId)) {
+      const derivedGoal: MarketingGoal = {
+        id: newGoalId,
+        council_id: unit.council_id,
+        unit_id: unit.id,
+        unit_name: unit.name,
+        council_name: unit.council_name,
+        goal_type: 'aylik',
+        target_year: targetYear,
+        period_month: period,
+        title: derivedTitle,
+        description: annualGoal.description || '',
+        start_date: startDate,
+        duration_label: annualGoal.duration_label || '1 Ay',
+        target_date: monthEnd,
+        parent_annual_goal_id: annualGoal.id,
+        parent_annual_goal_title: annualGoal.title,
+        assigned_council_id: assignedCouncilId,
+        assigned_council_name: assignedCouncilName,
+        assigned_unit_id: assignedUnitId,
+        assigned_unit_name: assignedUnitName,
+        items: clonedItems,
+        status: 'Planlandı',
+        completion_rate: 0,
+        sent_targets: [],
+        author_uid: user.uid,
+        author_name: user.full_name || user.username || 'Yetkili',
+        created_at: new Date().toISOString(),
+      };
+      if (assignedUnitId) {
+        await sendMarketingGoal(
+          user,
+          derivedGoal,
+          options.councils || [],
+          options.units || [],
+          options.directoryUsers || [],
+          {
+            target_type: 'unit',
+            target_ids: [assignedUnitId],
+            note: `Yıllık hedeften (${annualGoal.title}) aylık plana aktarıldı.`,
+          }
+        );
+      }
+      if (assignedCouncilId) {
+        await sendMarketingGoal(
+          user,
+          derivedGoal,
+          options.councils || [],
+          options.units || [],
+          options.directoryUsers || [],
+          {
+            target_type: 'council',
+            target_ids: [assignedCouncilId],
+            note: `Yıllık hedeften (${annualGoal.title}) aylık plana aktarıldı.`,
+          }
+        );
+      }
+    }
+  }
+
+  // Record transfer metadata on the parent annual goal's items
+  if (allItems.length > 0 && itemTransferredTo.size > 0) {
+    const updatedAnnualItems = allItems.map((it) => {
+      const added = itemTransferredTo.get(it.id);
+      if (!added) return it;
+      const merged = Array.from(new Set([...(it.transferred_months || []), ...Array.from(added)])).sort().slice(0, 24);
+      return { ...it, transferred_months: merged };
+    });
+    await updateDoc(doc(db, 'marketing_goals', annualGoal.id), {
+      items: updatedAnnualItems,
+    });
+  }
+
+  await recordHighCouncilLog({
+    actor: user,
+    actionType: 'Yıllık Hedef Aylık Hedeflere Aktarıldı',
+    description: `"${annualGoal.title}" -> ${transferredMonthsResult.map(formatPeriodMonthTR).join(', ')} (${createdGoalIds.length} aylık hedef)`,
+    councilName: unit.council_name || '',
+    unitName: unit.name,
+    relatedEntityType: 'marketing_goal',
+    relatedEntityId: annualGoal.id,
+  });
+
+  return {
+    createdCount: createdGoalIds.length,
+    createdGoalIds,
+    months: transferredMonthsResult,
+  };
+}
+
+export async function listAssignedMarketingGoals(
+  user: PortalUser,
+  unitId: string,
+  councilId: string
+): Promise<MarketingGoal[]> {
+  try {
+    const results = new Map<string, MarketingGoal>();
+    if (unitId) {
+      const qU = query(
+        collection(db, 'marketing_goals'),
+        where('assigned_unit_id', '==', unitId),
+        limit(100)
+      );
+      const snapU = await getDocs(qU);
+      snapU.docs.forEach((d) => {
+        results.set(d.id, {
+          ...(d.data() as Omit<MarketingGoal, 'created_at'>),
+          created_at: tsToIso(d.data().created_at),
+        });
+      });
+    }
+    if (councilId && (isFullViewerUser(user) || user.scope === 'council_chair')) {
+      const qC = query(
+        collection(db, 'marketing_goals'),
+        where('assigned_council_id', '==', councilId),
+        limit(100)
+      );
+      const snapC = await getDocs(qC);
+      snapC.docs.forEach((d) => {
+        results.set(d.id, {
+          ...(d.data() as Omit<MarketingGoal, 'created_at'>),
+          created_at: tsToIso(d.data().created_at),
+        });
+      });
+    }
+    return Array.from(results.values()).sort((a, b) =>
+      (a.target_date || '').localeCompare(b.target_date || '')
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'marketing_goals');
   }
 }
 
@@ -2718,15 +3114,25 @@ export async function sendMarketingGoal(
 
   const nowIso = new Date().toISOString();
   const cleanNote = String(options.note || '').trim().slice(0, 1000);
-  const monthLabel = formatPeriodMonthTR(goal.period_month);
+  const isAnnual = goal.goal_type === 'yillik';
+  const typeLabel = isAnnual ? 'Yıllık Ana Hedef' : 'Aylık Hedef';
+  const periodLabel = formatPeriodMonthTR(goal.period_month);
   const senderName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
   const senderTitle = (user.custom_title || user.role_title || 'Yetkili').trim().slice(0, 120);
+  const itemsText = formatGoalItemsForMessage(goal.items);
   const messageBody = [
-    `Dönem: ${monthLabel}`,
+    `Tür: ${typeLabel}`,
+    `Dönem: ${periodLabel}`,
     `Hedef: ${goal.title}`,
-    goal.target_date ? `Hedef Tarihi: ${goal.target_date}` : '',
+    goal.parent_annual_goal_title ? `Bağlı Yıllık Hedef: ${goal.parent_annual_goal_title}` : '',
+    goal.start_date ? `Uygulanmaya Başlanma Tarihi: ${goal.start_date}` : '',
+    goal.duration_label ? `Uygulama Süresi: ${goal.duration_label}` : '',
+    goal.target_date ? `Hedef / Bitiş Tarihi: ${goal.target_date}` : '',
+    goal.assigned_council_name ? `İlerleyecek Kurul: ${goal.assigned_council_name}` : '',
+    goal.assigned_unit_name ? `İlerleyecek Birim: ${goal.assigned_unit_name}` : '',
     `Durum: ${goal.status} (%${goal.completion_rate})`,
     goal.description ? `Açıklama: ${goal.description}` : '',
+    itemsText,
     cleanNote ? `Gönderim Notu: ${cleanNote}` : '',
   ]
     .filter(Boolean)
@@ -2760,7 +3166,7 @@ export async function sendMarketingGoal(
       await sendNotifications(
         notifyUids,
         'duyuru',
-        `Kampanya Hedefi: ${goal.title} (${monthLabel})`,
+        `${typeLabel}: ${goal.title} (${periodLabel})`,
         messageBody.slice(0, 1800),
         'notifications'
       );
@@ -2820,7 +3226,7 @@ export async function sendMarketingGoal(
           target_council_name: targetCouncilName,
           target_unit_id: targetUnitId,
           target_unit_name: targetUnitName,
-          title: `Aylık Hedef (${monthLabel}): ${goal.title}`.slice(0, 200),
+          title: `${typeLabel} (${periodLabel}): ${goal.title}`.slice(0, 200),
           body_text: messageBody.slice(0, 7500),
           is_read: 0,
           read_at: '',
@@ -2836,7 +3242,7 @@ export async function sendMarketingGoal(
         await sendNotifications(
           notifyUids,
           'talimat',
-          `Kampanya Hedefi İletildi: ${goal.title} (${monthLabel})`,
+          `${typeLabel} İletildi: ${goal.title} (${periodLabel})`,
           `${senderName} tarafından "${goal.title}" hedefi iletildi.`,
           'directives'
         );
@@ -2851,7 +3257,7 @@ export async function sendMarketingGoal(
     await recordHighCouncilLog({
       actor: user,
       actionType: 'Kampanya Hedefi Gönderildi',
-      description: `${monthLabel} · "${goal.title}" -> ${createdLabels.join(', ')}${cleanNote ? ` (Not: ${cleanNote.slice(0, 120)})` : ''}`,
+      description: `${periodLabel} · "${goal.title}" -> ${createdLabels.join(', ')}${cleanNote ? ` (Not: ${cleanNote.slice(0, 120)})` : ''}`,
       councilName: goal.council_name || '',
       unitName: goal.unit_name || 'Reklam ve Kampanya Yönetim Birimi',
       relatedEntityType: 'marketing_goal',
