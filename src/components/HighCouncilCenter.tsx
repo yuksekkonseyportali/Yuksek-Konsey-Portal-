@@ -7,6 +7,7 @@ import {
   Clock,
   Crown,
   Download,
+  Edit3,
   ExternalLink,
   FileText,
   Layers,
@@ -31,6 +32,7 @@ import {
 } from '../lib/portalStore';
 import type { FileAttachment, PortalUser, SaleRecord } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
+import { SaleEditModal } from './SaleEditModal';
 
 interface ArchiveItem {
   id?: string;
@@ -120,6 +122,7 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
   const [saleToAction, setSaleToAction] = useState<Partial<SaleRecord> | null>(null);
   const [saleActionKind, setSaleActionKind] = useState<SaleArchiveKind>('delete');
   const [saleActionReason, setSaleActionReason] = useState('');
+  const [saleToEdit, setSaleToEdit] = useState<Partial<SaleRecord> | null>(null);
   const canEditSales = currentUser.scope === 'top_executive';
 
   const loadArchive = useCallback(async () => {
@@ -1005,6 +1008,17 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
                         </button>
                         {canEditSales && !item.isDeleted && (
                           <>
+                            {item.saleRecord.id && item.saleRecord.council_id && item.saleRecord.unit_id && (
+                              <button
+                                type="button"
+                                disabled={downloadingKey !== null}
+                                onClick={() => setSaleToEdit(item.saleRecord!)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold rounded-md border border-[#C4C9D4]/45 bg-[#0B090E] hover:border-white hover:bg-[#17131E] text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Düzenle</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={downloadingKey !== null}
@@ -1185,6 +1199,25 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
           </div>
         );
       })()}
+
+      {saleToEdit && saleToEdit.id && saleToEdit.council_id && saleToEdit.unit_id && (
+        <SaleEditModal
+          sale={
+            saleToEdit as Partial<SaleRecord> & {
+              id: string;
+              council_id: string;
+              unit_id: string;
+            }
+          }
+          currentUser={currentUser}
+          onClose={() => setSaleToEdit(null)}
+          onSaved={async (updatedName) => {
+            setSaleToEdit(null);
+            await loadArchive();
+            setNotice(`"${updatedName}" satış kaydı başarıyla güncellendi.`);
+          }}
+        />
+      )}
     </div>
   );
 };

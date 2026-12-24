@@ -27,8 +27,6 @@ import {
   createFinancialEntry,
   createIntelligenceReport,
   createInventoryItem,
-  createMarketingGoal,
-  createMarketingStrategy,
   createSale,
   exportSalesZip,
   exportSingleSalePdf,
@@ -52,7 +50,6 @@ import {
   sendCorrespondence,
   softDeleteSale,
   toggleSaleCompleted,
-  updateMarketingGoal,
   updateSaleShipping,
   type SaleArchiveKind,
 } from '../lib/portalStore';
@@ -60,6 +57,7 @@ import type {
   AuditReport,
   Council,
   DevelopmentRecord,
+  DirectoryUser,
   FileAttachment,
   FinancialEntry,
   IntelligenceReport,
@@ -74,11 +72,14 @@ import type {
 } from '../types/portal';
 import { AttachmentList, AttachmentUploader } from './AttachmentField';
 import { DirectiveComposer } from './DirectiveComposer';
+import { MarketingWorkspacePanel } from './MarketingWorkspacePanel';
+import { SaleEditModal } from './SaleEditModal';
 
 interface UnitWorkspaceProps {
   unit: Unit;
   councils: Council[];
   units: Unit[];
+  directory?: DirectoryUser[];
   currentUser: PortalUser;
   readOnly?: boolean;
   onDataChanged?: () => void;
@@ -96,6 +97,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   unit,
   councils,
   units,
+  directory = [],
   currentUser,
   readOnly = false,
   onDataChanged,
@@ -134,6 +136,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [saleViewFilter, setSaleViewFilter] = useState<'active' | 'pending' | 'archived'>('active');
   const [saleToDelete, setSaleToDelete] = useState<SaleRecord | null>(null);
+  const [saleToEdit, setSaleToEdit] = useState<SaleRecord | null>(null);
   const [deleteSaleKind, setDeleteSaleKind] = useState<SaleArchiveKind>('delete');
   const [deleteSaleReason, setDeleteSaleReason] = useState('');
   const [downloadingSaleKey, setDownloadingSaleKey] = useState<string | null>(null);
@@ -190,15 +193,6 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
   // Marketing state
   const [goals, setGoals] = useState<MarketingGoal[]>([]);
   const [strategies, setStrategies] = useState<MarketingStrategy[]>([]);
-  const [goalTitle, setGoalTitle] = useState('');
-  const [goalDesc, setGoalDesc] = useState('');
-  const [goalDate, setGoalDate] = useState(todayStr);
-  const [goalStatus, setGoalStatus] = useState('Devam ediyor');
-  const [goalRate, setGoalRate] = useState(0);
-  const [stratTitle, setStratTitle] = useState('');
-  const [stratDesc, setStratDesc] = useState('');
-  const [stratDate, setStratDate] = useState(todayStr);
-  const [stratAttachments, setStratAttachments] = useState<FileAttachment[]>([]);
 
   // Budget state
   const [financeEntries, setFinanceEntries] = useState<FinancialEntry[]>([]);
@@ -611,47 +605,6 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
     }
   };
 
-  const handleCreateGoal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setNotice(null);
-    try {
-      await createMarketingGoal(currentUser, unit, {
-        title: goalTitle,
-        description: goalDesc,
-        target_date: goalDate,
-        status: goalStatus,
-        completion_rate: goalRate,
-      });
-      setGoalTitle('');
-      setGoalDesc('');
-      setGoalRate(0);
-      await loadAll();
-      showSuccess('Kampanya hedefi kaydedildi.');
-    } catch (err) {
-      showError(err);
-    }
-  };
-
-  const handleCreateStrategy = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setNotice(null);
-    try {
-      await createMarketingStrategy(currentUser, unit, {
-        title: stratTitle,
-        description: stratDesc,
-        campaign_date: stratDate,
-        attachment_ids: stratAttachments.map((a) => a.id),
-      });
-      setStratTitle('');
-      setStratDesc('');
-      setStratAttachments([]);
-      await loadAll();
-      showSuccess('Reklam ve kampanya stratejisi kaydedildi.');
-    } catch (err) {
-      showError(err);
-    }
-  };
-
   const handleAddFinance = async (type: 'gelir' | 'gider', e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
@@ -802,7 +755,7 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
       list.push({ id: 'exec_reports', label: 'Denetim Raporları & Tutanak Hazırlama' });
     }
     if (panelType === 'marketing') {
-      list.push({ id: 'mkt_goals', label: 'Bu Ayın Hedefleri & Stratejiler' });
+      list.push({ id: 'mkt_goals', label: 'Aylık Hedefler & Stratejiler' });
       if (canEdit) list.push({ id: 'directives', label: 'Talimat Gönder' });
     }
     if (panelType === 'budget') {
@@ -1560,6 +1513,15 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                           <button
                             type="button"
                             disabled={downloadingSaleKey !== null}
+                            onClick={() => setSaleToEdit(s)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-[#C4C9D4]/45 bg-[#0B090E] hover:border-white hover:bg-[#17131E] text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Düzenle</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={downloadingSaleKey !== null}
                             onClick={() => openSaleActionModal(s, 'refund')}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-amber-500/50 bg-amber-950/50 hover:bg-amber-900/70 text-amber-100 cursor-pointer whitespace-nowrap disabled:opacity-60"
                           >
@@ -1695,6 +1657,19 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
                 </div>
                 );
               })
+            )}
+
+            {saleToEdit && (
+              <SaleEditModal
+                sale={saleToEdit}
+                currentUser={currentUser}
+                onClose={() => setSaleToEdit(null)}
+                onSaved={async (updatedName) => {
+                  setSaleToEdit(null);
+                  await loadAll();
+                  showSuccess(`"${updatedName}" satış kaydı başarıyla güncellendi.`);
+                }}
+              />
             )}
 
             {/* Soft-delete / Refund / Mistaken Sale Confirmation Modal */}
@@ -2331,177 +2306,20 @@ export const UnitWorkspace: React.FC<UnitWorkspaceProps> = ({
 
       {/* TAB: MARKETING GOALS & STRATEGIES */}
       {activeTab === 'mkt_goals' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <div className="space-y-4">
-            {canEdit && (
-              <form
-                onSubmit={handleCreateGoal}
-                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
-              >
-                <h3 className="font-serif text-xl font-semibold text-white">
-                  Bu Ayın Hedefleri
-                </h3>
-                <input
-                  type="text"
-                  required
-                  placeholder="Hedef başlığı"
-                  value={goalTitle}
-                  onChange={(e) => setGoalTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Hedef açıklaması"
-                  value={goalDesc}
-                  onChange={(e) => setGoalDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                />
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="date"
-                    value={goalDate}
-                    onChange={(e) => setGoalDate(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                  />
-                  <select
-                    value={goalStatus}
-                    onChange={(e) => setGoalStatus(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                  >
-                    <option value="Planlandı">Planlandı</option>
-                    <option value="Devam ediyor">Devam ediyor</option>
-                    <option value="Tamamlandı">Tamamlandı</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={goalRate}
-                    onChange={(e) => setGoalRate(Number(e.target.value))}
-                    placeholder="%"
-                    className="px-3 py-2 text-xs rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF] font-mono tabular-nums"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
-                >
-                  Hedef Ekle
-                </button>
-              </form>
-            )}
-
-            <div className="space-y-3">
-              {goals.map((g) => (
-                <div
-                  key={g.id}
-                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-2"
-                >
-                  <div className="flex items-center justify-between text-xs text-[#B8BDC7]">
-                    <span className="font-mono">{g.target_date}</span>
-                    <span className="text-white font-mono tabular-nums">
-                      {g.status} · %{g.completion_rate}
-                    </span>
-                  </div>
-                  <div className="font-serif text-lg font-semibold text-white">{g.title}</div>
-                  {g.description && <p className="text-xs text-[#D1D5DB]">{g.description}</p>}
-                  <div className="h-1.5 rounded-full bg-[#17131E] overflow-hidden">
-                    <div
-                      className="h-full bg-[#EAECEF]"
-                      style={{ width: `${g.completion_rate}%` }}
-                    />
-                  </div>
-                  {canEdit && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await updateMarketingGoal(currentUser, g.id, {
-                              status: 'Tamamlandı',
-                              completion_rate: 100,
-                            });
-                            await loadAll();
-                            onDataChanged?.();
-                          } catch (err) {
-                            showError(err);
-                          }
-                        }}
-                        className="text-[11px] text-[#E5E7EB] hover:text-white hover:underline cursor-pointer"
-                      >
-                        %100 Tamamlandı İşaretle
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            {canEdit && (
-              <form
-                onSubmit={handleCreateStrategy}
-                className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-5 space-y-3"
-              >
-                <h3 className="font-serif text-xl font-semibold text-white">
-                  Reklam ve Kampanya Stratejileri
-                </h3>
-                <input
-                  type="text"
-                  required
-                  placeholder="Strateji başlığı"
-                  value={stratTitle}
-                  onChange={(e) => setStratTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                />
-                <input
-                  type="date"
-                  value={stratDate}
-                  onChange={(e) => setStratDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white"
-                />
-                <textarea
-                  rows={3}
-                  placeholder="Strateji açıklaması"
-                  value={stratDesc}
-                  onChange={(e) => setStratDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#C4C9D4]/30 bg-[#070609] text-white placeholder:text-[#9CA3AF]"
-                />
-                <AttachmentUploader
-                  attachments={stratAttachments}
-                  onChange={setStratAttachments}
-                  currentUser={currentUser}
-                  category="strateji"
-                  unitId={unit.id}
-                  councilId={unit.council_id}
-                />
-                <button
-                  type="submit"
-                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#EAECEF] hover:bg-white text-[#09080C] border border-white cursor-pointer"
-                >
-                  Strateji Kaydet
-                </button>
-              </form>
-            )}
-
-            <div className="space-y-3">
-              {strategies.map((s) => (
-                <div
-                  key={s.id}
-                  className="border border-[#C4C9D4]/25 bg-[#0E0C12] rounded-xl p-4 space-y-2"
-                >
-                  <div className="text-xs text-[#B8BDC7] font-mono">
-                    {s.campaign_date} · {s.author_name}
-                  </div>
-                  <div className="font-serif text-lg font-semibold text-white">{s.title}</div>
-                  <p className="text-xs text-[#E5E7EB] whitespace-pre-wrap">{s.description}</p>
-                  <AttachmentList attachments={s.attachments} />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <MarketingWorkspacePanel
+          unit={unit}
+          councils={councils}
+          units={units}
+          directory={directory}
+          currentUser={currentUser}
+          canEdit={canEdit}
+          goals={goals}
+          strategies={strategies}
+          onReload={loadAll}
+          onDataChanged={onDataChanged}
+          onShowSuccess={showSuccess}
+          onShowError={showError}
+        />
       )}
 
       {/* TAB: BUDGET & FINANCIAL LEDGER */}

@@ -18,6 +18,7 @@ import {
   LayoutDashboard,
   LogOut,
   Mail,
+  MapPin,
   Menu,
   Send,
   Shield,
@@ -33,6 +34,7 @@ import { HighCouncilCenter } from './components/HighCouncilCenter';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagementRosterView } from './components/ManagementRosterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OrganizationsView } from './components/OrganizationsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SystemMovementsView } from './components/SystemMovementsView';
 import { TaskPoolView } from './components/TaskPoolView';
@@ -79,6 +81,7 @@ type NavView =
   | { type: 'system_movements' }
   | { type: 'management_roster' }
   | { type: 'exam_results' }
+  | { type: 'organizations' }
   | { type: 'admin' };
 
 function PortalShell() {
@@ -268,6 +271,7 @@ function PortalShell() {
     if (view.type === 'system_movements') return 'Sistem Hareketleri';
     if (view.type === 'management_roster') return 'Yönetim Kadrosu';
     if (view.type === 'exam_results') return 'Sınav Sonuçları';
+    if (view.type === 'organizations') return 'Teşkilatlar';
     if (view.type === 'admin') return 'Yönetici Paneli';
     return 'Portal';
   }, [view, units, councils]);
@@ -464,18 +468,32 @@ function PortalShell() {
             )}
 
             {!isUnitMemberRole && (
-              <button
-                type="button"
-                onClick={() => navigate({ type: 'archive' })}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
-                  view.type === 'archive'
-                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
-                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
-                }`}
-              >
-                <FolderArchive className="w-4 h-4 shrink-0" />
-                <span>Dijital Arşiv</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'archive' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'archive'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                  }`}
+                >
+                  <FolderArchive className="w-4 h-4 shrink-0" />
+                  <span>Dijital Arşiv</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate({ type: 'organizations' })}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                    view.type === 'organizations'
+                      ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                      : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                  }`}
+                >
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>Teşkilatlar</span>
+                </button>
+              </>
             )}
           </div>
 
@@ -831,6 +849,7 @@ function PortalShell() {
                 unit={targetUnit}
                 councils={councils}
                 units={units}
+                directory={directory}
                 currentUser={user}
                 readOnly={isUnitMemberRole}
                 onDataChanged={() => loadStructureAndDashboard(user)}
@@ -906,6 +925,14 @@ function PortalShell() {
               currentUser={user}
               councils={councils}
               units={units}
+            />
+          )}
+
+          {view.type === 'organizations' && !isUnitMemberRole && (
+            <OrganizationsView
+              currentUser={user}
+              directory={directory}
+              onDataChanged={() => loadStructureAndDashboard(user)}
             />
           )}
 

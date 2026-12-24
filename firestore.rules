@@ -689,7 +689,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'council_id', 'unit_id', 'period_month', 'title',
           'description', 'target_date', 'status', 'completion_rate',
-          'author_uid', 'author_name', 'created_at'
+          'sent_targets', 'author_uid', 'author_name', 'created_at'
         ]) &&
         data.id == docId &&
         isValidId(data.council_id) &&
@@ -700,9 +700,111 @@ service cloud.firestore {
         isOptStr(data, 'target_date', 30) &&
         isStr(data.status, 1, 40) &&
         isNum(data.completion_rate, 0, 100) &&
+        (!('sent_targets' in data) || (data.sent_targets is list && data.sent_targets.size() <= 30)) &&
         isStr(data.author_uid, 1, 128) &&
         isOptStr(data, 'author_name', 120) &&
         data.created_at is timestamp;
+    }
+
+    function canManageOrganizations() {
+      return isActiveOrTopExec() && (
+        isFullViewer() ||
+        scopeRank(currentUserData().scope) >= 2
+      );
+    }
+
+    function isValidProvinceOrganization(data, docId) {
+      return data.keys().hasAll([
+          'id', 'province_code', 'province_name', 'status', 'updated_by_uid', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'province_code', 'province_name', 'region', 'status', 'designation',
+          'address_note', 'contact_note', 'notes',
+          'updated_by_uid', 'updated_by_name', 'updated_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.province_code, 2, 4) &&
+        isStr(data.province_name, 1, 80) &&
+        isOptStr(data, 'region', 60) &&
+        data.status in ['aktif', 'kurulum', 'pasif'] &&
+        (!('designation' in data) || data.designation in ['standart', 'bas_il_merkez', 'bas_il_temsilcilik']) &&
+        isOptStr(data, 'address_note', 600) &&
+        isOptStr(data, 'contact_note', 400) &&
+        isOptStr(data, 'notes', 2000) &&
+        isStr(data.updated_by_uid, 1, 128) &&
+        isOptStr(data, 'updated_by_name', 120) &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidProvinceMember(data, docId) {
+      return data.keys().hasAll([
+          'id', 'province_code', 'province_name', 'role_type', 'full_name',
+          'is_archived', 'created_by_uid', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'province_code', 'province_name', 'role_type', 'full_name',
+          'title', 'phone', 'email', 'linked_uid', 'notes',
+          'is_archived', 'archived_by_name', 'archived_at',
+          'created_by_uid', 'created_by_name', 'created_at', 'updated_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.province_code, 2, 4) &&
+        isStr(data.province_name, 1, 80) &&
+        data.role_type in ['bas_il_temsilcilik_baskani', 'il_baskani', 'baskan_yardimcisi', 'sorumlu', 'teskilat_uyesi'] &&
+        isStr(data.full_name, 1, 150) &&
+        isOptStr(data, 'title', 150) &&
+        isOptStr(data, 'phone', 60) &&
+        isOptStr(data, 'email', 180) &&
+        isOptStr(data, 'linked_uid', 128) &&
+        isOptStr(data, 'notes', 1500) &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isStr(data.created_by_uid, 1, 128) &&
+        isOptStr(data, 'created_by_name', 120) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidProvinceEvent(data, docId) {
+      return data.keys().hasAll([
+          'id', 'title', 'event_date', 'province_codes', 'fee_amount',
+          'status', 'is_sent', 'is_archived', 'author_uid', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'topic', 'description', 'event_date', 'event_time',
+          'location_detail', 'province_codes', 'province_names',
+          'origin_province_code', 'origin_province_name',
+          'fee_amount', 'fee_notes', 'status', 'is_sent', 'sent_at', 'sent_by_name',
+          'attachment_ids', 'is_archived', 'archived_by_name', 'archived_at',
+          'author_uid', 'author_name', 'created_at', 'updated_at'
+        ]) &&
+        data.id == docId &&
+        isStr(data.title, 1, 200) &&
+        isOptStr(data, 'topic', 200) &&
+        isOptStr(data, 'description', 4000) &&
+        isStr(data.event_date, 4, 30) &&
+        isOptStr(data, 'event_time', 20) &&
+        isOptStr(data, 'location_detail', 400) &&
+        isStrList(data.province_codes, 81, 4) &&
+        data.province_codes.size() >= 1 &&
+        (!('province_names' in data) || isStrList(data.province_names, 81, 80)) &&
+        isOptStr(data, 'origin_province_code', 4) &&
+        isOptStr(data, 'origin_province_name', 80) &&
+        isNum(data.fee_amount, 0, 100000000) &&
+        isOptStr(data, 'fee_notes', 500) &&
+        data.status in ['Planlandı', 'Yayınlandı', 'Tamamlandı', 'İptal'] &&
+        isFlag(data.is_sent) &&
+        isOptStr(data, 'sent_at', 40) &&
+        isOptStr(data, 'sent_by_name', 120) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        isFlag(data.is_archived) &&
+        isOptStr(data, 'archived_by_name', 120) &&
+        isOptStr(data, 'archived_at', 40) &&
+        isStr(data.author_uid, 1, 128) &&
+        isOptStr(data, 'author_name', 120) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
     }
 
     function isValidMarketingStrategy(data, docId) {
@@ -1406,6 +1508,34 @@ service cloud.firestore {
         isUnsetOrFalse(resource.data, 'is_archived') && (
           // Legacy-safe, flat field-scoped update path for Top Executive (no nested helpers)
           (isTopExecutive() && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'item_name', 'quantity', 'customer_name', 'customer_info',
+              'listed_price', 'amount_received', 'sale_date',
+              'appointment_date', 'appointment_time', 'description',
+              'product_type', 'ship_due_date', 'shipping_status',
+              'is_shipped', 'shipped_at', 'tracking_number',
+              'is_completed', 'completed_at', 'completed_by_name',
+              'attachment_ids'
+            ]) &&
+              request.resource.data.item_name is string &&
+              request.resource.data.item_name.size() >= 1 &&
+              request.resource.data.item_name.size() <= 200 &&
+              request.resource.data.quantity is number &&
+              request.resource.data.quantity >= 1 &&
+              request.resource.data.quantity <= 100000 &&
+              request.resource.data.listed_price is number &&
+              request.resource.data.listed_price >= 0 &&
+              request.resource.data.listed_price <= 100000000 &&
+              request.resource.data.amount_received is number &&
+              request.resource.data.amount_received >= 0 &&
+              request.resource.data.amount_received <= 100000000 &&
+              request.resource.data.sale_date is string &&
+              request.resource.data.sale_date.size() >= 4 &&
+              request.resource.data.sale_date.size() <= 30 &&
+              request.resource.data.product_type in ['fiziki', 'dijital', 'hizmet'] &&
+              (!('is_completed' in request.resource.data.diff(resource.data).affectedKeys()) || (request.resource.data.is_completed is int && (request.resource.data.is_completed == 0 || request.resource.data.is_completed == 1))) &&
+              (!('is_shipped' in request.resource.data.diff(resource.data).affectedKeys()) || (request.resource.data.is_shipped is int && (request.resource.data.is_shipped == 0 || request.resource.data.is_shipped == 1))) &&
+              (!('attachment_ids' in request.resource.data) || (request.resource.data.attachment_ids is list && request.resource.data.attachment_ids.size() <= 20))) ||
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_completed', 'completed_at', 'completed_by_name', 'shipping_status', 'is_shipped', 'shipped_at']) &&
               (!('is_completed' in request.resource.data.diff(resource.data).affectedKeys()) || (request.resource.data.is_completed is int && (request.resource.data.is_completed == 0 || request.resource.data.is_completed == 1)))) ||
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number'])) ||
@@ -1430,6 +1560,15 @@ service cloud.firestore {
             incoming().author_uid == existing().author_uid &&
             incoming().created_at == existing().created_at && (
               (canEditUnit(existing().unit_id) && (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'item_name', 'quantity', 'customer_name', 'customer_info',
+                  'listed_price', 'amount_received', 'sale_date',
+                  'appointment_date', 'appointment_time', 'description',
+                  'product_type', 'ship_due_date', 'shipping_status',
+                  'is_shipped', 'shipped_at', 'tracking_number',
+                  'is_completed', 'completed_at', 'completed_by_name',
+                  'attachment_ids'
+                ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['shipping_status', 'is_shipped', 'shipped_at', 'tracking_number']) ||
                 (incoming().diff(existing()).affectedKeys().hasOnly(['is_archived', 'archived_by_name', 'archived_at', 'archive_reason']) &&
                   incoming().is_archived == 1 &&
@@ -1526,7 +1665,10 @@ service cloud.firestore {
         canEditUnit(existing().unit_id) &&
         incoming().author_uid == existing().author_uid &&
         incoming().created_at == existing().created_at &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completion_rate', 'description']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'period_month', 'title', 'description', 'target_date',
+          'status', 'completion_rate', 'sent_targets'
+        ]);
       allow delete: if false;
     }
 
@@ -1848,6 +1990,72 @@ service cloud.firestore {
         incoming().user_uid == request.auth.uid &&
         isCreatedNow(incoming());
       allow update, delete: if false;
+    }
+
+    // Provincial Organizations (Teşkilatlar) — 81 provinces
+    match /province_organizations/{docId} {
+      allow get: if isValidId(docId) && canManageOrganizations();
+      allow list: if canManageOrganizations();
+      allow create: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceOrganization(incoming(), docId) &&
+        incoming().updated_by_uid == request.auth.uid &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceOrganization(incoming(), docId) &&
+        incoming().province_code == existing().province_code &&
+        incoming().updated_by_uid == request.auth.uid &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'designation', 'address_note', 'contact_note', 'notes',
+          'updated_by_uid', 'updated_by_name', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /province_members/{docId} {
+      allow get: if isValidId(docId) && canManageOrganizations();
+      allow list: if canManageOrganizations();
+      allow create: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceMember(incoming(), docId) &&
+        incoming().created_by_uid == request.auth.uid &&
+        incoming().is_archived == 0 &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceMember(incoming(), docId) &&
+        incoming().created_by_uid == existing().created_by_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'role_type', 'full_name', 'title', 'phone', 'email', 'linked_uid', 'notes',
+          'is_archived', 'archived_by_name', 'archived_at', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /province_events/{docId} {
+      allow get: if isValidId(docId) && canManageOrganizations();
+      allow list: if canManageOrganizations();
+      allow create: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceEvent(incoming(), docId) &&
+        incoming().author_uid == request.auth.uid &&
+        incoming().is_archived == 0 &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(docId) && canManageOrganizations() &&
+        isValidProvinceEvent(incoming(), docId) &&
+        incoming().author_uid == existing().author_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'topic', 'description', 'event_date', 'event_time',
+          'location_detail', 'province_codes', 'province_names',
+          'origin_province_code', 'origin_province_name',
+          'fee_amount', 'fee_notes', 'status', 'is_sent', 'sent_at', 'sent_by_name',
+          'attachment_ids', 'is_archived', 'archived_by_name', 'archived_at',
+          'updated_at'
+        ]);
+      allow delete: if false;
     }
   }
 }

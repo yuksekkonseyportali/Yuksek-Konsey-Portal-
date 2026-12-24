@@ -257,6 +257,17 @@ export interface AuditReport {
   created_at: string;
 }
 
+export interface MarketingGoalDispatch {
+  id: string;
+  target_type: 'person' | 'unit' | 'council';
+  target_id: string;
+  target_name: string;
+  note: string;
+  sent_by_uid: string;
+  sent_by_name: string;
+  sent_at: string;
+}
+
 export interface MarketingGoal {
   id: string;
   council_id: string;
@@ -269,6 +280,7 @@ export interface MarketingGoal {
   target_date: string;
   status: string;
   completion_rate: number;
+  sent_targets?: MarketingGoalDispatch[];
   author_uid: string;
   author_name: string;
   created_at: string;
@@ -625,6 +637,82 @@ export interface TaskPoolItem {
   created_by_uid: string;
   created_by_name: string;
   created_by_title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProvinceOrgStatus = 'aktif' | 'kurulum' | 'pasif';
+export type ProvinceOrgDesignation = 'standart' | 'bas_il_merkez' | 'bas_il_temsilcilik';
+
+export interface ProvinceOrganization {
+  id: string; // 'il_01'..'il_81'
+  province_code: string;
+  province_name: string;
+  region: string;
+  status: ProvinceOrgStatus;
+  designation?: ProvinceOrgDesignation;
+  address_note: string;
+  contact_note: string;
+  notes: string;
+  updated_by_uid: string;
+  updated_by_name: string;
+  updated_at: string;
+}
+
+export type ProvinceMemberRole =
+  | 'bas_il_temsilcilik_baskani'
+  | 'il_baskani'
+  | 'baskan_yardimcisi'
+  | 'sorumlu'
+  | 'teskilat_uyesi';
+
+export interface ProvinceMember {
+  id: string;
+  province_code: string;
+  province_name: string;
+  role_type: ProvinceMemberRole;
+  full_name: string;
+  title: string;
+  phone: string;
+  email: string;
+  linked_uid: string;
+  notes: string;
+  is_archived: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  created_by_uid: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProvinceEventStatus = 'Planlandı' | 'Yayınlandı' | 'Tamamlandı' | 'İptal';
+
+export interface ProvinceEvent {
+  id: string;
+  title: string;
+  topic: string;
+  description: string;
+  event_date: string;
+  event_time: string;
+  location_detail: string;
+  province_codes: string[];
+  province_names: string[];
+  origin_province_code: string;
+  origin_province_name: string;
+  fee_amount: number;
+  fee_notes: string;
+  status: ProvinceEventStatus;
+  is_sent: number;
+  sent_at: string;
+  sent_by_name: string;
+  attachment_ids?: string[];
+  attachments: FileAttachment[];
+  is_archived: number;
+  archived_by_name?: string;
+  archived_at?: string;
+  author_uid: string;
+  author_name: string;
   created_at: string;
   updated_at: string;
 }

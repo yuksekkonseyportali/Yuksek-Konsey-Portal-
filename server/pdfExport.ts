@@ -1,5 +1,6 @@
 import { ZipArchive } from 'archiver';
 import fs from 'fs';
+import { PDFDocument as PdfLibDocument } from 'pdf-lib';
 import PDFDocument from 'pdfkit';
 
 const TURKISH_MONTHS: Record<string, string> = {
@@ -373,7 +374,9 @@ export interface SaleExportPayload {
   attachments?: Array<{
     id?: string;
     original_name?: string;
+    mime_type?: string;
     size_bytes?: number;
+    data_base64?: string;
   }>;
   is_archived?: number;
   archived_by_name?: string;
@@ -418,9 +421,29 @@ export function buildSaleFileName(sale: SaleExportPayload, prefix?: string): str
   return `${parts.join('_')}.pdf`;
 }
 
-export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 44, size: 'A4' });
+function isPdfExportAttachment(att: { mime_type?: string; original_name?: string }): boolean {
+  const mime = String(att.mime_type || '').toLowerCase();
+  const name = String(att.original_name || '').toLowerCase();
+  return mime === 'application/pdf' || name.endsWith('.pdf');
+}
+
+function isImageExportAttachment(att: { mime_type?: string; original_name?: string }): boolean {
+  const mime = String(att.mime_type || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  const name = String(att.original_name || '').toLowerCase();
+  return /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(name);
+}
+
+export async function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffer> {
+  const attList = Array.isArray(sale.attachments) ? sale.attachments : [];
+  const imageAttachments = attList.filter(isImageExportAttachment);
+  const pdfAttachments = attList.filter((a) => isPdfExportAttachment(a) && Boolean(a.data_base64));
+
+  const basePdfBuffer = await new Promise<Buffer>((resolve, reject) => {
+    const doc = new PDFDocument({
+      margins: { top: 38, bottom: 26, left: 44, right: 44 },
+      size: 'A4',
+    });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -471,26 +494,26 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
         { width: pageWidth - 36 }
       );
 
-    doc.y = headerTop + 90;
+    doc.y = headerTop + 84;
 
     const ensureSpace = (neededHeight: number) => {
       if (doc.y + neededHeight > pageBottom) {
         doc.addPage();
-        doc.y = 44;
+        doc.y = 38;
       }
     };
 
     const drawSectionHeading = (title: string) => {
-      ensureSpace(34);
-      doc.moveDown(0.35);
+      ensureSpace(30);
+      doc.moveDown(0.2);
       const y = doc.y;
-      doc.rect(pageLeft, y, 4, 15).fill('#680571');
+      doc.rect(pageLeft, y, 4, 14).fill('#680571');
       doc
         .font(useBold)
-        .fontSize(10.5)
+        .fontSize(10.2)
         .fillColor('#46034D')
         .text(title, pageLeft + 11, y + 1, { width: pageWidth - 11 });
-      doc.y = y + 21;
+      doc.y = y + 19;
     };
 
     const drawFieldBox = (
@@ -551,7 +574,7 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
       const usableW = pageWidth - totalGap;
 
       // Measure required height first
-      let rowH = 42;
+      let rowH = 36;
       for (const f of fields) {
         const w = (usableW * (f.weight ?? 1)) / totalWeight;
         const innerW = w - 22;
@@ -560,10 +583,10 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
         const lh = doc.heightOfString(f.label.toUpperCase(), { width: innerW });
         doc.font(f.highlight ? useBold : useRegular).fontSize(f.valueSize ?? 10);
         const vh = doc.heightOfString(valText, { width: innerW, lineGap: 2 });
-        rowH = Math.max(rowH, 8 + lh + 4 + vh + 8);
+        rowH = Math.max(rowH, 7 + lh + 3 + vh + 7);
       }
 
-      ensureSpace(rowH + 8);
+      ensureSpace(rowH + 6);
       const rowY = doc.y;
       let cursorX = pageLeft;
 
@@ -577,7 +600,7 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
         cursorX += w + gap;
       }
 
-      doc.y = rowY + rowH + 8;
+      doc.y = rowY + rowH + 6;
     };
 
     // Deleted / refunded / mistaken notice banner if soft-deleted
@@ -741,26 +764,44 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
       { label: 'Sisteme Kayıt Zamanı', value: createdStr },
     ]);
 
-    const attList = Array.isArray(sale.attachments) ? sale.attachments : [];
+    const nonVisualAttachments = attList.filter(
+      (a) => !isImageExportAttachment(a) && !isPdfExportAttachment(a)
+    );
     const attText =
       attList.length > 0
         ? attList
             .map((a, idx) => {
+              const kindLabel = isImageExportAttachment(a)
+                ? 'Fotoğraf — aşağıda görsel olarak eklendi'
+                : isPdfExportAttachment(a)
+                  ? a.data_base64
+                    ? 'PDF Belge — sonraki sayfalarda sayfa sayfa eklendi'
+                    : 'PDF Belge'
+                  : 'Dosya';
               const sizeKb = a.size_bytes
-                ? ` (${Math.max(1, Math.round(Number(a.size_bytes) / 1024))} KB)`
+                ? ` · ${Math.max(1, Math.round(Number(a.size_bytes) / 1024))} KB`
                 : '';
-              return `${idx + 1}. ${a.original_name || 'Ek Dosya'}${sizeKb}`;
+              return `${idx + 1}. ${a.original_name || 'Ek Dosya'} (${kindLabel}${sizeKb})`;
             })
             .join('\n')
-        : 'Bu satış kaydına eklenmiş dosya bulunmamaktadır.';
+        : 'Bu satış kaydına eklenmiş fotoğraf veya belge bulunmamaktadır.';
 
-    drawFieldRow([{ label: `Ekli Dosyalar (${attList.length})`, value: attText }]);
+    drawFieldRow([{ label: `Ekli Fotoğraf ve Belgeler (${attList.length})`, value: attText }]);
+
+    if (nonVisualAttachments.length > 0 && (imageAttachments.length > 0 || pdfAttachments.length > 0)) {
+      drawFieldRow([
+        {
+          label: 'Not',
+          value: 'Görsel (fotoğraf) ekleri ve PDF belgeleri aşağıda sırasıyla sayfa sayfa yer almaktadır.',
+        },
+      ]);
+    }
 
     if (sale.inventory_id) {
       drawFieldRow([{ label: 'Bağlı Stok Ürün Kodu', value: String(sale.inventory_id) }]);
     }
 
-    // Footer
+    // Footer on summary section
     ensureSpace(34);
     doc.moveDown(0.6);
     doc
@@ -781,8 +822,101 @@ export function buildSingleSalePdfBuffer(sale: SaleExportPayload): Promise<Buffe
         { width: pageWidth, align: 'center' }
       );
 
+    // Embedded Photo Pages (actual photos, not just names)
+    for (let i = 0; i < imageAttachments.length; i++) {
+      const imgAtt = imageAttachments[i];
+      if (!imgAtt.data_base64) continue;
+      doc.addPage();
+      doc.y = 44;
+
+      // Subtle purple header bar for the photo page
+      doc.roundedRect(pageLeft, 44, pageWidth, 34, 6).fill('#46034D');
+      doc
+        .font(useBold)
+        .fontSize(10.5)
+        .fillColor('#FFFFFF')
+        .text(
+          `Ek Fotoğraf ${i + 1} / ${imageAttachments.length}: ${imgAtt.original_name || 'Fotoğraf'}`,
+          pageLeft + 14,
+          55,
+          { width: pageWidth - 28, lineBreak: false, ellipsis: true }
+        );
+
+      const frameTop = 88;
+      const frameHeight = doc.page.height - frameTop - 72;
+      doc
+        .roundedRect(pageLeft, frameTop, pageWidth, frameHeight, 6)
+        .fillAndStroke('#FAFAFC', '#D5D8E0');
+
+      try {
+        const rawBuf = Buffer.from(imgAtt.data_base64, 'base64');
+        doc.image(rawBuf, pageLeft + 14, frameTop + 14, {
+          fit: [pageWidth - 28, frameHeight - 28],
+          align: 'center',
+          valign: 'center',
+        });
+      } catch {
+        doc
+          .font(useRegular)
+          .fontSize(10)
+          .fillColor('#6B7280')
+          .text(
+            `Bu görsel dosyası PDF içine doğrudan yerleştirilemedi: ${imgAtt.original_name || 'Fotoğraf'}`,
+            pageLeft + 24,
+            frameTop + frameHeight / 2 - 12,
+            { width: pageWidth - 48, align: 'center' }
+          );
+      }
+
+      doc
+        .font(useRegular)
+        .fontSize(7.8)
+        .fillColor('#6B7280')
+        .text(
+          `Satış Kayıt No: ${sale.id || '-'}   |   Müşteri: ${sale.customer_name || '-'}   |   ${imgAtt.original_name || 'Fotoğraf'}`,
+          pageLeft,
+          doc.page.height - 54,
+          { width: pageWidth, align: 'center', lineBreak: false, ellipsis: true }
+        );
+    }
+
     doc.end();
   });
+
+  // Merge attached PDF documents page-by-page using pdf-lib
+  if (pdfAttachments.length === 0) {
+    return basePdfBuffer;
+  }
+
+  try {
+    const mergedDoc = await PdfLibDocument.load(basePdfBuffer);
+    let appendedAny = false;
+
+    for (const pdfAtt of pdfAttachments) {
+      if (!pdfAtt.data_base64) continue;
+      try {
+        const attBuf = Buffer.from(pdfAtt.data_base64, 'base64');
+        const srcDoc = await PdfLibDocument.load(attBuf, { ignoreEncryption: true });
+        const pageIndices = srcDoc.getPageIndices();
+        if (pageIndices.length > 0) {
+          const copiedPages = await mergedDoc.copyPages(srcDoc, pageIndices);
+          for (const page of copiedPages) {
+            mergedDoc.addPage(page);
+          }
+          appendedAny = true;
+        }
+      } catch (err) {
+        console.warn('Could not merge PDF attachment into sale PDF:', pdfAtt.original_name, err);
+      }
+    }
+
+    if (!appendedAny) return basePdfBuffer;
+    const mergedBytes = await mergedDoc.save();
+    return Buffer.from(mergedBytes);
+  } catch (err) {
+    console.warn('PDF merge failed, returning base sale PDF:', err);
+    return basePdfBuffer;
+  }
 }
 
 export async function streamSalesZipArchive(

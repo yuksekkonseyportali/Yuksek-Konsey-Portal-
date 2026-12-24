@@ -38,9 +38,17 @@ import type {
   InventoryHistoryEntry,
   InventoryItem,
   MarketingGoal,
+  MarketingGoalDispatch,
   MarketingStrategy,
   PortalNotification,
   PortalUser,
+  ProvinceEvent,
+  ProvinceEventStatus,
+  ProvinceMember,
+  ProvinceMemberRole,
+  ProvinceOrganization,
+  ProvinceOrgDesignation,
+  ProvinceOrgStatus,
   RoleDefinition,
   RoleScope,
   RosterCategory,
@@ -58,6 +66,7 @@ import type {
   UserInvite,
 } from '../types/portal';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import { formatPeriodMonthTR, getProvinceName, PROVINCE_BY_CODE } from './turkeyProvinces';
 
 export const BOOTSTRAPPED_OWNER_EMAIL = 'z.pantheas@gmail.com';
 const CHUNK_CHAR_SIZE = 350_000;
@@ -1807,6 +1816,100 @@ export async function updateSaleShipping(
   }
 }
 
+export async function updateSale(
+  user: PortalUser,
+  sale: Partial<SaleRecord> & { id: string; council_id: string; unit_id: string },
+  data: {
+    item_name: string;
+    quantity: number;
+    customer_name: string;
+    customer_info: string;
+    listed_price: number;
+    amount_received: number;
+    sale_date: string;
+    appointment_date: string;
+    appointment_time?: string;
+    description: string;
+    product_type: 'fiziki' | 'dijital' | 'hizmet';
+    ship_due_date: string;
+    shipping_status: ShippingStatus;
+    is_shipped: boolean;
+    shipped_at: string;
+    tracking_number: string;
+    is_completed?: boolean;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const safeItemName = String(data.item_name || '').trim().slice(0, 200);
+  if (!safeItemName) {
+    throw new Error('Ürün veya hizmet adı boş olamaz.');
+  }
+
+  const rawQty = Number(data.quantity);
+  const qty = Math.min(100000, Math.max(1, Math.round(Number.isFinite(rawQty) ? rawQty : 1)));
+  const rawListed = Number(data.listed_price);
+  const listedPrice = Math.min(100000000, Math.max(0, Number.isFinite(rawListed) ? rawListed : 0));
+  const rawAmount = Number(data.amount_received);
+  const amountReceived = Math.min(100000000, Math.max(0, Number.isFinite(rawAmount) ? rawAmount : 0));
+  const rawSaleDate = String(data.sale_date || '').trim();
+  const safeSaleDate = (rawSaleDate.length >= 4 ? rawSaleDate : sale.sale_date || new Date().toISOString().slice(0, 10)).slice(0, 30);
+  const safeProductType: 'fiziki' | 'dijital' | 'hizmet' =
+    data.product_type === 'fiziki' || data.product_type === 'dijital' || data.product_type === 'hizmet'
+      ? data.product_type
+      : 'hizmet';
+  const safeAttachmentIds = (Array.isArray(data.attachment_ids) ? data.attachment_ids : [])
+    .map((x) => String(x || '').trim())
+    .filter((x) => x.length >= 1 && x.length <= 128)
+    .slice(0, 20);
+  const actorName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120) || 'Yetkili';
+  const wasCompleted = Number(sale.is_completed || 0) === 1;
+  const nowCompleted = Boolean(data.is_completed);
+  const nowIso = new Date().toISOString();
+
+  const patch = {
+    item_name: safeItemName,
+    quantity: qty,
+    customer_name: String(data.customer_name || '').trim().slice(0, 150),
+    customer_info: String(data.customer_info || '').trim().slice(0, 500),
+    listed_price: listedPrice,
+    amount_received: amountReceived,
+    sale_date: safeSaleDate,
+    appointment_date: String(data.appointment_date || '').trim().slice(0, 30),
+    appointment_time: String(data.appointment_time || '').trim().slice(0, 30),
+    description: String(data.description || '').trim().slice(0, 2000),
+    product_type: safeProductType,
+    ship_due_date: String(data.ship_due_date || '').trim().slice(0, 30),
+    shipping_status: (String(data.shipping_status || 'Yeni sipariş').trim() || 'Yeni sipariş').slice(0, 50),
+    is_shipped: data.is_shipped ? 1 : 0,
+    shipped_at: String(data.shipped_at || '').trim().slice(0, 40),
+    tracking_number: String(data.tracking_number || '').trim().slice(0, 120),
+    is_completed: nowCompleted ? 1 : 0,
+    completed_at: nowCompleted
+      ? (wasCompleted && sale.completed_at ? String(sale.completed_at).slice(0, 40) : nowIso)
+      : '',
+    completed_by_name: nowCompleted
+      ? (wasCompleted && sale.completed_by_name ? String(sale.completed_by_name).slice(0, 120) : actorName)
+      : '',
+    attachment_ids: safeAttachmentIds,
+  };
+
+  try {
+    await updateDoc(doc(db, 'sales', sale.id), patch);
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Satış Düzenlendi',
+      description: `${actorName}, "${sale.unit_name || '-'}" birimine ait "${safeItemName}" (${qty} adet · ${formatCurrency(amountReceived)} | Müşteri: ${patch.customer_name || '-'}) satış kaydını düzenledi.`,
+      councilName: sale.council_name || '',
+      unitName: sale.unit_name || '',
+      relatedEntityType: 'sale',
+      relatedEntityId: sale.id,
+      attachmentIds: safeAttachmentIds,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `sales/${sale.id}`);
+  }
+}
+
 export function getSaleOverdueStatus(
   sale: Partial<SaleRecord>,
   now: Date = new Date()
@@ -2486,33 +2589,48 @@ export async function listMarketingData(
 export async function createMarketingGoal(
   user: PortalUser,
   unit: Unit,
-  data: { title: string; description: string; target_date: string; status: string; completion_rate: number }
-): Promise<void> {
+  data: {
+    period_month?: string;
+    title: string;
+    description: string;
+    target_date: string;
+    status: string;
+    completion_rate: number;
+  }
+): Promise<string> {
   const id = generateDocId('goal');
+  const safePeriod =
+    String(data.period_month || '').trim().slice(0, 7) ||
+    String(data.target_date || '').trim().slice(0, 7) ||
+    new Date().toISOString().slice(0, 7);
+  const safeTitle = data.title.trim().slice(0, 200);
+  if (!safeTitle) throw new Error('Hedef başlığı boş bırakılamaz.');
   try {
     await setDoc(doc(db, 'marketing_goals', id), {
       id,
       council_id: unit.council_id,
       unit_id: unit.id,
-      period_month: data.target_date.slice(0, 7) || new Date().toISOString().slice(0, 7),
-      title: data.title.trim(),
-      description: data.description.trim(),
-      target_date: data.target_date,
-      status: data.status,
-      completion_rate: Math.min(100, Math.max(0, Number(data.completion_rate || 0))),
+      period_month: safePeriod,
+      title: safeTitle,
+      description: data.description.trim().slice(0, 2000),
+      target_date: String(data.target_date || `${safePeriod}-28`).slice(0, 30),
+      status: String(data.status || 'Planlandı').slice(0, 40),
+      completion_rate: Math.min(100, Math.max(0, Math.round(Number(data.completion_rate || 0)))),
+      sent_targets: [],
       author_uid: user.uid,
-      author_name: user.full_name,
+      author_name: (user.full_name || user.username || 'Yetkili').slice(0, 120),
       created_at: serverTimestamp(),
     });
     await recordHighCouncilLog({
       actor: user,
       actionType: 'Kampanya Hedefi Eklendi',
-      description: `${data.title} (${data.status})`,
+      description: `${formatPeriodMonthTR(safePeriod)} — ${safeTitle} (${data.status})`,
       councilName: unit.council_name || '',
       unitName: unit.name,
       relatedEntityType: 'marketing_goal',
       relatedEntityId: id,
     });
+    return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `marketing_goals/${id}`);
   }
@@ -2521,24 +2639,208 @@ export async function createMarketingGoal(
 export async function updateMarketingGoal(
   user: PortalUser,
   goalId: string,
-  patch: { status: string; completion_rate: number; description?: string }
+  patch: {
+    period_month?: string;
+    title?: string;
+    description?: string;
+    target_date?: string;
+    status: string;
+    completion_rate: number;
+  }
 ): Promise<void> {
   try {
     const payload: Record<string, unknown> = {
-      status: patch.status,
-      completion_rate: Math.min(100, Math.max(0, Number(patch.completion_rate))),
+      status: String(patch.status || 'Planlandı').slice(0, 40),
+      completion_rate: Math.min(100, Math.max(0, Math.round(Number(patch.completion_rate || 0)))),
     };
-    if (patch.description !== undefined) payload.description = patch.description;
+    if (patch.period_month !== undefined) {
+      payload.period_month = String(patch.period_month).trim().slice(0, 7);
+    }
+    if (patch.title !== undefined) {
+      const cleanTitle = patch.title.trim().slice(0, 200);
+      if (!cleanTitle) throw new Error('Hedef başlığı boş olamaz.');
+      payload.title = cleanTitle;
+    }
+    if (patch.description !== undefined) {
+      payload.description = patch.description.trim().slice(0, 2000);
+    }
+    if (patch.target_date !== undefined) {
+      payload.target_date = String(patch.target_date).trim().slice(0, 30);
+    }
     await updateDoc(doc(db, 'marketing_goals', goalId), payload);
     await recordHighCouncilLog({
       actor: user,
       actionType: 'Hedef Güncellendi',
-      description: `Hedef #${goalId} -> ${patch.status} (%${patch.completion_rate})`,
+      description: `${patch.title ? `${patch.title} · ` : ''}Hedef #${goalId} -> ${patch.status} (%${payload.completion_rate})`,
       relatedEntityType: 'marketing_goal',
       relatedEntityId: goalId,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `marketing_goals/${goalId}`);
+  }
+}
+
+export async function sendMarketingGoal(
+  user: PortalUser,
+  goal: MarketingGoal,
+  councils: Council[],
+  units: Unit[],
+  directoryUsers: DirectoryUser[],
+  options: {
+    target_type: 'person' | 'unit' | 'council';
+    target_ids: string[];
+    note?: string;
+  }
+): Promise<number> {
+  if (!options.target_ids.length) {
+    throw new Error('Lütfen en az bir kişi, birim veya kurul seçin.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanNote = String(options.note || '').trim().slice(0, 1000);
+  const monthLabel = formatPeriodMonthTR(goal.period_month);
+  const senderName = (user.full_name || user.username || 'Yetkili').trim().slice(0, 120);
+  const senderTitle = (user.custom_title || user.role_title || 'Yetkili').trim().slice(0, 120);
+  const messageBody = [
+    `Dönem: ${monthLabel}`,
+    `Hedef: ${goal.title}`,
+    goal.target_date ? `Hedef Tarihi: ${goal.target_date}` : '',
+    `Durum: ${goal.status} (%${goal.completion_rate})`,
+    goal.description ? `Açıklama: ${goal.description}` : '',
+    cleanNote ? `Gönderim Notu: ${cleanNote}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const existingHistory = Array.isArray(goal.sent_targets) ? goal.sent_targets : [];
+  const newDispatches: MarketingGoalDispatch[] = [];
+  const notifyUids: string[] = [];
+  const createdLabels: string[] = [];
+
+  try {
+    const activeDir = directoryUsers.length > 0 ? directoryUsers : await getActiveDirectory();
+
+    if (options.target_type === 'person') {
+      for (const targetUid of options.target_ids) {
+        const target = activeDir.find((d) => d.uid === targetUid);
+        const targetName = target?.full_name || target?.username || targetUid;
+        createdLabels.push(targetName);
+        notifyUids.push(targetUid);
+        newDispatches.push({
+          id: generateDocId('gd'),
+          target_type: 'person',
+          target_id: targetUid,
+          target_name: targetName.slice(0, 120),
+          note: cleanNote.slice(0, 240),
+          sent_by_uid: user.uid,
+          sent_by_name: senderName,
+          sent_at: nowIso,
+        });
+      }
+      await sendNotifications(
+        notifyUids,
+        'duyuru',
+        `Kampanya Hedefi: ${goal.title} (${monthLabel})`,
+        messageBody.slice(0, 1800),
+        'notifications'
+      );
+    } else {
+      const batch = writeBatch(db);
+      for (const targetId of options.target_ids) {
+        const dirId = generateDocId('dir');
+        let targetCouncilId = '';
+        let targetCouncilName = '';
+        let targetUnitId = '';
+        let targetUnitName = '';
+        let targetLabel = targetId;
+
+        if (options.target_type === 'council') {
+          const c = councils.find((x) => x.id === targetId);
+          targetCouncilId = targetId;
+          targetCouncilName = c?.name || targetId;
+          targetLabel = targetCouncilName;
+          activeDir
+            .filter(
+              (u) =>
+                u.council_id === targetCouncilId &&
+                (u.scope === 'council_chair' || u.scope === 'unit_head')
+            )
+            .forEach((u) => notifyUids.push(u.uid));
+        } else {
+          const uObj = units.find((x) => x.id === targetId);
+          targetUnitId = targetId;
+          targetUnitName = uObj?.name || targetId;
+          targetCouncilId = uObj?.council_id || '';
+          targetCouncilName = uObj?.council_name || '';
+          targetLabel = targetUnitName;
+          activeDir.filter((u) => u.unit_id === targetUnitId).forEach((u) => notifyUids.push(u.uid));
+        }
+
+        createdLabels.push(targetLabel);
+        newDispatches.push({
+          id: generateDocId('gd'),
+          target_type: options.target_type,
+          target_id: targetId,
+          target_name: targetLabel.slice(0, 120),
+          note: cleanNote.slice(0, 240),
+          sent_by_uid: user.uid,
+          sent_by_name: senderName,
+          sent_at: nowIso,
+        });
+
+        batch.set(doc(db, 'directives', dirId), {
+          id: dirId,
+          sender_uid: user.uid,
+          sender_name: senderName,
+          sender_title: senderTitle,
+          sender_unit_id: user.unit_id || goal.unit_id || '',
+          sender_unit_name: user.unit_name || 'Reklam ve Kampanya Yönetim Birimi',
+          target_type: options.target_type,
+          target_council_id: targetCouncilId,
+          target_council_name: targetCouncilName,
+          target_unit_id: targetUnitId,
+          target_unit_name: targetUnitName,
+          title: `Aylık Hedef (${monthLabel}): ${goal.title}`.slice(0, 200),
+          body_text: messageBody.slice(0, 7500),
+          is_read: 0,
+          read_at: '',
+          read_by_name: '',
+          attachment_ids: [],
+          created_at: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+
+      if (notifyUids.length > 0) {
+        await sendNotifications(
+          notifyUids,
+          'talimat',
+          `Kampanya Hedefi İletildi: ${goal.title} (${monthLabel})`,
+          `${senderName} tarafından "${goal.title}" hedefi iletildi.`,
+          'directives'
+        );
+      }
+    }
+
+    const mergedHistory = [...newDispatches, ...existingHistory].slice(0, 30);
+    await updateDoc(doc(db, 'marketing_goals', goal.id), {
+      sent_targets: mergedHistory,
+    });
+
+    await recordHighCouncilLog({
+      actor: user,
+      actionType: 'Kampanya Hedefi Gönderildi',
+      description: `${monthLabel} · "${goal.title}" -> ${createdLabels.join(', ')}${cleanNote ? ` (Not: ${cleanNote.slice(0, 120)})` : ''}`,
+      councilName: goal.council_name || '',
+      unitName: goal.unit_name || 'Reklam ve Kampanya Yönetim Birimi',
+      relatedEntityType: 'marketing_goal',
+      relatedEntityId: goal.id,
+    });
+
+    return options.target_ids.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `marketing_goals/${goal.id}`);
   }
 }
 
@@ -4642,11 +4944,158 @@ function safeDownloadSlug(raw: string): string {
     .slice(0, 40) || 'kayit';
 }
 
+function isPdfAttachmentMeta(att: { mime_type?: string; original_name?: string }): boolean {
+  const mime = String(att.mime_type || '').toLowerCase();
+  const name = String(att.original_name || '').toLowerCase();
+  return mime === 'application/pdf' || name.endsWith('.pdf');
+}
+
+function isImageAttachmentMeta(att: { mime_type?: string; original_name?: string }): boolean {
+  const mime = String(att.mime_type || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  const name = String(att.original_name || '').toLowerCase();
+  return /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(name);
+}
+
+async function convertImageBase64ToPngBase64(
+  base64: string,
+  mimeType: string
+): Promise<{ base64: string; mime_type: string } | null> {
+  return new Promise((resolve) => {
+    try {
+      const bytes = base64ToUint8Array(base64);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], {
+        type: mimeType || 'image/webp',
+      });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 2200;
+          let w = img.naturalWidth || img.width || 1;
+          let h = img.naturalHeight || img.height || 1;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(url);
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+          URL.revokeObjectURL(url);
+          const comma = dataUrl.indexOf(',');
+          resolve({
+            base64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+            mime_type: 'image/jpeg',
+          });
+        } catch {
+          URL.revokeObjectURL(url);
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      img.src = url;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function hydrateSaleAttachmentsForExport(
+  attachments: FileAttachment[] | undefined,
+  budget: { remainingBytes: number }
+): Promise<
+  Array<{
+    id: string;
+    original_name: string;
+    mime_type: string;
+    size_bytes: number;
+    data_base64?: string;
+  }>
+> {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const results: Array<{
+    id: string;
+    original_name: string;
+    mime_type: string;
+    size_bytes: number;
+    data_base64?: string;
+  }> = [];
+
+  for (const att of attachments) {
+    const baseEntry = {
+      id: att.id,
+      original_name: att.original_name || 'ek_dosya',
+      mime_type: att.mime_type || 'application/octet-stream',
+      size_bytes: Number(att.size_bytes || 0),
+    };
+    const isImg = isImageAttachmentMeta(att);
+    const isPdf = isPdfAttachmentMeta(att);
+    if ((!isImg && !isPdf) || !att.id || budget.remainingBytes <= 0) {
+      results.push(baseEntry);
+      continue;
+    }
+
+    try {
+      const { meta, base64 } = await fetchFileBase64(att.id);
+      let finalMime = meta.mime_type || baseEntry.mime_type;
+      let finalB64 = base64;
+
+      if (isImg) {
+        const lowerMime = finalMime.toLowerCase();
+        const isNativePdfKit =
+          lowerMime === 'image/png' || lowerMime === 'image/jpeg' || lowerMime === 'image/jpg';
+        if (!isNativePdfKit) {
+          const converted = await convertImageBase64ToPngBase64(base64, finalMime);
+          if (converted) {
+            finalB64 = converted.base64;
+            finalMime = converted.mime_type;
+          }
+        }
+      }
+
+      const approxBytes = Math.ceil((finalB64.length * 3) / 4);
+      if (approxBytes <= budget.remainingBytes && approxBytes <= 18 * 1024 * 1024) {
+        budget.remainingBytes -= approxBytes;
+        results.push({
+          ...baseEntry,
+          original_name: meta.original_name || baseEntry.original_name,
+          mime_type: finalMime,
+          size_bytes: Number(meta.size_bytes || baseEntry.size_bytes),
+          data_base64: finalB64,
+        });
+      } else {
+        results.push(baseEntry);
+      }
+    } catch {
+      results.push(baseEntry);
+    }
+  }
+
+  return results;
+}
+
 export async function exportSingleSalePdf(
   actor: PortalUser,
   sale: Partial<SaleRecord>
 ): Promise<void> {
   const idToken = await getFreshIdToken();
+  const budget = { remainingBytes: 30 * 1024 * 1024 };
+  const hydratedAttachments = await hydrateSaleAttachmentsForExport(sale.attachments, budget);
+
   const payload = {
     id: sale.id || '',
     council_id: sale.council_id || '',
@@ -4675,13 +5124,7 @@ export async function exportSingleSalePdf(
     completed_by_name: sale.completed_by_name || '',
     author_uid: sale.author_uid || '',
     author_name: sale.author_name || '',
-    attachments: Array.isArray(sale.attachments)
-      ? sale.attachments.map((a) => ({
-          id: a.id,
-          original_name: a.original_name,
-          size_bytes: a.size_bytes,
-        }))
-      : [],
+    attachments: hydratedAttachments,
     is_archived: Number(sale.is_archived ?? 0),
     archived_by_name: sale.archived_by_name || '',
     archived_at: sale.archived_at || '',
@@ -4735,47 +5178,46 @@ export async function exportSalesZip(
 ): Promise<void> {
   if (!sales.length) throw new Error('İndirilecek satış kaydı bulunmamaktadır.');
   const idToken = await getFreshIdToken();
-  const payloadSales = sales.slice(0, 500).map((sale) => ({
-    id: sale.id || '',
-    council_id: sale.council_id || '',
-    council_name: sale.council_name || '',
-    unit_id: sale.unit_id || '',
-    unit_name: sale.unit_name || '',
-    inventory_id: sale.inventory_id || '',
-    item_name: sale.item_name || '',
-    quantity: Number(sale.quantity ?? 1),
-    customer_name: sale.customer_name || '',
-    customer_info: sale.customer_info || '',
-    listed_price: Number(sale.listed_price ?? sale.amount_received ?? 0),
-    amount_received: Number(sale.amount_received ?? 0),
-    sale_date: sale.sale_date || '',
-    appointment_date: sale.appointment_date || '',
-    appointment_time: sale.appointment_time || '',
-    description: sale.description || '',
-    product_type: sale.product_type || 'hizmet',
-    ship_due_date: sale.ship_due_date || '',
-    shipping_status: sale.shipping_status || '',
-    is_shipped: Number(sale.is_shipped ?? 0),
-    shipped_at: sale.shipped_at || '',
-    tracking_number: sale.tracking_number || '',
-    is_completed: Number(sale.is_completed ?? 0),
-    completed_at: sale.completed_at || '',
-    completed_by_name: sale.completed_by_name || '',
-    author_uid: sale.author_uid || '',
-    author_name: sale.author_name || '',
-    attachments: Array.isArray(sale.attachments)
-      ? sale.attachments.map((a) => ({
-          id: a.id,
-          original_name: a.original_name,
-          size_bytes: a.size_bytes,
-        }))
-      : [],
-    is_archived: Number(sale.is_archived ?? 0),
-    archived_by_name: sale.archived_by_name || '',
-    archived_at: sale.archived_at || '',
-    archive_reason: sale.archive_reason || '',
-    created_at: sale.created_at || '',
-  }));
+  const budget = { remainingBytes: 28 * 1024 * 1024 };
+  const payloadSales = [];
+  for (const sale of sales.slice(0, 500)) {
+    const hydratedAttachments = await hydrateSaleAttachmentsForExport(sale.attachments, budget);
+    payloadSales.push({
+      id: sale.id || '',
+      council_id: sale.council_id || '',
+      council_name: sale.council_name || '',
+      unit_id: sale.unit_id || '',
+      unit_name: sale.unit_name || '',
+      inventory_id: sale.inventory_id || '',
+      item_name: sale.item_name || '',
+      quantity: Number(sale.quantity ?? 1),
+      customer_name: sale.customer_name || '',
+      customer_info: sale.customer_info || '',
+      listed_price: Number(sale.listed_price ?? sale.amount_received ?? 0),
+      amount_received: Number(sale.amount_received ?? 0),
+      sale_date: sale.sale_date || '',
+      appointment_date: sale.appointment_date || '',
+      appointment_time: sale.appointment_time || '',
+      description: sale.description || '',
+      product_type: sale.product_type || 'hizmet',
+      ship_due_date: sale.ship_due_date || '',
+      shipping_status: sale.shipping_status || '',
+      is_shipped: Number(sale.is_shipped ?? 0),
+      shipped_at: sale.shipped_at || '',
+      tracking_number: sale.tracking_number || '',
+      is_completed: Number(sale.is_completed ?? 0),
+      completed_at: sale.completed_at || '',
+      completed_by_name: sale.completed_by_name || '',
+      author_uid: sale.author_uid || '',
+      author_name: sale.author_name || '',
+      attachments: hydratedAttachments,
+      is_archived: Number(sale.is_archived ?? 0),
+      archived_by_name: sale.archived_by_name || '',
+      archived_at: sale.archived_at || '',
+      archive_reason: sale.archive_reason || '',
+      created_at: sale.created_at || '',
+    });
+  }
 
   const res = await fetch('/api/export/sales-zip', {
     method: 'POST',
@@ -5407,6 +5849,557 @@ export async function assignFromTaskPool(
     return taskId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `tasks/${taskId}`);
+  }
+}
+
+// =========================================================================
+// PROVINCIAL ORGANIZATIONS (TEŞKİLATLAR) — 81 PROVINCES
+// =========================================================================
+
+export async function listProvinceOrganizations(): Promise<ProvinceOrganization[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'province_organizations'), limit(120)));
+    return snap.docs.map((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      return {
+        id: String(raw.id || d.id),
+        province_code: String(raw.province_code || ''),
+        province_name: String(raw.province_name || getProvinceName(String(raw.province_code || ''))),
+        region: String(raw.region || PROVINCE_BY_CODE.get(String(raw.province_code || ''))?.region || ''),
+        status: (raw.status as ProvinceOrgStatus) || 'kurulum',
+        designation: (raw.designation as ProvinceOrgDesignation) || 'standart',
+        address_note: String(raw.address_note || ''),
+        contact_note: String(raw.contact_note || ''),
+        notes: String(raw.notes || ''),
+        updated_by_uid: String(raw.updated_by_uid || ''),
+        updated_by_name: String(raw.updated_by_name || ''),
+        updated_at: tsToIso(raw.updated_at),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'province_organizations');
+  }
+}
+
+export async function saveProvinceOrganization(
+  actor: PortalUser,
+  data: {
+    province_code: string;
+    status: ProvinceOrgStatus;
+    designation?: ProvinceOrgDesignation;
+    address_note: string;
+    contact_note: string;
+    notes: string;
+  }
+): Promise<void> {
+  const code = String(data.province_code || '').padStart(2, '0');
+  const prov = PROVINCE_BY_CODE.get(code);
+  if (!prov) throw new Error('Geçersiz il kodu seçildi.');
+  const docId = `il_${code}`;
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  const designation: ProvinceOrgDesignation = data.designation || 'standart';
+  const desigLabel =
+    designation === 'bas_il_merkez'
+      ? 'Baş İl Merkez'
+      : designation === 'bas_il_temsilcilik'
+        ? 'Baş İl Temsilcilik'
+        : 'İl Teşkilatı';
+  try {
+    const ref = doc(db, 'province_organizations', docId);
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        status: data.status,
+        designation,
+        address_note: data.address_note.trim().slice(0, 600),
+        contact_note: data.contact_note.trim().slice(0, 400),
+        notes: data.notes.trim().slice(0, 2000),
+        updated_by_uid: actor.uid,
+        updated_by_name: actorName,
+        updated_at: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: docId,
+        province_code: prov.code,
+        province_name: prov.name,
+        region: prov.region,
+        status: data.status,
+        designation,
+        address_note: data.address_note.trim().slice(0, 600),
+        contact_note: data.contact_note.trim().slice(0, 400),
+        notes: data.notes.trim().slice(0, 2000),
+        updated_by_uid: actor.uid,
+        updated_by_name: actorName,
+        updated_at: serverTimestamp(),
+      });
+    }
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'İl Teşkilatı Güncellendi',
+      description: `${prov.code} ${prov.name} (${desigLabel}) durumu "${data.status}" olarak güncellendi.`,
+      relatedEntityType: 'province_organization',
+      relatedEntityId: docId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `province_organizations/${docId}`);
+  }
+}
+
+export async function listProvinceMembers(): Promise<ProvinceMember[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'province_members'), limit(1000)));
+    const items = snap.docs.map((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      return {
+        id: String(raw.id || d.id),
+        province_code: String(raw.province_code || ''),
+        province_name: String(raw.province_name || getProvinceName(String(raw.province_code || ''))),
+        role_type: (raw.role_type as ProvinceMemberRole) || 'teskilat_uyesi',
+        full_name: String(raw.full_name || ''),
+        title: String(raw.title || ''),
+        phone: String(raw.phone || ''),
+        email: String(raw.email || ''),
+        linked_uid: String(raw.linked_uid || ''),
+        notes: String(raw.notes || ''),
+        is_archived: Number(raw.is_archived || 0),
+        archived_by_name: raw.archived_by_name ? String(raw.archived_by_name) : undefined,
+        archived_at: raw.archived_at ? String(raw.archived_at) : undefined,
+        created_by_uid: String(raw.created_by_uid || ''),
+        created_by_name: String(raw.created_by_name || ''),
+        created_at: tsToIso(raw.created_at),
+        updated_at: tsToIso(raw.updated_at),
+      };
+    });
+    const order: Record<ProvinceMemberRole, number> = {
+      bas_il_temsilcilik_baskani: 0,
+      il_baskani: 1,
+      baskan_yardimcisi: 2,
+      sorumlu: 3,
+      teskilat_uyesi: 4,
+    };
+    return items.sort(
+      (a, b) =>
+        a.province_code.localeCompare(b.province_code) ||
+        (order[a.role_type] ?? 9) - (order[b.role_type] ?? 9) ||
+        a.full_name.localeCompare(b.full_name, 'tr')
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'province_members');
+  }
+}
+
+export async function createProvinceMember(
+  actor: PortalUser,
+  data: {
+    province_code: string;
+    role_type: ProvinceMemberRole;
+    full_name: string;
+    title: string;
+    phone: string;
+    email: string;
+    linked_uid?: string;
+    notes: string;
+  }
+): Promise<string> {
+  const code = String(data.province_code || '').padStart(2, '0');
+  const prov = PROVINCE_BY_CODE.get(code);
+  if (!prov) throw new Error('Geçersiz il seçildi.');
+  const cleanName = data.full_name.trim().slice(0, 150);
+  if (!cleanName) throw new Error('Kişinin adı soyadı boş bırakılamaz.');
+  const id = generateDocId('pmem');
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  try {
+    await setDoc(doc(db, 'province_members', id), {
+      id,
+      province_code: prov.code,
+      province_name: prov.name,
+      role_type: data.role_type,
+      full_name: cleanName,
+      title: data.title.trim().slice(0, 150),
+      phone: data.phone.trim().slice(0, 60),
+      email: data.email.trim().slice(0, 180),
+      linked_uid: String(data.linked_uid || '').trim().slice(0, 128),
+      notes: data.notes.trim().slice(0, 1500),
+      is_archived: 0,
+      created_by_uid: actor.uid,
+      created_by_name: actorName,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'İl Kadrosuna Kişi Eklendi',
+      description: `${prov.code} ${prov.name} — ${cleanName} (${data.title || data.role_type})`,
+      relatedEntityType: 'province_member',
+      relatedEntityId: id,
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `province_members/${id}`);
+  }
+}
+
+export async function updateProvinceMember(
+  actor: PortalUser,
+  member: ProvinceMember,
+  patch: {
+    role_type: ProvinceMemberRole;
+    full_name: string;
+    title: string;
+    phone: string;
+    email: string;
+    linked_uid?: string;
+    notes: string;
+  }
+): Promise<void> {
+  const cleanName = patch.full_name.trim().slice(0, 150);
+  if (!cleanName) throw new Error('Kişinin adı soyadı boş bırakılamaz.');
+  try {
+    await updateDoc(doc(db, 'province_members', member.id), {
+      role_type: patch.role_type,
+      full_name: cleanName,
+      title: patch.title.trim().slice(0, 150),
+      phone: patch.phone.trim().slice(0, 60),
+      email: patch.email.trim().slice(0, 180),
+      linked_uid: String(patch.linked_uid || '').trim().slice(0, 128),
+      notes: patch.notes.trim().slice(0, 1500),
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'İl Kadrosu Güncellendi',
+      description: `${member.province_code} ${member.province_name} — ${cleanName} bilgileri güncellendi.`,
+      relatedEntityType: 'province_member',
+      relatedEntityId: member.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `province_members/${member.id}`);
+  }
+}
+
+export async function archiveProvinceMember(
+  actor: PortalUser,
+  member: ProvinceMember
+): Promise<void> {
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  try {
+    await updateDoc(doc(db, 'province_members', member.id), {
+      is_archived: 1,
+      archived_by_name: actorName,
+      archived_at: new Date().toISOString().slice(0, 32),
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'İl Kadrosu Arşivlendi',
+      description: `${member.province_code} ${member.province_name} — ${member.full_name} kadrodan arşive alındı.`,
+      relatedEntityType: 'province_member',
+      relatedEntityId: member.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `province_members/${member.id}`);
+  }
+}
+
+export async function listProvinceEvents(): Promise<ProvinceEvent[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'province_events'), limit(500)));
+    const items = await Promise.all(
+      snap.docs.map(async (d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: String(raw.id || d.id),
+          title: String(raw.title || ''),
+          topic: String(raw.topic || ''),
+          description: String(raw.description || ''),
+          event_date: String(raw.event_date || ''),
+          event_time: String(raw.event_time || ''),
+          location_detail: String(raw.location_detail || ''),
+          province_codes: Array.isArray(raw.province_codes) ? raw.province_codes.map(String) : [],
+          province_names: Array.isArray(raw.province_names) ? raw.province_names.map(String) : [],
+          origin_province_code: String(raw.origin_province_code || ''),
+          origin_province_name: String(raw.origin_province_name || ''),
+          fee_amount: Number(raw.fee_amount || 0),
+          fee_notes: String(raw.fee_notes || ''),
+          status: (raw.status as ProvinceEventStatus) || 'Planlandı',
+          is_sent: Number(raw.is_sent || 0),
+          sent_at: String(raw.sent_at || ''),
+          sent_by_name: String(raw.sent_by_name || ''),
+          attachment_ids: Array.isArray(raw.attachment_ids) ? raw.attachment_ids.map(String) : [],
+          attachments: await hydrateAttachments(raw.attachment_ids),
+          is_archived: Number(raw.is_archived || 0),
+          archived_by_name: raw.archived_by_name ? String(raw.archived_by_name) : undefined,
+          archived_at: raw.archived_at ? String(raw.archived_at) : undefined,
+          author_uid: String(raw.author_uid || ''),
+          author_name: String(raw.author_name || ''),
+          created_at: tsToIso(raw.created_at),
+          updated_at: tsToIso(raw.updated_at),
+        };
+      })
+    );
+    return items.sort((a, b) => b.event_date.localeCompare(a.event_date));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'province_events');
+  }
+}
+
+export async function createProvinceEvent(
+  actor: PortalUser,
+  data: {
+    title: string;
+    topic: string;
+    description: string;
+    event_date: string;
+    event_time: string;
+    location_detail: string;
+    province_codes: string[];
+    origin_province_code: string;
+    fee_amount: number;
+    fee_notes: string;
+    status: ProvinceEventStatus;
+    attachment_ids: string[];
+  },
+  options?: { sendNow?: boolean; members?: ProvinceMember[] }
+): Promise<ProvinceEvent> {
+  const cleanTitle = data.title.trim().slice(0, 200);
+  if (!cleanTitle) throw new Error('Etkinlik başlığı boş bırakılamaz.');
+  const codes = Array.from(
+    new Set(
+      data.province_codes
+        .map((c) => String(c || '').padStart(2, '0'))
+        .filter((c) => PROVINCE_BY_CODE.has(c))
+    )
+  ).slice(0, 81);
+  if (codes.length === 0) throw new Error('Lütfen etkinliğin gerçekleşeceği en az bir il seçin.');
+
+  const names = codes.map((c) => getProvinceName(c));
+  const originCode = PROVINCE_BY_CODE.has(String(data.origin_province_code || '').padStart(2, '0'))
+    ? String(data.origin_province_code).padStart(2, '0')
+    : '';
+  const originName = originCode ? getProvinceName(originCode) : '';
+  const rawFee = Number(data.fee_amount);
+  const feeAmount = Math.min(100000000, Math.max(0, Number.isFinite(rawFee) ? rawFee : 0));
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  const nowIso = new Date().toISOString();
+  const id = generateDocId('pevt');
+  const sendNow = Boolean(options?.sendNow);
+  const finalStatus: ProvinceEventStatus = sendNow ? 'Yayınlandı' : data.status || 'Planlandı';
+  const safeAttIds = (data.attachment_ids || []).slice(0, 20);
+
+  try {
+    await setDoc(doc(db, 'province_events', id), {
+      id,
+      title: cleanTitle,
+      topic: data.topic.trim().slice(0, 200),
+      description: data.description.trim().slice(0, 4000),
+      event_date: String(data.event_date || nowIso.slice(0, 10)).slice(0, 30),
+      event_time: data.event_time.trim().slice(0, 20),
+      location_detail: data.location_detail.trim().slice(0, 400),
+      province_codes: codes,
+      province_names: names,
+      origin_province_code: originCode,
+      origin_province_name: originName,
+      fee_amount: feeAmount,
+      fee_notes: data.fee_notes.trim().slice(0, 500),
+      status: finalStatus,
+      is_sent: sendNow ? 1 : 0,
+      sent_at: sendNow ? nowIso.slice(0, 32) : '',
+      sent_by_name: sendNow ? actorName : '',
+      attachment_ids: safeAttIds,
+      is_archived: 0,
+      author_uid: actor.uid,
+      author_name: actorName,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp(),
+    });
+
+    if (sendNow) {
+      const targetMembers = (options?.members || []).filter(
+        (m) => m.is_archived === 0 && m.linked_uid && codes.includes(m.province_code)
+      );
+      const notifyUids = targetMembers.map((m) => m.linked_uid);
+      if (notifyUids.length > 0) {
+        await sendNotifications(
+          notifyUids,
+          'duyuru',
+          `Teşkilat Etkinliği: ${cleanTitle}`,
+          `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` ve ${names.length - 5} il` : ''} · Tarih: ${data.event_date}${data.event_time ? ` ${data.event_time}` : ''}${feeAmount > 0 ? ` · Ücret: ${formatCurrency(feeAmount)}` : ''}`,
+          'organizations'
+        );
+      }
+    }
+
+    await recordHighCouncilLog({
+      actor,
+      actionType: sendNow ? 'Teşkilat Etkinliği Oluşturuldu ve Gönderildi' : 'Teşkilat Etkinliği Planlandı',
+      description: `${cleanTitle} (${names.length} il: ${names.slice(0, 4).join(', ')}${names.length > 4 ? '...' : ''})${feeAmount > 0 ? ` · Ücret: ${formatCurrency(feeAmount)}` : ''}`,
+      relatedEntityType: 'province_event',
+      relatedEntityId: id,
+      attachmentIds: safeAttIds,
+    });
+
+    return {
+      id,
+      title: cleanTitle,
+      topic: data.topic.trim(),
+      description: data.description.trim(),
+      event_date: String(data.event_date || nowIso.slice(0, 10)),
+      event_time: data.event_time.trim(),
+      location_detail: data.location_detail.trim(),
+      province_codes: codes,
+      province_names: names,
+      origin_province_code: originCode,
+      origin_province_name: originName,
+      fee_amount: feeAmount,
+      fee_notes: data.fee_notes.trim(),
+      status: finalStatus,
+      is_sent: sendNow ? 1 : 0,
+      sent_at: sendNow ? nowIso.slice(0, 32) : '',
+      sent_by_name: sendNow ? actorName : '',
+      attachment_ids: safeAttIds,
+      attachments: [],
+      is_archived: 0,
+      author_uid: actor.uid,
+      author_name: actorName,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `province_events/${id}`);
+  }
+}
+
+export async function updateProvinceEvent(
+  actor: PortalUser,
+  event: ProvinceEvent,
+  data: {
+    title: string;
+    topic: string;
+    description: string;
+    event_date: string;
+    event_time: string;
+    location_detail: string;
+    province_codes: string[];
+    origin_province_code: string;
+    fee_amount: number;
+    fee_notes: string;
+    status: ProvinceEventStatus;
+    attachment_ids: string[];
+  }
+): Promise<void> {
+  const cleanTitle = data.title.trim().slice(0, 200);
+  if (!cleanTitle) throw new Error('Etkinlik başlığı boş bırakılamaz.');
+  const codes = Array.from(
+    new Set(
+      data.province_codes
+        .map((c) => String(c || '').padStart(2, '0'))
+        .filter((c) => PROVINCE_BY_CODE.has(c))
+    )
+  ).slice(0, 81);
+  if (codes.length === 0) throw new Error('Lütfen en az bir il seçin.');
+  const names = codes.map((c) => getProvinceName(c));
+  const originCode = PROVINCE_BY_CODE.has(String(data.origin_province_code || '').padStart(2, '0'))
+    ? String(data.origin_province_code).padStart(2, '0')
+    : '';
+  const originName = originCode ? getProvinceName(originCode) : '';
+  const rawFee = Number(data.fee_amount);
+  const feeAmount = Math.min(100000000, Math.max(0, Number.isFinite(rawFee) ? rawFee : 0));
+
+  try {
+    await updateDoc(doc(db, 'province_events', event.id), {
+      title: cleanTitle,
+      topic: data.topic.trim().slice(0, 200),
+      description: data.description.trim().slice(0, 4000),
+      event_date: String(data.event_date || event.event_date).slice(0, 30),
+      event_time: data.event_time.trim().slice(0, 20),
+      location_detail: data.location_detail.trim().slice(0, 400),
+      province_codes: codes,
+      province_names: names,
+      origin_province_code: originCode,
+      origin_province_name: originName,
+      fee_amount: feeAmount,
+      fee_notes: data.fee_notes.trim().slice(0, 500),
+      status: data.status,
+      attachment_ids: (data.attachment_ids || []).slice(0, 20),
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Teşkilat Etkinliği Güncellendi',
+      description: `${cleanTitle} (${names.length} il) · Durum: ${data.status}${feeAmount > 0 ? ` · Ücret: ${formatCurrency(feeAmount)}` : ''}`,
+      relatedEntityType: 'province_event',
+      relatedEntityId: event.id,
+      attachmentIds: data.attachment_ids,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `province_events/${event.id}`);
+  }
+}
+
+export async function sendProvinceEvent(
+  actor: PortalUser,
+  event: ProvinceEvent,
+  members: ProvinceMember[]
+): Promise<number> {
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'province_events', event.id), {
+      status: event.status === 'Planlandı' ? 'Yayınlandı' : event.status,
+      is_sent: 1,
+      sent_at: nowIso.slice(0, 32),
+      sent_by_name: actorName,
+      updated_at: serverTimestamp(),
+    });
+    const notifyUids = members
+      .filter((m) => m.is_archived === 0 && m.linked_uid && event.province_codes.includes(m.province_code))
+      .map((m) => m.linked_uid);
+    const uniqueUids = Array.from(new Set(notifyUids));
+    if (uniqueUids.length > 0) {
+      await sendNotifications(
+        uniqueUids,
+        'duyuru',
+        `Teşkilat Etkinliği: ${event.title}`,
+        `${event.province_names.slice(0, 5).join(', ')}${event.province_names.length > 5 ? ` ve ${event.province_names.length - 5} il` : ''} · Tarih: ${event.event_date}${event.event_time ? ` ${event.event_time}` : ''}${event.fee_amount > 0 ? ` · Ücret: ${formatCurrency(event.fee_amount)}` : ''}`,
+        'organizations'
+      );
+    }
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Teşkilat Etkinliği İllere Gönderildi',
+      description: `"${event.title}" etkinliği ${event.province_codes.length} ile iletildi (${uniqueUids.length} bağlı hesaba bildirim).`,
+      relatedEntityType: 'province_event',
+      relatedEntityId: event.id,
+    });
+    return uniqueUids.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `province_events/${event.id}`);
+  }
+}
+
+export async function archiveProvinceEvent(
+  actor: PortalUser,
+  event: ProvinceEvent
+): Promise<void> {
+  const actorName = (actor.full_name || actor.username || 'Yetkili').slice(0, 120);
+  try {
+    await updateDoc(doc(db, 'province_events', event.id), {
+      is_archived: 1,
+      status: 'İptal',
+      archived_by_name: actorName,
+      archived_at: new Date().toISOString().slice(0, 32),
+      updated_at: serverTimestamp(),
+    });
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Teşkilat Etkinliği Arşivlendi',
+      description: `"${event.title}" etkinliği arşive kaldırıldı.`,
+      relatedEntityType: 'province_event',
+      relatedEntityId: event.id,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `province_events/${event.id}`);
   }
 }
 
