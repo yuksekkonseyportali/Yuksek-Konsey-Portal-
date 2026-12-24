@@ -305,6 +305,7 @@ interface AttachmentUploaderProps {
   visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
   councilId?: string | null;
   unitId?: string | null;
+  noteId?: string | null;
   label?: string;
   accept?: string;
 }
@@ -317,6 +318,7 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
   visibility = 'unit',
   councilId,
   unitId,
+  noteId,
   label = 'Fotoğraf veya Belge Ekle',
   accept = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv',
 }) => {
@@ -347,6 +349,7 @@ export const AttachmentUploader: React.FC<AttachmentUploaderProps> = ({
           visibility,
           council_id: councilId,
           unit_id: unitId,
+          note_id: noteId,
         },
         currentUser
       );

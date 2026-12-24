@@ -650,8 +650,12 @@ export interface PersonalNote {
   page_number: number;
   title: string;
   body_text: string;
+  body_file_id?: string;
   attachment_ids: string[];
   attachments: FileAttachment[];
+  shared_with_uids: string[];
+  shared_with_names: string[];
+  last_edited_by_name?: string;
   is_archived: number;
   created_at: string;
   updated_at: string;

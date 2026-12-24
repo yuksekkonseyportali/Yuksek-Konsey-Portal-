@@ -463,7 +463,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'owner_uid', 'owner_name', 'owner_title', 'owner_scope',
-          'page_number', 'title', 'body_text', 'attachment_ids',
+          'page_number', 'title', 'body_text', 'body_file_id', 'attachment_ids',
+          'shared_with_uids', 'shared_with_names', 'last_edited_by_name',
           'is_archived', 'created_at', 'updated_at'
         ]) &&
         data.id == noteId &&
@@ -473,11 +474,25 @@ service cloud.firestore {
         isOptStr(data, 'owner_scope', 40) &&
         isNum(data.page_number, 1, 100000) &&
         isStr(data.title, 1, 200) &&
-        isOptStr(data, 'body_text', 20000) &&
-        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 40, 128)) &&
+        isOptStr(data, 'body_text', 350000) &&
+        isOptStr(data, 'body_file_id', 128) &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 60, 128)) &&
+        (!('shared_with_uids' in data) || isStrList(data.shared_with_uids, 50, 128)) &&
+        (!('shared_with_names' in data) || isStrList(data.shared_with_names, 50, 150)) &&
+        isOptStr(data, 'last_edited_by_name', 150) &&
         isFlag(data.is_archived) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp;
+    }
+
+    function isNoteCollaboratorOrOwner(noteId) {
+      return noteId is string &&
+        noteId != '' &&
+        exists(/databases/$(database)/documents/personal_notes/$(noteId)) && (
+          get(/databases/$(database)/documents/personal_notes/$(noteId)).data.owner_uid == request.auth.uid ||
+          (('shared_with_uids' in get(/databases/$(database)/documents/personal_notes/$(noteId)).data) &&
+            request.auth.uid in get(/databases/$(database)/documents/personal_notes/$(noteId)).data.shared_with_uids)
+        );
     }
 
     function isValidExamActivityLog(data, logId) {
@@ -510,7 +525,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'original_name', 'mime_type', 'size_bytes', 'chunk_count',
-          'category', 'council_id', 'unit_id', 'visibility',
+          'category', 'council_id', 'unit_id', 'note_id', 'visibility',
           'uploader_uid', 'is_archived', 'created_at'
         ]) &&
         data.id == fileId &&
@@ -521,6 +536,7 @@ service cloud.firestore {
         isOptStr(data, 'category', 80) &&
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'note_id', 128) &&
         data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
         isStr(data.uploader_uid, 1, 128) &&
         isFlag(data.is_archived) &&
@@ -533,7 +549,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'file_id', 'chunk_index', 'data_b64', 'uploader_uid',
-          'council_id', 'unit_id', 'visibility', 'created_at'
+          'council_id', 'unit_id', 'note_id', 'visibility', 'created_at'
         ]) &&
         data.id == chunkId &&
         isValidId(data.file_id) &&
@@ -542,13 +558,16 @@ service cloud.firestore {
         isStr(data.uploader_uid, 1, 128) &&
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
+        isOptStr(data, 'note_id', 128) &&
         data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
         data.created_at is timestamp;
     }
 
     function canReadFileMeta(data) {
       return data.visibility == 'private_note'
-        ? (data.uploader_uid == request.auth.uid || isQueen())
+        ? (data.uploader_uid == request.auth.uid ||
+           isQueen() ||
+           (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
         : (isFullViewer() ||
           data.uploader_uid == request.auth.uid ||
           data.visibility == 'all' ||
@@ -1487,13 +1506,17 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // STRICTLY PRIVATE TO OWNER; ONLY "Cadıların Kraliçesi" MAY INSPECT OTHERS' NOTES
+    // STRICTLY PRIVATE TO OWNER + INVITED COLLABORATORS; ONLY "Cadıların Kraliçesi" MAY INSPECT OTHERS' NOTES
     match /personal_notes/{noteId} {
       allow get: if isValidId(noteId) && isActiveOrTopExec() && (
-        existing().owner_uid == request.auth.uid || isQueen()
+        existing().owner_uid == request.auth.uid ||
+        isQueen() ||
+        (('shared_with_uids' in existing()) && request.auth.uid in existing().shared_with_uids)
       );
       allow list: if isActiveOrTopExec() && (
-        existing().owner_uid == request.auth.uid || isQueen()
+        existing().owner_uid == request.auth.uid ||
+        isQueen() ||
+        (('shared_with_uids' in existing()) && request.auth.uid in existing().shared_with_uids)
       );
       allow create: if isValidId(noteId) && isActiveOrTopExec() &&
         isValidPersonalNote(incoming(), noteId) &&
@@ -1502,16 +1525,25 @@ service cloud.firestore {
         isCreatedNow(incoming()) &&
         isUpdatedNow(incoming());
       allow update: if isValidId(noteId) && isActiveOrTopExec() &&
-        existing().owner_uid == request.auth.uid &&
         isValidPersonalNote(incoming(), noteId) &&
         incoming().owner_uid == existing().owner_uid &&
         incoming().created_at == existing().created_at &&
-        isUpdatedNow(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'owner_name', 'owner_title', 'owner_scope',
-          'page_number', 'title', 'body_text', 'attachment_ids',
-          'is_archived', 'updated_at'
-        ]);
+        isUpdatedNow(incoming()) && (
+          (existing().owner_uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'owner_name', 'owner_title', 'owner_scope',
+              'page_number', 'title', 'body_text', 'body_file_id', 'attachment_ids',
+              'shared_with_uids', 'shared_with_names', 'last_edited_by_name',
+              'is_archived', 'updated_at'
+            ])) ||
+          (existing().is_archived == 0 &&
+            ('shared_with_uids' in existing()) &&
+            request.auth.uid in existing().shared_with_uids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'body_text', 'body_file_id', 'attachment_ids',
+              'last_edited_by_name', 'updated_at'
+            ]))
+        );
       allow delete: if false;
     }
 

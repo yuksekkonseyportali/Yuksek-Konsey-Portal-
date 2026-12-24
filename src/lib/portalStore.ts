@@ -754,6 +754,7 @@ export async function uploadFilesToFirestore(
     visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
     council_id?: string | null;
     unit_id?: string | null;
+    note_id?: string | null;
   },
   actor: PortalUser
 ): Promise<FileAttachment[]> {
@@ -764,6 +765,7 @@ export async function uploadFilesToFirestore(
   const visibility = meta.visibility || 'unit';
   const councilId = meta.council_id ?? actor.council_id ?? '';
   const unitId = meta.unit_id ?? actor.unit_id ?? '';
+  const noteId = (meta.note_id || '').trim().slice(0, 128);
 
   for (const file of arr) {
     if (file.size > MAX_UPLOAD_BYTES) {
@@ -779,7 +781,7 @@ export async function uploadFilesToFirestore(
 
     const fileId = generateDocId('file');
     try {
-      const metaPayload = {
+      const metaPayload: Record<string, unknown> = {
         id: fileId,
         original_name: file.name.slice(0, 250) || 'dosya',
         mime_type: (file.type || 'application/octet-stream').slice(0, 115),
@@ -793,6 +795,7 @@ export async function uploadFilesToFirestore(
         is_archived: 0,
         created_at: serverTimestamp(),
       };
+      if (noteId) metaPayload.note_id = noteId;
 
       // Commit in batches of up to 200 writes so large files stay under Firestore 500-op limit
       let batch = writeBatch(db);
@@ -802,7 +805,7 @@ export async function uploadFilesToFirestore(
 
       for (let idx = 0; idx < chunks.length; idx++) {
         const chunkId = `${fileId}_c${idx}`;
-        batch.set(doc(db, 'file_chunks', chunkId), {
+        const chunkPayload: Record<string, unknown> = {
           id: chunkId,
           file_id: fileId,
           chunk_index: idx,
@@ -812,7 +815,9 @@ export async function uploadFilesToFirestore(
           unit_id: unitId,
           visibility,
           created_at: serverTimestamp(),
-        });
+        };
+        if (noteId) chunkPayload.note_id = noteId;
+        batch.set(doc(db, 'file_chunks', chunkId), chunkPayload);
         ops++;
         if (ops >= 200) {
           await batch.commit();
@@ -834,12 +839,14 @@ export async function uploadFilesToFirestore(
     }
   }
 
-  await recordHighCouncilLog({
-    actor,
-    actionType: 'Dosya Yükleme',
-    description: `${uploaded.length} dosya yüklendi: ${uploaded.map((f) => f.original_name).join(', ')}`,
-    attachmentIds: uploaded.map((f) => f.id),
-  });
+  if (visibility !== 'private_note') {
+    await recordHighCouncilLog({
+      actor,
+      actionType: 'Dosya Yükleme',
+      description: `${uploaded.length} dosya yüklendi: ${uploaded.map((f) => f.original_name).join(', ')}`,
+      attachmentIds: uploaded.map((f) => f.id),
+    });
+  }
 
   return uploaded;
 }
@@ -6981,13 +6988,34 @@ export async function importExamBatch(
 }
 
 // =========================================================================
-// PERSONAL NOTES (STRICTLY PRIVATE; QUEEN-ONLY CONTROL PANEL)
+// PERSONAL NOTES (PRIVATE + SHARED COLLABORATORS + UNLIMITED TEXT CHUNKING)
 // =========================================================================
+
+const NOTE_INLINE_CHAR_LIMIT = 240000;
 
 async function hydratePersonalNote(raw: Record<string, unknown>, id: string): Promise<PersonalNote> {
   const attachmentIds = Array.isArray(raw.attachment_ids)
     ? raw.attachment_ids.filter((x): x is string => typeof x === 'string')
     : [];
+  const sharedWithUids = Array.isArray(raw.shared_with_uids)
+    ? raw.shared_with_uids.filter((x): x is string => typeof x === 'string')
+    : [];
+  const sharedWithNames = Array.isArray(raw.shared_with_names)
+    ? raw.shared_with_names.filter((x): x is string => typeof x === 'string')
+    : [];
+  const bodyFileId = raw.body_file_id ? String(raw.body_file_id) : '';
+
+  let bodyText = String(raw.body_text || '');
+  if (bodyFileId) {
+    try {
+      const { blob } = await fetchFileBlob(bodyFileId);
+      const fullText = await blob.text();
+      if (fullText) bodyText = fullText;
+    } catch {
+      // Fallback gracefully to inline preview if chunk fetch fails
+    }
+  }
+
   const attachments = await hydrateAttachments(attachmentIds);
   return {
     id: String(raw.id || id),
@@ -6997,9 +7025,13 @@ async function hydratePersonalNote(raw: Record<string, unknown>, id: string): Pr
     owner_scope: String(raw.owner_scope || ''),
     page_number: Number(raw.page_number || 1),
     title: String(raw.title || 'İsimsiz Sayfa'),
-    body_text: String(raw.body_text || ''),
+    body_text: bodyText,
+    body_file_id: bodyFileId,
     attachment_ids: attachmentIds,
     attachments,
+    shared_with_uids: sharedWithUids,
+    shared_with_names: sharedWithNames,
+    last_edited_by_name: raw.last_edited_by_name ? String(raw.last_edited_by_name) : '',
     is_archived: Number(raw.is_archived || 0),
     created_at: tsToIso(raw.created_at),
     updated_at: tsToIso(raw.updated_at),
@@ -7017,6 +7049,26 @@ export async function listMyPersonalNotes(user: PortalUser): Promise<PersonalNot
     return items
       .filter((n) => n.is_archived === 0)
       .sort((a, b) => a.page_number - b.page_number || a.created_at.localeCompare(b.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'personal_notes');
+  }
+}
+
+export async function listSharedWithMePersonalNotes(user: PortalUser): Promise<PersonalNote[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'personal_notes'),
+        where('shared_with_uids', 'array-contains', user.uid),
+        limit(300)
+      )
+    );
+    const items = await Promise.all(
+      snap.docs.map((d) => hydratePersonalNote(d.data() as Record<string, unknown>, d.id))
+    );
+    return items
+      .filter((n) => n.is_archived === 0 && n.owner_uid !== user.uid)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'personal_notes');
   }
@@ -7066,6 +7118,33 @@ export async function listPersonalNotesByOwnerForQueen(
   }
 }
 
+async function encodeNoteBodyForStorage(
+  actor: PortalUser,
+  noteId: string,
+  fullText: string
+): Promise<{ inlineBody: string; bodyFileId: string }> {
+  if (fullText.length <= NOTE_INLINE_CHAR_LIMIT) {
+    return { inlineBody: fullText, bodyFileId: '' };
+  }
+  const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
+  const textFile = new File([blob], `not-icerik-${noteId}.txt`, { type: 'text/plain;charset=utf-8' });
+  const [uploaded] = await uploadFilesToFirestore(
+    [textFile],
+    {
+      category: 'kisisel_not_metin',
+      visibility: 'private_note',
+      council_id: actor.council_id || '',
+      unit_id: actor.unit_id || '',
+      note_id: noteId,
+    },
+    actor
+  );
+  return {
+    inlineBody: fullText.slice(0, NOTE_INLINE_CHAR_LIMIT),
+    bodyFileId: uploaded?.id || '',
+  };
+}
+
 export async function createPersonalNote(
   user: PortalUser,
   data: {
@@ -7077,11 +7156,12 @@ export async function createPersonalNote(
 ): Promise<PersonalNote> {
   const id = generateDocId('pnote');
   const title = (data.title.trim() || `Sayfa ${data.page_number}`).slice(0, 200);
-  const bodyText = String(data.body_text || '').slice(0, 20000);
-  const attachmentIds = (data.attachment_ids || []).slice(0, 40);
+  const fullBody = String(data.body_text || '');
+  const attachmentIds = (data.attachment_ids || []).slice(0, 60);
   const ownerTitle = (user.custom_title || user.role_title || '').slice(0, 150);
   const ownerName = (user.full_name || user.username || 'Yetkili').slice(0, 150);
   try {
+    const { inlineBody, bodyFileId } = await encodeNoteBodyForStorage(user, id, fullBody);
     await setDoc(doc(db, 'personal_notes', id), {
       id,
       owner_uid: user.uid,
@@ -7090,8 +7170,12 @@ export async function createPersonalNote(
       owner_scope: user.scope,
       page_number: Math.max(1, Math.floor(data.page_number)),
       title,
-      body_text: bodyText,
+      body_text: inlineBody,
+      body_file_id: bodyFileId,
       attachment_ids: attachmentIds,
+      shared_with_uids: [],
+      shared_with_names: [],
+      last_edited_by_name: ownerName,
       is_archived: 0,
       created_at: serverTimestamp(),
       updated_at: serverTimestamp(),
@@ -7105,9 +7189,13 @@ export async function createPersonalNote(
       owner_scope: user.scope,
       page_number: Math.max(1, Math.floor(data.page_number)),
       title,
-      body_text: bodyText,
+      body_text: fullBody,
+      body_file_id: bodyFileId,
       attachment_ids: attachmentIds,
       attachments: await hydrateAttachments(attachmentIds),
+      shared_with_uids: [],
+      shared_with_names: [],
+      last_edited_by_name: ownerName,
       is_archived: 0,
       created_at: nowIso,
       updated_at: nowIso,
@@ -7126,21 +7214,81 @@ export async function updatePersonalNote(
     page_number?: number;
     attachment_ids?: string[];
   }
-): Promise<void> {
-  if (note.owner_uid !== user.uid) {
-    throw new Error('Yalnızca kendi not sayfalarınızı düzenleyebilirsiniz.');
+): Promise<{ body_file_id: string }> {
+  const isOwner = note.owner_uid === user.uid;
+  const isCollaborator = Array.isArray(note.shared_with_uids) && note.shared_with_uids.includes(user.uid);
+  if (!isOwner && !isCollaborator) {
+    throw new Error('Bu not sayfasını düzenleme yetkiniz yok.');
   }
+  const editorName = (user.full_name || user.username || 'Yetkili').slice(0, 150);
+  const fullBody = patch.body_text !== undefined ? patch.body_text : note.body_text;
+  try {
+    let bodyFileId = note.body_file_id || '';
+    let inlineBody = fullBody;
+    if (patch.body_text !== undefined) {
+      const encoded = await encodeNoteBodyForStorage(user, note.id, fullBody);
+      inlineBody = encoded.inlineBody;
+      bodyFileId = encoded.bodyFileId;
+    }
+
+    const basePayload: Record<string, unknown> = {
+      title: (patch.title !== undefined ? patch.title.trim() || `Sayfa ${note.page_number}` : note.title).slice(0, 200),
+      body_text: inlineBody,
+      body_file_id: bodyFileId,
+      attachment_ids: (patch.attachment_ids !== undefined ? patch.attachment_ids : note.attachment_ids).slice(0, 60),
+      last_edited_by_name: editorName,
+      updated_at: serverTimestamp(),
+    };
+    if (isOwner) {
+      basePayload.owner_name = editorName;
+      basePayload.owner_title = (user.custom_title || user.role_title || note.owner_title).slice(0, 150);
+      basePayload.owner_scope = user.scope;
+      basePayload.page_number = patch.page_number !== undefined ? Math.max(1, Math.floor(patch.page_number)) : note.page_number;
+    }
+
+    await updateDoc(doc(db, 'personal_notes', note.id), basePayload);
+    return { body_file_id: bodyFileId };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `personal_notes/${note.id}`);
+  }
+}
+
+export async function updatePersonalNoteCollaborators(
+  owner: PortalUser,
+  note: PersonalNote,
+  collaborators: Array<{ uid: string; full_name: string }>
+): Promise<{ uids: string[]; names: string[] }> {
+  if (note.owner_uid !== owner.uid) {
+    throw new Error('Yalnızca not sayfasının sahibi kişi davet edebilir veya çıkarabilir.');
+  }
+  const dedupMap = new Map<string, string>();
+  for (const c of collaborators) {
+    const uid = String(c.uid || '').trim().slice(0, 128);
+    if (!uid || uid === owner.uid) continue;
+    dedupMap.set(uid, String(c.full_name || 'Yetkili').trim().slice(0, 150));
+  }
+  const nextUids = Array.from(dedupMap.keys()).slice(0, 50);
+  const nextNames = nextUids.map((uid) => dedupMap.get(uid) || 'Yetkili');
+  const prevSet = new Set(note.shared_with_uids || []);
+  const newlyInvited = nextUids.filter((uid) => !prevSet.has(uid));
+
   try {
     await updateDoc(doc(db, 'personal_notes', note.id), {
-      owner_name: (user.full_name || user.username || note.owner_name).slice(0, 150),
-      owner_title: (user.custom_title || user.role_title || note.owner_title).slice(0, 150),
-      owner_scope: user.scope,
-      title: (patch.title !== undefined ? patch.title.trim() || `Sayfa ${note.page_number}` : note.title).slice(0, 200),
-      body_text: (patch.body_text !== undefined ? patch.body_text : note.body_text).slice(0, 20000),
-      page_number: patch.page_number !== undefined ? Math.max(1, Math.floor(patch.page_number)) : note.page_number,
-      attachment_ids: (patch.attachment_ids !== undefined ? patch.attachment_ids : note.attachment_ids).slice(0, 40),
+      shared_with_uids: nextUids,
+      shared_with_names: nextNames,
+      last_edited_by_name: (owner.full_name || owner.username || note.owner_name).slice(0, 150),
       updated_at: serverTimestamp(),
     });
+    if (newlyInvited.length > 0) {
+      await sendNotifications(
+        newlyInvited,
+        'duyuru',
+        `Ortak Not Daveti: ${note.title}`,
+        `${owner.full_name || owner.username} sizi "${note.title}" not sayfasına ortak çalışmak üzere davet etti.`,
+        'personal_notes'
+      );
+    }
+    return { uids: nextUids, names: nextNames };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `personal_notes/${note.id}`);
   }
@@ -7162,5 +7310,6 @@ export async function softArchivePersonalNote(
     handleFirestoreError(err, OperationType.UPDATE, `personal_notes/${note.id}`);
   }
 }
+
 
 

@@ -11,6 +11,9 @@ import {
   Search,
   Square,
   UserCheck,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
 import type { DirectoryUser, FileAttachment, PersonalNote, PortalUser } from '../types/portal';
 import {
@@ -19,8 +22,10 @@ import {
   isQueenUser,
   listAllPersonalNotesForQueen,
   listMyPersonalNotes,
+  listSharedWithMePersonalNotes,
   softArchivePersonalNote,
   updatePersonalNote,
+  updatePersonalNoteCollaborators,
   uploadFilesToFirestore,
 } from '../lib/portalStore';
 import { AttachmentList, AttachmentUploader } from './AttachmentField';
@@ -65,8 +70,9 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
     isQueen && initialInspectUid ? 'control' : 'my'
   );
 
-  // My notes state
+  // My notes & shared-with-me notes state
   const [myNotes, setMyNotes] = useState<PersonalNote[]>([]);
+  const [sharedNotes, setSharedNotes] = useState<PersonalNote[]>([]);
   const [loadingMy, setLoadingMy] = useState(true);
   const [selectedNoteId, setSelectedNoteId] = useState<string>('');
   const [draftTitle, setDraftTitle] = useState('');
@@ -78,6 +84,12 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
   const [pendingNoteSwitch, setPendingNoteSwitch] = useState<PersonalNote | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  // Invite Collaborators modal state
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [inviteDraftUids, setInviteDraftUids] = useState<string[]>([]);
+  const [savingInvites, setSavingInvites] = useState(false);
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -139,14 +151,21 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
     setDirty(false);
   };
 
-  const loadMyNotes = async (preferId?: string) => {
+  const loadNotes = async (preferId?: string) => {
     setLoadingMy(true);
     setError('');
     try {
-      const list = await listMyPersonalNotes(currentUser);
-      setMyNotes(list);
+      const [ownList, sharedList] = await Promise.all([
+        listMyPersonalNotes(currentUser),
+        listSharedWithMePersonalNotes(currentUser),
+      ]);
+      setMyNotes(ownList);
+      setSharedNotes(sharedList);
+      const combined = [...ownList, ...sharedList];
       const nextNote =
-        list.find((n) => n.id === (preferId || selectedNoteId)) || list[list.length - 1];
+        combined.find((n) => n.id === (preferId || selectedNoteId)) ||
+        ownList[ownList.length - 1] ||
+        sharedList[0];
       setSelectedNoteId(nextNote?.id || '');
       syncEditorFromNote(nextNote);
     } catch (err) {
@@ -171,19 +190,31 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
   };
 
   useEffect(() => {
-    loadMyNotes();
+    void loadNotes();
   }, [currentUser.uid]);
 
   useEffect(() => {
     if (isQueen && activeTab === 'control') {
-      loadAllNotes();
+      void loadAllNotes();
     }
   }, [isQueen, activeTab]);
 
   const activeNote = useMemo(
-    () => myNotes.find((n) => n.id === selectedNoteId),
-    [myNotes, selectedNoteId]
+    () => myNotes.find((n) => n.id === selectedNoteId) || sharedNotes.find((n) => n.id === selectedNoteId),
+    [myNotes, sharedNotes, selectedNoteId]
   );
+
+  const isActiveOwner = Boolean(activeNote && activeNote.owner_uid === currentUser.uid);
+
+  const wordCount = useMemo(() => {
+    const trimmed = draftBody.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [draftBody]);
+
+  const patchLocalNote = (noteId: string, updater: (n: PersonalNote) => PersonalNote) => {
+    setMyNotes((prev) => prev.map((n) => (n.id === noteId ? updater(n) : n)));
+    setSharedNotes((prev) => prev.map((n) => (n.id === noteId ? updater(n) : n)));
+  };
 
   const handleSelectNote = (note: PersonalNote) => {
     if (note.id === selectedNoteId) return;
@@ -238,28 +269,29 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
     setNotice('');
     try {
       const attachmentIds = draftAttachments.map((a) => a.id);
-      await updatePersonalNote(currentUser, activeNote, {
+      const { body_file_id } = await updatePersonalNote(currentUser, activeNote, {
         title: draftTitle,
         body_text: draftBody,
         attachment_ids: attachmentIds,
       });
       const nowIso = new Date().toISOString();
-      setMyNotes((prev) =>
-        prev.map((n) =>
-          n.id === activeNote.id
-            ? {
-                ...n,
-                title: draftTitle.trim() || `Sayfa ${n.page_number}`,
-                body_text: draftBody,
-                attachment_ids: attachmentIds,
-                attachments: draftAttachments,
-                updated_at: nowIso,
-              }
-            : n
-        )
-      );
+      const editorName = currentUser.full_name || currentUser.username || 'Yetkili';
+      patchLocalNote(activeNote.id, (n) => ({
+        ...n,
+        title: draftTitle.trim() || `Sayfa ${n.page_number}`,
+        body_text: draftBody,
+        body_file_id,
+        attachment_ids: attachmentIds,
+        attachments: draftAttachments,
+        last_edited_by_name: editorName,
+        updated_at: nowIso,
+      }));
       setDirty(false);
-      setNotice('Not sayfası güvenle kaydedildi.');
+      setNotice(
+        body_file_id
+          ? 'Uzun not içeriği parçalanarak eksiksiz kaydedildi.'
+          : 'Not sayfası güvenle kaydedildi.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Not sayfası kaydedilemedi.');
     } finally {
@@ -268,7 +300,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
   };
 
   const handleArchivePage = async () => {
-    if (!activeNote) return;
+    if (!activeNote || !isActiveOwner) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -276,7 +308,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
       await softArchivePersonalNote(currentUser, activeNote);
       const remaining = myNotes.filter((n) => n.id !== activeNote.id);
       setMyNotes(remaining);
-      const next = remaining[remaining.length - 1];
+      const next = remaining[remaining.length - 1] || sharedNotes[0];
       setSelectedNoteId(next?.id || '');
       syncEditorFromNote(next);
       setNotice(`"${activeNote.title}" sayfası arşive kaldırıldı.`);
@@ -284,6 +316,55 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
       setError(err instanceof Error ? err.message : 'Sayfa arşivlenemedi.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openInviteModal = () => {
+    if (!activeNote || !isActiveOwner) return;
+    setInviteDraftUids([...(activeNote.shared_with_uids || [])]);
+    setInviteSearch('');
+    setInviteOpen(true);
+  };
+
+  const toggleInviteUid = (uid: string) => {
+    setInviteDraftUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleSaveInvites = async () => {
+    if (!activeNote || !isActiveOwner) return;
+    setSavingInvites(true);
+    setError('');
+    setNotice('');
+    try {
+      const selectedCollabs = inviteDraftUids.map((uid) => {
+        const dir = directory.find((d) => d.uid === uid);
+        const fallbackIdx = (activeNote.shared_with_uids || []).indexOf(uid);
+        const fallbackName =
+          fallbackIdx >= 0 ? activeNote.shared_with_names?.[fallbackIdx] || 'Yetkili' : 'Yetkili';
+        return {
+          uid,
+          full_name: dir?.full_name || fallbackName,
+        };
+      });
+      const result = await updatePersonalNoteCollaborators(currentUser, activeNote, selectedCollabs);
+      patchLocalNote(activeNote.id, (n) => ({
+        ...n,
+        shared_with_uids: result.uids,
+        shared_with_names: result.names,
+        updated_at: new Date().toISOString(),
+      }));
+      setInviteOpen(false);
+      setNotice(
+        result.uids.length > 0
+          ? `Ortak çalışma listesi güncellendi (${result.uids.length} kişi). Yeni eklenenlere bildirim gönderildi.`
+          : 'Bu sayfa artık yalnızca size özel.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Davet listesi kaydedilemedi.');
+    } finally {
+      setSavingInvites(false);
     }
   };
 
@@ -332,28 +413,25 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
               visibility: 'private_note',
               council_id: currentUser.council_id || '',
               unit_id: currentUser.unit_id || '',
+              note_id: activeNote.id,
             },
             currentUser
           );
           const nextAtts = [...draftAttachments, ...uploaded];
           setDraftAttachments(nextAtts);
-          await updatePersonalNote(currentUser, activeNote, {
+          const { body_file_id } = await updatePersonalNote(currentUser, activeNote, {
             title: draftTitle,
             body_text: draftBody,
             attachment_ids: nextAtts.map((a) => a.id),
           });
-          setMyNotes((prev) =>
-            prev.map((n) =>
-              n.id === activeNote.id
-                ? {
-                    ...n,
-                    attachment_ids: nextAtts.map((a) => a.id),
-                    attachments: nextAtts,
-                    updated_at: new Date().toISOString(),
-                  }
-                : n
-            )
-          );
+          patchLocalNote(activeNote.id, (n) => ({
+            ...n,
+            body_file_id,
+            attachment_ids: nextAtts.map((a) => a.id),
+            attachments: nextAtts,
+            last_edited_by_name: currentUser.full_name || currentUser.username,
+            updated_at: new Date().toISOString(),
+          }));
           setDirty(false);
           setNotice('Ses kaydı nota eklendi ve kaydedildi.');
         } catch (err) {
@@ -383,6 +461,23 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
       mediaRecorderRef.current.stop();
     }
   };
+
+  const invitableMembers = useMemo(() => {
+    const q = inviteSearch.trim().toLowerCase();
+    return directory
+      .filter((d) => d.is_archived === 0 && d.uid !== currentUser.uid)
+      .filter((d) => {
+        if (!q) return true;
+        return `${d.full_name} ${d.custom_title || ''} ${d.role_title || ''} ${d.username || ''}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort(
+        (a, b) =>
+          getScopeRank(b.scope) - getScopeRank(a.scope) ||
+          a.full_name.localeCompare(b.full_name, 'tr')
+      );
+  }, [directory, currentUser.uid, inviteSearch]);
 
   // Queen Control Panel groupings (top-to-bottom by scope rank)
   const officialDirectory = useMemo(() => {
@@ -424,7 +519,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
       }
     }
 
-    const list = Array.from(map.values())
+    return Array.from(map.values())
       .filter((o) =>
         q
           ? o.full_name.toLowerCase().includes(q) || o.title.toLowerCase().includes(q)
@@ -436,8 +531,6 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
           b.noteCount - a.noteCount ||
           a.full_name.localeCompare(b.full_name, 'tr')
       );
-
-    return list;
   }, [directory, allNotes, controlSearch]);
 
   const groupedOfficials = useMemo(() => {
@@ -480,9 +573,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
             {activeTab === 'control' && isQueen ? 'Notlar Kontrolü' : 'Notlarım'}
           </h2>
           <p className="mt-1 text-xs text-[#B8BDC7]">
-            {isQueen
-              ? 'Kendi çok sayfalı notlarınızı oluşturabilir ve "Notlar Kontrolü" sekmesinden tüm yetkililerin notlarını en üstten en aşağıya inceleyebilirsiniz.'
-              : 'Bu alandaki sayfalar yalnızca size özeldir. Yazı, fotoğraf, belge ve doğrudan ses kaydı ekleyebilirsiniz.'}
+            Sınırsız uzunlukta not yazabilir, fotoğraf, belge ve ses kaydı ekleyebilir; istediğiniz sayfaya yetkili davet edip ortak proje gibi sürdürebilirsiniz.
           </p>
         </div>
 
@@ -497,7 +588,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            Notlarım ({myNotes.length})
+            Notlarım ({myNotes.length + sharedNotes.length})
           </button>
 
           {isQueen && (
@@ -552,11 +643,11 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
         </div>
       )}
 
-      {/* TAB 1: PERSONAL MULTI-PAGE NOTES */}
+      {/* TAB 1: PERSONAL + SHARED MULTI-PAGE NOTES */}
       {activeTab === 'my' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Pages Strip / Sidebar */}
-          <div className="rounded-2xl border border-[#C4C9D4]/25 bg-[#0E0C12] p-4 lg:col-span-4 xl:col-span-3 space-y-3">
+          <div className="rounded-2xl border border-[#C4C9D4]/25 bg-[#0E0C12] p-4 lg:col-span-4 xl:col-span-3 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-[#D1D5DB]">
                 Sayfalarım
@@ -575,63 +666,105 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
 
             {loadingMy ? (
               <p className="py-6 text-center text-xs text-[#9CA3AF]">Sayfalar yükleniyor...</p>
-            ) : myNotes.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#C4C9D4]/30 bg-[#070609] p-5 text-center space-y-3">
-                <p className="text-xs text-[#B8BDC7]">
-                  Henüz bir not sayfanız yok. İstediğiniz kadar sayfa açarak yazı, fotoğraf, belge ve ses kaydı tutabilirsiniz.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleAddPage}
-                  disabled={creating}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3.5 py-2 text-xs font-semibold text-[#09080C] hover:bg-white cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" />
-                  İlk Sayfayı Aç
-                </button>
-              </div>
             ) : (
-              <div className="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">
-                {myNotes.map((note) => {
-                  const isActive = note.id === selectedNoteId;
-                  return (
+              <div className="space-y-4 max-h-[68vh] overflow-y-auto pr-1">
+                {myNotes.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#C4C9D4]/30 bg-[#070609] p-4 text-center space-y-3">
+                    <p className="text-xs text-[#B8BDC7]">
+                      Henüz bir not sayfanız yok. İstediğiniz kadar sayfa açabilirsiniz.
+                    </p>
                     <button
-                      key={note.id}
                       type="button"
-                      onClick={() => handleSelectNote(note)}
-                      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        isActive
-                          ? 'border-white bg-[#1B1624] text-white'
-                          : 'border-[#C4C9D4]/20 bg-[#070609] text-[#D1D5DB] hover:border-white/40 hover:text-white'
-                      }`}
+                      onClick={handleAddPage}
+                      disabled={creating}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3.5 py-2 text-xs font-semibold text-[#09080C] hover:bg-white cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold truncate">{note.title}</span>
-                        <span className="text-[10px] font-mono tabular-nums text-[#9CA3AF] shrink-0">
-                          S.{note.page_number}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-[#9CA3AF]">
-                        <span className="truncate">
-                          {note.body_text
-                            ? note.body_text.slice(0, 40)
-                            : note.attachments.length > 0
-                              ? `${note.attachments.length} ek / medya`
-                              : 'Boş sayfa'}
-                        </span>
-                      </div>
+                      <Plus className="h-4 w-4" />
+                      İlk Sayfayı Aç
                     </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={handleAddPage}
-                  disabled={creating}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#C4C9D4]/35 bg-[#070609] px-3 py-2 text-xs font-medium text-[#D1D5DB] hover:border-white hover:text-white cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Bir Sayfa Daha Ekle
-                </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {myNotes.map((note) => {
+                      const isActive = note.id === selectedNoteId;
+                      const sharedCount = note.shared_with_uids?.length || 0;
+                      return (
+                        <button
+                          key={note.id}
+                          type="button"
+                          onClick={() => handleSelectNote(note)}
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-white bg-[#1B1624] text-white'
+                              : 'border-[#C4C9D4]/20 bg-[#070609] text-[#D1D5DB] hover:border-white/40 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold truncate">{note.title}</span>
+                            <span className="text-[10px] font-mono tabular-nums text-[#9CA3AF] shrink-0">
+                              S.{note.page_number}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-[#9CA3AF]">
+                            <span className="truncate">
+                              {note.body_text
+                                ? note.body_text.slice(0, 36)
+                                : note.attachments.length > 0
+                                  ? `${note.attachments.length} ek / medya`
+                                  : 'Boş sayfa'}
+                            </span>
+                            {sharedCount > 0 && (
+                              <span className="inline-flex items-center gap-1 text-[#EAECEF] shrink-0">
+                                <Users className="h-3 w-3" />
+                                {sharedCount}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={handleAddPage}
+                      disabled={creating}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#C4C9D4]/35 bg-[#070609] px-3 py-2 text-xs font-medium text-[#D1D5DB] hover:border-white hover:text-white cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Bir Sayfa Daha Ekle
+                    </button>
+                  </div>
+                )}
+
+                {sharedNotes.length > 0 && (
+                  <div className="space-y-1.5 border-t border-[#C4C9D4]/20 pt-3">
+                    <div className="px-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
+                      <Users className="h-3 w-3" />
+                      Benimle Paylaşılanlar ({sharedNotes.length})
+                    </div>
+                    {sharedNotes.map((note) => {
+                      const isActive = note.id === selectedNoteId;
+                      return (
+                        <button
+                          key={note.id}
+                          type="button"
+                          onClick={() => handleSelectNote(note)}
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-white bg-[#1B1624] text-white'
+                              : 'border-[#C4C9D4]/20 bg-[#070609] text-[#D1D5DB] hover:border-white/40 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold truncate">{note.title}</span>
+                          </div>
+                          <div className="mt-1 text-[10px] text-[#9CA3AF] truncate">
+                            Sahibi: {note.owner_name}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -648,22 +781,51 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
             ) : (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C4C9D4]/20 pb-3">
-                  <div className="flex items-center gap-2 text-xs text-[#9CA3AF] font-mono tabular-nums">
-                    <span>Sayfa {activeNote.page_number}</span>
-                    <span>·</span>
-                    <span>Son güncelleme: {(activeNote.updated_at || '').slice(0, 16).replace('T', ' ')}</span>
-                    {dirty && <span className="text-amber-300 font-sans">· Kaydedilmemiş değişiklik</span>}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#9CA3AF] font-mono tabular-nums">
+                      <span>{isActiveOwner ? `Sayfa ${activeNote.page_number}` : `Ortak Not · Sahibi: ${activeNote.owner_name}`}</span>
+                      <span>·</span>
+                      <span>{(activeNote.updated_at || '').slice(0, 16).replace('T', ' ')}</span>
+                      {activeNote.last_edited_by_name && (
+                        <>
+                          <span>·</span>
+                          <span className="font-sans text-[#B8BDC7]">Son düzenleyen: {activeNote.last_edited_by_name}</span>
+                        </>
+                      )}
+                      {dirty && <span className="text-amber-300 font-sans">· Kaydedilmemiş değişiklik</span>}
+                    </div>
+                    {(activeNote.shared_with_names?.length || 0) > 0 && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#E5E7EB]">
+                        <Users className="h-3.5 w-3.5 text-[#D1D5DB] shrink-0" />
+                        <span>
+                          Ortaklar: {activeNote.shared_with_names.join(', ')}
+                        </span>
+                      </div>
+                    )}
                   </div>
+
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleArchivePage}
-                      disabled={saving}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/45 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Archive className="h-3.5 w-3.5" />
-                      Sayfayı Arşivle
-                    </button>
+                    {isActiveOwner && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={openInviteModal}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAECEF]/55 bg-[#17131E] px-3 py-1.5 text-xs font-semibold text-white hover:border-white cursor-pointer"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Kişi Davet Et
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleArchivePage}
+                          disabled={saving}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/45 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          Sayfayı Arşivle
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={handleSave}
@@ -678,7 +840,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-[#D1D5DB]">
-                    Sayfa Başlığı
+                    Sayfa / Proje Başlığı
                   </label>
                   <input
                     type="text"
@@ -693,17 +855,20 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[#D1D5DB]">
-                    Not İçeriği
-                  </label>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-[#D1D5DB]">Not İçeriği</label>
+                    <span className="text-[11px] font-mono tabular-nums text-[#9CA3AF]">
+                      {draftBody.length.toLocaleString('tr-TR')} karakter · {wordCount.toLocaleString('tr-TR')} kelime · Uzunluk sınırı yok
+                    </span>
+                  </div>
                   <textarea
-                    rows={10}
+                    rows={14}
                     value={draftBody}
                     onChange={(e) => {
                       setDraftBody(e.target.value);
                       setDirty(true);
                     }}
-                    placeholder="Notlarınızı doğrudan buraya yazın..."
+                    placeholder="İstediğiniz kadar yazın — uzun proje notları otomatik olarak parçalanıp güvenle saklanır..."
                     className="w-full rounded-lg border border-[#C4C9D4]/30 bg-[#070609] px-3 py-2.5 text-sm leading-relaxed text-white placeholder:text-[#9CA3AF] focus:border-white focus:outline-none"
                   />
                 </div>
@@ -760,7 +925,8 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                     visibility="private_note"
                     councilId={currentUser.council_id || ''}
                     unitId={currentUser.unit_id || ''}
-                    label="Fotoğraf, Belge veya Ses Dosyası Ekle (Yalnızca size ve Cadıların Kraliçesi'ne görünür)"
+                    noteId={activeNote.id}
+                    label="Fotoğraf, Belge veya Ses Dosyası Ekle (Yalnızca size, davet ettiklerinize ve Cadıların Kraliçesi'ne görünür)"
                     accept="image/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv"
                   />
                 </div>
@@ -860,9 +1026,16 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                         className="rounded-xl border border-[#C4C9D4]/25 bg-[#070609] p-4 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C4C9D4]/15 pb-2">
-                          <h4 className="text-sm font-semibold text-white">
-                            Sayfa {note.page_number} — {note.title}
-                          </h4>
+                          <div>
+                            <h4 className="text-sm font-semibold text-white">
+                              Sayfa {note.page_number} — {note.title}
+                            </h4>
+                            {(note.shared_with_names?.length || 0) > 0 && (
+                              <p className="text-[11px] text-[#B8BDC7]">
+                                Ortaklar: {note.shared_with_names.join(', ')}
+                              </p>
+                            )}
+                          </div>
                           <span className="text-[11px] font-mono tabular-nums text-[#9CA3AF]">
                             {(note.updated_at || note.created_at).slice(0, 16).replace('T', ' ')}
                           </span>
@@ -881,6 +1054,104 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* INVITE COLLABORATORS MODAL */}
+      {inviteOpen && activeNote && isActiveOwner && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setInviteOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-[#C4C9D4]/40 bg-[#0E0C12] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#C4C9D4]/20 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">Not Sayfasına Kişi Davet Et</h3>
+                <p className="mt-0.5 text-xs text-[#B8BDC7]">
+                  &ldquo;{activeNote.title}&rdquo; sayfasına seçtiğiniz yetkililer erişebilir ve birlikte düzenleme yapabilir.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteOpen(false)}
+                className="rounded-lg p-1 text-[#9CA3AF] hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9CA3AF]" />
+              <input
+                type="text"
+                value={inviteSearch}
+                onChange={(e) => setInviteSearch(e.target.value)}
+                placeholder="Yetkili veya üye adı ara..."
+                className="w-full rounded-lg border border-[#C4C9D4]/30 bg-[#070609] py-2 pl-8 pr-3 text-xs text-white placeholder:text-[#9CA3AF] focus:border-white focus:outline-none"
+              />
+            </div>
+
+            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+              {invitableMembers.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#9CA3AF]">
+                  Aramaya uygun yetkili bulunamadı.
+                </p>
+              ) : (
+                invitableMembers.map((m) => {
+                  const checked = inviteDraftUids.includes(m.uid);
+                  return (
+                    <label
+                      key={m.uid}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-white bg-[#1B1624] text-white'
+                          : 'border-[#C4C9D4]/20 bg-[#070609] text-[#E5E7EB] hover:border-white/40'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{m.full_name}</div>
+                        <div className="text-[11px] text-[#9CA3AF] truncate">
+                          {m.custom_title || m.role_title || 'Üye'}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleInviteUid(m.uid)}
+                        className="h-4 w-4 accent-[#EAECEF] shrink-0"
+                      />
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-[#C4C9D4]/20 pt-3">
+              <span className="text-xs text-[#B8BDC7] font-mono tabular-nums">
+                {inviteDraftUids.length} kişi seçili
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(false)}
+                  className="rounded-lg border border-[#C4C9D4]/30 bg-[#0B090E] px-3 py-1.5 text-xs text-[#E5E7EB] hover:border-white cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveInvites}
+                  disabled={savingInvites}
+                  className="rounded-lg border border-white bg-[#EAECEF] px-4 py-1.5 text-xs font-semibold text-[#09080C] hover:bg-white disabled:opacity-50 cursor-pointer"
+                >
+                  {savingInvites ? 'Kaydediliyor...' : 'Davet Listesini Kaydet'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
