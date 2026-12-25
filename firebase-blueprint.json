@@ -931,6 +931,79 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "thread_id", "owner_uid", "role", "content_text", "input_mode", "created_at"]
+    },
+    "HighCouncilRoomMember": {
+      "title": "HighCouncilRoomMember",
+      "description": "Explicitly invited member granted access to the private High Council chat and voice meeting room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "full_name": { "type": "string", "maxLength": 150 },
+        "role_title": { "type": "string", "maxLength": 150 },
+        "added_by_uid": { "type": "string", "maxLength": 128 },
+        "added_by_name": { "type": "string", "maxLength": 150 },
+        "is_active": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "full_name", "added_by_uid", "added_by_name", "is_active", "created_at", "updated_at"]
+    },
+    "HighCouncilRoomMessage": {
+      "title": "HighCouncilRoomMessage",
+      "description": "Immutable chat message inside the private High Council room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sender_uid": { "type": "string", "maxLength": 128 },
+        "sender_name": { "type": "string", "maxLength": 150 },
+        "sender_title": { "type": "string", "maxLength": 150 },
+        "content_text": { "type": "string", "maxLength": 10000 },
+        "message_type": { "type": "string", "enum": ["text", "meeting_event", "attachment"] },
+        "meeting_id": { "type": "string", "maxLength": 128 },
+        "attachment_ids": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sender_uid", "sender_name", "content_text", "message_type", "created_at"]
+    },
+    "HighCouncilMeeting": {
+      "title": "HighCouncilMeeting",
+      "description": "Monthly-archived High Council voice meeting with audio recording attachments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "period_month": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "started_by_uid": { "type": "string", "maxLength": 128 },
+        "started_by_name": { "type": "string", "maxLength": 150 },
+        "started_at": { "type": "string", "format": "date-time" },
+        "ended_at": { "type": "string", "format": "date-time" },
+        "duration_sec": { "type": "number" },
+        "participant_names": { "type": "array" },
+        "audio_attachment_ids": { "type": "array" },
+        "transcript_count": { "type": "number" },
+        "summary_notes": { "type": "string", "maxLength": 8000 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "period_month", "status", "started_by_uid", "started_by_name", "started_at", "duration_sec", "transcript_count", "created_at", "updated_at"]
+    },
+    "HighCouncilTranscriptEntry": {
+      "title": "HighCouncilTranscriptEntry",
+      "description": "Immutable speaker-attributed transcript line recorded during a High Council voice meeting.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "meeting_id": { "type": "string", "maxLength": 128 },
+        "speaker_uid": { "type": "string", "maxLength": 128 },
+        "speaker_name": { "type": "string", "maxLength": 150 },
+        "speaker_title": { "type": "string", "maxLength": 150 },
+        "spoken_text": { "type": "string", "maxLength": 4000 },
+        "source": { "type": "string", "enum": ["auto_stt", "manual_note"] },
+        "timestamp_label": { "type": "string", "maxLength": 20 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "meeting_id", "speaker_uid", "speaker_name", "spoken_text", "source", "timestamp_label", "created_at"]
     }
   },
   "firestore": {
@@ -974,6 +1047,10 @@
     "/exam_activity_logs/{logId}": { "schema": { "$ref": "#/entities/ExamActivityLog" }, "description": "External exam application login and movement logs" },
     "/assistant_profiles/{uid}": { "schema": { "$ref": "#/entities/AssistantProfile" }, "description": "Per-official customizable AI assistant profile" },
     "/assistant_threads/{threadId}": { "schema": { "$ref": "#/entities/AssistantThread" }, "description": "Strictly private AI assistant conversation threads; readable by owner and Cadıların Kraliçesi only" },
-    "/assistant_messages/{msgId}": { "schema": { "$ref": "#/entities/AssistantMessage" }, "description": "Immutable AI assistant messages and voice/video session logs; readable by owner and Cadıların Kraliçesi only" }
+    "/assistant_messages/{msgId}": { "schema": { "$ref": "#/entities/AssistantMessage" }, "description": "Immutable AI assistant messages and voice/video session logs; readable by owner and Cadıların Kraliçesi only" },
+    "/hc_members/{memberUid}": { "schema": { "$ref": "#/entities/HighCouncilRoomMember" }, "description": "Explicitly invited members of the private High Council room" },
+    "/hc_messages/{msgId}": { "schema": { "$ref": "#/entities/HighCouncilRoomMessage" }, "description": "Immutable chat messages in the private High Council room" },
+    "/hc_meetings/{meetingId}": { "schema": { "$ref": "#/entities/HighCouncilMeeting" }, "description": "Monthly-archived High Council voice meetings" },
+    "/hc_meeting_transcripts/{entryId}": { "schema": { "$ref": "#/entities/HighCouncilTranscriptEntry" }, "description": "Immutable speaker-attributed meeting transcript lines" }
   }
 }

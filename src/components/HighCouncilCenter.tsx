@@ -11,6 +11,8 @@ import {
   ExternalLink,
   FileText,
   Layers,
+  MessageSquare,
+  PhoneCall,
   RotateCcw,
   Search,
   Trash2,
@@ -30,8 +32,9 @@ import {
   type CollectedArchiveData,
   type SaleArchiveKind,
 } from '../lib/portalStore';
-import type { FileAttachment, PortalUser, SaleRecord } from '../types/portal';
+import type { DirectoryUser, FileAttachment, PortalUser, SaleRecord } from '../types/portal';
 import { AttachmentList } from './AttachmentField';
+import HighCouncilRoomView from './HighCouncilRoomView';
 import { SaleEditModal } from './SaleEditModal';
 
 interface ArchiveItem {
@@ -89,6 +92,7 @@ interface ArchiveItem {
 
 interface HighCouncilCenterProps {
   currentUser: PortalUser;
+  directory?: DirectoryUser[];
   onOpenCouncil?: (councilId: string) => void;
   onOpenUnit?: (unitId: string) => void;
 }
@@ -104,9 +108,11 @@ type RecordTab =
 
 export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
   currentUser,
+  directory = [],
   onOpenCouncil,
   onOpenUnit,
 }) => {
+  const [centerTab, setCenterTab] = useState<'archive' | 'room' | 'history'>('archive');
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedCouncilId, setSelectedCouncilId] = useState<string | null>(null);
@@ -483,18 +489,23 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
         <div>
           <div className="flex items-center gap-2 text-xs text-[#E5E7EB] mb-1">
             <Crown className="w-4 h-4 text-[#EAECEF]" />
-            <span>KURUL VE BİRİM KAYIT ARŞİVİ</span>
+            <span>YÜKSEK KONSEY MERKEZİ</span>
           </div>
           <h2 className="font-serif text-3xl font-semibold text-white">
-            Yüksek Konsey Arşivi
+            {centerTab === 'archive'
+              ? 'Yüksek Konsey Arşivi'
+              : centerTab === 'room'
+                ? 'Konsey Sohbet ve Sesli Toplantı'
+                : 'Toplantı Geçmişi ve Kayıtlar'}
           </h2>
           <p className="text-sm text-[#B8BDC7] mt-1">
-            Yalnızca kurulların ve birimlerin yüklediği raporlar, satışlar, gelişmeler, mali
-            kayıtlar ve belgeler burada toplanır; birim, kurul veya tümünü toplu olarak
-            indirebilirsiniz.
+            {centerTab === 'archive'
+              ? 'Yalnızca kurulların ve birimlerin yüklediği raporlar, satışlar, gelişmeler, mali kayıtlar ve belgeler burada toplanır; birim, kurul veya tümünü toplu olarak indirebilirsiniz.'
+              : 'Yalnızca Yüksek Konsey mensupları ve yetkilendirilen üyelerin erişebildiği gizli yazışma, canlı sesli görüşme ve aylık toplantı arşivi.'}
           </p>
         </div>
 
+        {centerTab === 'archive' && (
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={selectedMonth}
@@ -537,7 +548,58 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             </span>
           </button>
         </div>
+        )}
       </div>
+
+      {/* Primary Section Tabs */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setCenterTab('archive')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            centerTab === 'archive'
+              ? 'bg-[#EAECEF] text-[#09080C]'
+              : 'border border-[#C4C9D4]/30 bg-[#0B090E] text-[#E5E7EB] hover:border-white'
+          }`}
+        >
+          <Archive className="w-3.5 h-3.5" />
+          <span>Konsey Arşivi</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setCenterTab('room')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            centerTab === 'room'
+              ? 'bg-[#EAECEF] text-[#09080C]'
+              : 'border border-[#C4C9D4]/30 bg-[#0B090E] text-[#E5E7EB] hover:border-white'
+          }`}
+        >
+          <PhoneCall className="w-3.5 h-3.5" />
+          <span>Konsey Sohbet &amp; Sesli Toplantı</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setCenterTab('history')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            centerTab === 'history'
+              ? 'bg-[#EAECEF] text-[#09080C]'
+              : 'border border-[#C4C9D4]/30 bg-[#0B090E] text-[#E5E7EB] hover:border-white'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>Toplantı Geçmişi &amp; Kayıtlar</span>
+        </button>
+      </div>
+
+      {centerTab !== 'archive' ? (
+        <HighCouncilRoomView
+          currentUser={currentUser}
+          directory={directory}
+          initialTab={centerTab === 'history' ? 'history' : 'room'}
+          hideInnerTabs
+        />
+      ) : (
+        <>
 
       {error && (
         <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/50 text-xs text-rose-200">
@@ -1217,6 +1279,8 @@ export const HighCouncilCenter: React.FC<HighCouncilCenterProps> = ({
             setNotice(`"${updatedName}" satış kaydı başarıyla güncellendi.`);
           }}
         />
+      )}
+        </>
       )}
     </div>
   );

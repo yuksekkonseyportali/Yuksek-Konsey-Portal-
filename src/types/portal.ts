@@ -830,3 +830,59 @@ export interface AssistantMessage {
   tool_actions?: AssistantToolAction[];
   created_at: string;
 }
+
+export interface HighCouncilRoomMember {
+  uid: string;
+  full_name: string;
+  role_title: string;
+  added_by_uid: string;
+  added_by_name: string;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HighCouncilRoomMessage {
+  id: string;
+  sender_uid: string;
+  sender_name: string;
+  sender_title: string;
+  content_text: string;
+  message_type: 'text' | 'meeting_event' | 'attachment';
+  meeting_id?: string;
+  attachment_ids?: string[];
+  attachments: FileAttachment[];
+  created_at: string;
+}
+
+export interface HighCouncilMeeting {
+  id: string;
+  title: string;
+  period_month: string; // YYYY-MM
+  status: 'active' | 'ended';
+  started_by_uid: string;
+  started_by_name: string;
+  started_at: string;
+  ended_at: string;
+  duration_sec: number;
+  participant_names: string[];
+  audio_attachment_ids: string[];
+  audio_attachments?: FileAttachment[];
+  transcript_count: number;
+  summary_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HighCouncilTranscriptEntry {
+  id: string;
+  meeting_id: string;
+  speaker_uid: string;
+  speaker_name: string;
+  speaker_title: string;
+  spoken_text: string;
+  source: 'auto_stt' | 'manual_note';
+  timestamp_label: string;
+  created_at: string;
+}
+

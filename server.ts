@@ -18,6 +18,7 @@ import {
   type SaleExportPayload,
 } from './server/pdfExport.ts';
 import { registerAssistantRoutes } from './server/assistantRouter.ts';
+import { registerHighCouncilRoutes } from './server/highCouncilRouter.ts';
 
 const adminApp =
   getApps()[0] ??
@@ -397,6 +398,7 @@ async function startServer() {
   const port = Number(process.env.PORT || 3000);
   const httpServer = http.createServer(app);
   registerAssistantRoutes(app, httpServer, verifyFirebaseBearer, adminApp);
+  registerHighCouncilRoutes(app, httpServer, verifyFirebaseBearer, adminApp);
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

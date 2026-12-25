@@ -1,0 +1,2178 @@
+import {
+  Archive,
+  Check,
+  Clock,
+  Download,
+  FileAudio,
+  FileText,
+  Headphones,
+  Mic,
+  MicOff,
+  Paperclip,
+  PhoneCall,
+  PhoneOff,
+  Plus,
+  Search,
+  Send,
+  Shield,
+  Users,
+  X,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  addMeetingTranscriptEntry,
+  buildDefaultMeetingTitle,
+  createHcMeeting,
+  exportHcMeetingPdf,
+  formatClockLabel,
+  formatDurationClock,
+  formatTurkishMonthLabel,
+  listHcMembers,
+  listMeetingTranscripts,
+  sendHcMessage,
+  subscribeHcMeetings,
+  subscribeHcMessages,
+  subscribeMeetingTranscripts,
+  transcribeHcAudioTurn,
+  updateHcMeeting,
+  uploadHcBlob,
+  uploadHcFiles,
+  upsertHcMember,
+} from '../lib/highCouncilClient';
+import {
+  fetchFileBlob,
+  fetchFileObjectUrl,
+  formatDateTime,
+  getFreshIdToken,
+  isFullViewerUser,
+} from '../lib/portalStore';
+import type {
+  DirectoryUser,
+  FileAttachment,
+  HighCouncilMeeting,
+  HighCouncilRoomMember,
+  HighCouncilRoomMessage,
+  HighCouncilTranscriptEntry,
+  PortalUser,
+} from '../types/portal';
+
+interface HighCouncilRoomViewProps {
+  currentUser: PortalUser;
+  directory: DirectoryUser[];
+  initialTab?: 'room' | 'history';
+  hideInnerTabs?: boolean;
+}
+
+interface OnlinePresenceUser {
+  uid: string;
+  full_name: string;
+  role_title: string;
+  inCall: boolean;
+}
+
+interface CallParticipant {
+  connId: string;
+  uid: string;
+  full_name: string;
+  role_title: string;
+  muted: boolean;
+  speaking: boolean;
+}
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
+const MAX_AUDIO_SEGMENT_BYTES = 16 * 1024 * 1024;
+const AUDIO_BITRATE = 48_000;
+const VAD_THRESHOLD = 0.022;
+const VAD_SILENCE_STOP_MS = 1150;
+const VAD_MAX_TURN_MS = 18_000;
+
+function pickAudioMimeType(): { mimeType: string; ext: string } {
+  const candidates = [
+    { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
+    { mimeType: 'audio/webm', ext: 'webm' },
+    { mimeType: 'audio/mp4', ext: 'm4a' },
+    { mimeType: 'audio/ogg;codecs=opus', ext: 'ogg' },
+  ];
+  if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+    }
+  }
+  return { mimeType: '', ext: 'webm' };
+}
+
+function normalizeAudioMime(rawMime: string): { mimeType: string; ext: string } {
+  const base = (rawMime || 'audio/webm').split(';')[0].trim().toLowerCase();
+  if (base.includes('mp4') || base.includes('m4a')) return { mimeType: 'audio/mp4', ext: 'm4a' };
+  if (base.includes('ogg')) return { mimeType: 'audio/ogg', ext: 'ogg' };
+  return { mimeType: 'audio/webm', ext: 'webm' };
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function formatBytesShort(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'dosya';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function HcAudioPlayer({ attachment }: { attachment: FileAttachment }) {
+  const [url, setUrl] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [err, setErr] = useState('');
+
+  const handleLoad = async () => {
+    if (url || loading) return;
+    setLoading(true);
+    setErr('');
+    try {
+      const objUrl = await fetchFileObjectUrl(attachment.id);
+      setUrl(objUrl);
+    } catch {
+      setErr('Ses kaydı yüklenemedi.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    setErr('');
+    try {
+      const { meta, blob } = await fetchFileBlob(attachment.id);
+      const safeName = meta.original_name || attachment.original_name || 'yuksek-konsey-ses.webm';
+      triggerDownload(blob, safeName);
+    } catch {
+      setErr('Ses dosyası indirilemedi.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-[#C4C9D4]/20 bg-[#070609]/80 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-[#EAECEF]">
+          <FileAudio className="h-3.5 w-3.5 shrink-0 text-[#C4C9D4]" />
+          <span className="truncate font-medium">{attachment.original_name}</span>
+          <span className="shrink-0 font-mono text-[11px] text-[#9A9FA8] tabular-nums">
+            · {formatBytesShort(attachment.size_bytes)}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {!url && (
+            <button
+              type="button"
+              onClick={handleLoad}
+              disabled={loading}
+              className="rounded border border-[#C4C9D4]/25 px-2.5 py-1 text-[11px] font-medium text-[#EAECEF] transition hover:bg-[#46034D]/60 disabled:opacity-50"
+            >
+              {loading ? 'Yükleniyor...' : 'Dinle'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={downloading}
+            className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
+          >
+            <Download className="h-3 w-3" />
+            {downloading ? 'İniyor...' : 'Ses İndir'}
+          </button>
+        </div>
+      </div>
+      {url && (
+        <audio
+          controls
+          preload="metadata"
+          src={url}
+          className="mt-2 h-9 w-full accent-[#680571]"
+        />
+      )}
+      {err && <p className="mt-1 text-[11px] text-rose-300">{err}</p>}
+    </div>
+  );
+}
+
+export default function HighCouncilRoomView({
+  currentUser,
+  directory,
+  initialTab = 'room',
+  hideInnerTabs = false,
+}: HighCouncilRoomViewProps) {
+  const canManageMembers = isFullViewerUser(currentUser);
+  const [innerTab, setInnerTab] = useState<'room' | 'history'>(initialTab);
+
+  useEffect(() => {
+    setInnerTab(initialTab);
+  }, [initialTab]);
+
+  // Data state
+  const [messages, setMessages] = useState<HighCouncilRoomMessage[]>([]);
+  const [meetings, setMeetings] = useState<HighCouncilMeeting[]>([]);
+  const [members, setMembers] = useState<HighCouncilRoomMember[]>([]);
+  const [showMemberModal, setShowMemberModal] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberBusyUid, setMemberBusyUid] = useState('');
+
+  // Chat composer
+  const [draftMsg, setDraftMsg] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Toast / notice
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const flash = useCallback((type: 'ok' | 'err', text: string) => {
+    setNotice({ type, text });
+    window.setTimeout(() => {
+      setNotice((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  // Presence & WebSocket signaling state
+  const [wsConnected, setWsConnected] = useState(false);
+  const [onlineUsers, setOnlineUsers] = useState<OnlinePresenceUser[]>([]);
+  const [serverActiveMeetingId, setServerActiveMeetingId] = useState<string | null>(null);
+  const [serverActiveMeetingTitle, setServerActiveMeetingTitle] = useState<string | null>(null);
+  const [callParticipants, setCallParticipants] = useState<CallParticipant[]>([]);
+  const wsRef = useRef<WebSocket | null>(null);
+  const myConnIdRef = useRef<string>('');
+  const reconnectTimerRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
+
+  // Active call state
+  const [inCall, setInCall] = useState(false);
+  const [activeMeeting, setActiveMeeting] = useState<HighCouncilMeeting | null>(null);
+  const [customMeetingTitle, setCustomMeetingTitle] = useState('');
+  const [isMuted, setIsMuted] = useState(false);
+  const [callElapsedSec, setCallElapsedSec] = useState(0);
+  const [callBusy, setCallBusy] = useState(false);
+  const [liveTranscripts, setLiveTranscripts] = useState<HighCouncilTranscriptEntry[]>([]);
+  const [manualNoteDraft, setManualNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const [recordingBytes, setRecordingBytes] = useState(0);
+  const [recordingSegmentsSaved, setRecordingSegmentsSaved] = useState(0);
+  const [transcribingNow, setTranscribingNow] = useState(false);
+
+  // Refs for WebRTC + Mixed Audio Recording + Per-Speaker VAD
+  const inCallRef = useRef(false);
+  const isMutedRef = useRef(false);
+  const activeMeetingRef = useRef<HighCouncilMeeting | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const localGainRef = useRef<GainNode | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const peerConnsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+  const remoteAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const remoteSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
+  const mixedRecorderRef = useRef<MediaRecorder | null>(null);
+  const mixedChunksRef = useRef<Blob[]>([]);
+  const mixedMimeRef = useRef<{ mimeType: string; ext: string }>({ mimeType: 'audio/webm', ext: 'webm' });
+  const segmentBytesRef = useRef(0);
+  const segmentIndexRef = useRef(1);
+  const uploadedAudioIdsRef = useRef<string[]>([]);
+  const rollingOverRef = useRef(false);
+  const callStartedAtMsRef = useRef(0);
+  const seenParticipantNamesRef = useRef<Set<string>>(new Set());
+
+  // VAD refs
+  const vadRafRef = useRef<number | null>(null);
+  const vadRecorderRef = useRef<MediaRecorder | null>(null);
+  const vadChunksRef = useRef<Blob[]>([]);
+  const vadSpeakingRef = useRef(false);
+  const vadSpeechStartMsRef = useRef(0);
+  const vadLastLoudMsRef = useRef(0);
+  const vadLoudStreakRef = useRef(0);
+  const vadTurnStartedLabelRef = useRef('');
+
+  // History view state
+  const [historyMonth, setHistoryMonth] = useState('all');
+  const [historySearch, setHistorySearch] = useState('');
+  const [expandedMeetingId, setExpandedMeetingId] = useState<string>('');
+  const [historyTranscripts, setHistoryTranscripts] = useState<Record<string, HighCouncilTranscriptEntry[]>>({});
+  const [loadingTranscriptId, setLoadingTranscriptId] = useState('');
+  const [exportingPdfId, setExportingPdfId] = useState('');
+  const [editingSummaryId, setEditingSummaryId] = useState('');
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [savingSummary, setSavingSummary] = useState(false);
+
+  useEffect(() => {
+    inCallRef.current = inCall;
+  }, [inCall]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    activeMeetingRef.current = activeMeeting;
+  }, [activeMeeting]);
+
+  const sendWs = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // ignore send errors
+    }
+  }, []);
+
+  // Load allowlist members for managers
+  const refreshMembers = useCallback(async () => {
+    if (!canManageMembers) return;
+    try {
+      const list = await listHcMembers();
+      setMembers(list);
+    } catch {
+      // ignore transient error
+    }
+  }, [canManageMembers]);
+
+  useEffect(() => {
+    void refreshMembers();
+  }, [refreshMembers]);
+
+  // Subscribe to messages & meetings
+  useEffect(() => {
+    const unsubMsg = subscribeHcMessages(
+      (rows) => setMessages(rows),
+      () => flash('err', 'Yüksek Konsey mesajları alınamadı.')
+    );
+    const unsubMeet = subscribeHcMeetings(
+      (rows) => setMeetings(rows),
+      () => flash('err', 'Toplantı geçmişi alınamadı.')
+    );
+    return () => {
+      unsubMsg();
+      unsubMeet();
+    };
+  }, [flash]);
+
+  // Auto scroll chat
+  useEffect(() => {
+    if (innerTab === 'room') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, innerTab]);
+
+  // Live transcripts subscription during active call
+  useEffect(() => {
+    if (!activeMeeting?.id) {
+      setLiveTranscripts([]);
+      return;
+    }
+    const unsub = subscribeMeetingTranscripts(activeMeeting.id, (rows) => {
+      setLiveTranscripts(rows);
+    });
+    return () => unsub();
+  }, [activeMeeting?.id]);
+
+  // Elapsed timer while in call
+  useEffect(() => {
+    if (!inCall) {
+      setCallElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const started = callStartedAtMsRef.current || Date.now();
+      setCallElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [inCall]);
+
+  // Attach remote audio stream into mixer + audio element
+  const attachRemoteAudio = useCallback((connId: string, stream: MediaStream) => {
+    remoteStreamsRef.current.set(connId, stream);
+    let audioEl = remoteAudioElsRef.current.get(connId);
+    if (!audioEl) {
+      audioEl = document.createElement('audio');
+      audioEl.autoplay = true;
+      audioEl.setAttribute('playsinline', 'true');
+      audioEl.style.display = 'none';
+      document.body.appendChild(audioEl);
+      remoteAudioElsRef.current.set(connId, audioEl);
+    }
+    audioEl.srcObject = stream;
+    void audioEl.play().catch(() => {
+      // autoplay handled after user gesture
+    });
+
+    if (audioCtxRef.current && mixDestRef.current) {
+      const prevSrc = remoteSourcesRef.current.get(connId);
+      if (prevSrc) {
+        try {
+          prevSrc.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        const src = audioCtxRef.current.createMediaStreamSource(stream);
+        src.connect(mixDestRef.current);
+        remoteSourcesRef.current.set(connId, src);
+      } catch {
+        // ignore if audio context closed
+      }
+    }
+  }, []);
+
+  const detachPeer = useCallback((connId: string) => {
+    const pc = peerConnsRef.current.get(connId);
+    if (pc) {
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
+      peerConnsRef.current.delete(connId);
+    }
+    const src = remoteSourcesRef.current.get(connId);
+    if (src) {
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+      remoteSourcesRef.current.delete(connId);
+    }
+    const el = remoteAudioElsRef.current.get(connId);
+    if (el) {
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        // ignore
+      }
+      remoteAudioElsRef.current.delete(connId);
+    }
+    remoteStreamsRef.current.delete(connId);
+  }, []);
+
+  const createPeerConnection = useCallback(
+    (targetConnId: string) => {
+      const existing = peerConnsRef.current.get(targetConnId);
+      if (existing) return existing;
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      peerConnsRef.current.set(targetConnId, pc);
+
+      if (localStreamRef.current) {
+        localStreamRef.current.getAudioTracks().forEach((track) => {
+          pc.addTrack(track, localStreamRef.current!);
+        });
+      }
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          sendWs({
+            type: 'rtc_ice',
+            targetConnId,
+            candidate: ev.candidate.toJSON(),
+          });
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const stream = ev.streams[0] || new MediaStream([ev.track]);
+        attachRemoteAudio(targetConnId, stream);
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          detachPeer(targetConnId);
+        }
+      };
+
+      return pc;
+    },
+    [attachRemoteAudio, detachPeer, sendWs]
+  );
+
+  // Upload current mixed audio buffer segment
+  const flushAndUploadMixedAudio = useCallback(
+    async (meeting: HighCouncilMeeting | null, restartRecorder: boolean): Promise<string[]> => {
+      const recorder = mixedRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        await new Promise<void>((resolve) => {
+          const origStop = recorder.onstop;
+          recorder.onstop = (ev) => {
+            if (typeof origStop === 'function') origStop.call(recorder, ev);
+            resolve();
+          };
+          try {
+            recorder.stop();
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      const chunks = mixedChunksRef.current.slice();
+      mixedChunksRef.current = [];
+      segmentBytesRef.current = 0;
+
+      if (chunks.length > 0 && meeting) {
+        const { mimeType, ext } = normalizeAudioMime(mixedMimeRef.current.mimeType);
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size > 1500) {
+          const segNo = segmentIndexRef.current++;
+          const safeTitle = (meeting.title || 'konsey-toplanti')
+            .toLowerCase()
+            .replace(/[^a-z0-9ğüşıöç]+/gi, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 48);
+          const filename = `${safeTitle}-ses-bolum-${segNo}.${ext}`;
+          try {
+            const uploaded = await uploadHcBlob(currentUser, blob, filename, mimeType, 'yuksek_konsey_ses');
+            uploadedAudioIdsRef.current = Array.from(new Set([...uploadedAudioIdsRef.current, uploaded.id]));
+            setRecordingSegmentsSaved(uploadedAudioIdsRef.current.length);
+          } catch (err) {
+            console.warn('High council audio segment upload failed:', err);
+          }
+        }
+      }
+
+      if (restartRecorder && mixDestRef.current && inCallRef.current) {
+        const picked = pickAudioMimeType();
+        mixedMimeRef.current = picked;
+        try {
+          const nextRec = picked.mimeType
+            ? new MediaRecorder(mixDestRef.current.stream, {
+                mimeType: picked.mimeType,
+                audioBitsPerSecond: AUDIO_BITRATE,
+              })
+            : new MediaRecorder(mixDestRef.current.stream, { audioBitsPerSecond: AUDIO_BITRATE });
+          nextRec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              mixedChunksRef.current.push(ev.data);
+              segmentBytesRef.current += ev.data.size;
+              setRecordingBytes((prev) => prev + ev.data.size);
+              if (segmentBytesRef.current >= MAX_AUDIO_SEGMENT_BYTES && !rollingOverRef.current) {
+                rollingOverRef.current = true;
+                void flushAndUploadMixedAudio(activeMeetingRef.current, true).finally(() => {
+                  rollingOverRef.current = false;
+                });
+              }
+            }
+          };
+          nextRec.start(1000);
+          mixedRecorderRef.current = nextRec;
+        } catch {
+          mixedRecorderRef.current = null;
+        }
+      } else {
+        mixedRecorderRef.current = null;
+      }
+
+      return [...uploadedAudioIdsRef.current];
+    },
+    [currentUser]
+  );
+
+  // Stop VAD cleanly
+  const stopVad = useCallback(() => {
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    if (vadRecorderRef.current && vadRecorderRef.current.state !== 'inactive') {
+      try {
+        vadRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    vadRecorderRef.current = null;
+    vadChunksRef.current = [];
+    vadSpeakingRef.current = false;
+    sendWs({ type: 'speaking', speaking: false });
+  }, [sendWs]);
+
+  // Tear down local call media & peer connections
+  const cleanupLocalCall = useCallback(() => {
+    stopVad();
+    for (const connId of Array.from(peerConnsRef.current.keys())) {
+      detachPeer(connId);
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    mixDestRef.current = null;
+    localGainRef.current = null;
+    mixedRecorderRef.current = null;
+    setInCall(false);
+    inCallRef.current = false;
+    setActiveMeeting(null);
+    activeMeetingRef.current = null;
+    setIsMuted(false);
+    isMutedRef.current = false;
+    setRecordingBytes(0);
+    setRecordingSegmentsSaved(0);
+  }, [detachPeer, stopVad]);
+
+  // Start per-speaker VAD + turn transcription on local mic
+  const startVadAndTranscription = useCallback(
+    (localStream: MediaStream, analyser: AnalyserNode) => {
+      const data = new Uint8Array(analyser.fftSize);
+      const picked = pickAudioMimeType();
+
+      const submitTurnBlob = async (chunks: Blob[], tsLabel: string) => {
+        const meeting = activeMeetingRef.current;
+        if (!meeting || chunks.length === 0) return;
+        const { mimeType } = normalizeAudioMime(picked.mimeType);
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size < 2200) return;
+
+        setTranscribingNow(true);
+        try {
+          const b64 = await blobToBase64(blob);
+          const text = await transcribeHcAudioTurn(b64, mimeType);
+          if (!text) return;
+          const entry = await addMeetingTranscriptEntry(currentUser, meeting.id, {
+            spoken_text: text,
+            source: 'auto_stt',
+            timestamp_label: tsLabel || formatClockLabel(),
+          });
+          await updateHcMeeting(meeting.id, { incrementTranscript: 1 }).catch(() => {});
+          sendWs({ type: 'transcript_live', entry });
+        } catch (err) {
+          console.warn('Turn transcription skipped:', err);
+        } finally {
+          setTranscribingNow(false);
+        }
+      };
+
+      const finishTurn = () => {
+        if (!vadSpeakingRef.current) return;
+        vadSpeakingRef.current = false;
+        sendWs({ type: 'speaking', speaking: false });
+        const rec = vadRecorderRef.current;
+        const tsLabel = vadTurnStartedLabelRef.current || formatClockLabel();
+        if (rec && rec.state !== 'inactive') {
+          rec.onstop = () => {
+            const copy = vadChunksRef.current.slice();
+            vadChunksRef.current = [];
+            vadRecorderRef.current = null;
+            void submitTurnBlob(copy, tsLabel);
+          };
+          try {
+            rec.stop();
+          } catch {
+            vadRecorderRef.current = null;
+          }
+        }
+      };
+
+      const beginTurn = () => {
+        if (vadSpeakingRef.current || !inCallRef.current || isMutedRef.current) return;
+        vadSpeakingRef.current = true;
+        vadSpeechStartMsRef.current = Date.now();
+        vadLastLoudMsRef.current = Date.now();
+        vadTurnStartedLabelRef.current = formatClockLabel();
+        vadChunksRef.current = [];
+        sendWs({ type: 'speaking', speaking: true });
+
+        try {
+          const rec = picked.mimeType
+            ? new MediaRecorder(localStream, { mimeType: picked.mimeType, audioBitsPerSecond: 32_000 })
+            : new MediaRecorder(localStream, { audioBitsPerSecond: 32_000 });
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              vadChunksRef.current.push(ev.data);
+            }
+          };
+          rec.start(250);
+          vadRecorderRef.current = rec;
+        } catch {
+          vadRecorderRef.current = null;
+        }
+      };
+
+      const tick = () => {
+        if (!inCallRef.current) return;
+        analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const centered = (data[i] - 128) / 128;
+          sumSq += centered * centered;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        const now = Date.now();
+
+        if (!isMutedRef.current && rms >= VAD_THRESHOLD) {
+          vadLoudStreakRef.current += 1;
+          vadLastLoudMsRef.current = now;
+          if (!vadSpeakingRef.current && vadLoudStreakRef.current >= 4) {
+            beginTurn();
+          }
+        } else {
+          vadLoudStreakRef.current = 0;
+        }
+
+        if (vadSpeakingRef.current) {
+          const silentTooLong = now - vadLastLoudMsRef.current > VAD_SILENCE_STOP_MS;
+          const tooLong = now - vadSpeechStartMsRef.current > VAD_MAX_TURN_MS;
+          if (isMutedRef.current || silentTooLong || tooLong) {
+            finishTurn();
+          }
+        }
+
+        vadRafRef.current = requestAnimationFrame(tick);
+      };
+
+      vadRafRef.current = requestAnimationFrame(tick);
+    },
+    [currentUser, sendWs]
+  );
+
+  // Connect WebSocket signaling hub with auto-reconnect
+  useEffect(() => {
+    unmountedRef.current = false;
+
+    const connect = async () => {
+      if (unmountedRef.current) return;
+      try {
+        const token = await getFreshIdToken();
+        if (unmountedRef.current) return;
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${window.location.host}/api/high-council/ws`);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          ws.send(
+            JSON.stringify({
+              type: 'auth',
+              token,
+              full_name: currentUser.full_name || currentUser.username || 'Konsey Üyesi',
+              role_title: currentUser.custom_title || currentUser.role_title || '',
+            })
+          );
+        };
+
+        ws.onmessage = async (ev) => {
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(String(ev.data || '{}')) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const type = String(msg.type || '');
+
+          if (type === 'authed') {
+            myConnIdRef.current = String(msg.connId || '');
+            setWsConnected(true);
+            return;
+          }
+
+          if (type === 'room_state') {
+            setOnlineUsers((msg.online as OnlinePresenceUser[]) || []);
+            setServerActiveMeetingId((msg.activeMeetingId as string) || null);
+            setServerActiveMeetingTitle((msg.activeMeetingTitle as string) || null);
+            const parts = (msg.callParticipants as CallParticipant[]) || [];
+            setCallParticipants(parts);
+            parts.forEach((p) => {
+              if (p.full_name) seenParticipantNamesRef.current.add(p.full_name);
+            });
+            return;
+          }
+
+          if (type === 'call_joined') {
+            const peers = (msg.peers as Array<{ connId: string }>) || [];
+            for (const p of peers) {
+              if (!p.connId || p.connId === myConnIdRef.current) continue;
+              const pc = createPeerConnection(p.connId);
+              try {
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                sendWs({
+                  type: 'rtc_offer',
+                  targetConnId: p.connId,
+                  sdp: offer,
+                });
+              } catch (err) {
+                console.warn('WebRTC offer error:', err);
+              }
+            }
+            return;
+          }
+
+          if (type === 'peer_joined') {
+            const p = msg.peer as { connId?: string; full_name?: string } | undefined;
+            if (p?.full_name) seenParticipantNamesRef.current.add(p.full_name);
+            if (p?.connId && p.connId !== myConnIdRef.current && inCallRef.current) {
+              createPeerConnection(p.connId);
+            }
+            return;
+          }
+
+          if (type === 'peer_left') {
+            const connId = String(msg.connId || '');
+            if (connId) detachPeer(connId);
+            return;
+          }
+
+          if (type === 'rtc_offer') {
+            const fromConnId = String(msg.fromConnId || '');
+            if (!fromConnId || !inCallRef.current) return;
+            const pc = createPeerConnection(fromConnId);
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              sendWs({
+                type: 'rtc_answer',
+                targetConnId: fromConnId,
+                sdp: answer,
+              });
+            } catch (err) {
+              console.warn('WebRTC answer error:', err);
+            }
+            return;
+          }
+
+          if (type === 'rtc_answer') {
+            const fromConnId = String(msg.fromConnId || '');
+            const pc = peerConnsRef.current.get(fromConnId);
+            if (!pc) return;
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+            } catch (err) {
+              console.warn('WebRTC setRemoteAnswer error:', err);
+            }
+            return;
+          }
+
+          if (type === 'rtc_ice') {
+            const fromConnId = String(msg.fromConnId || '');
+            const pc = peerConnsRef.current.get(fromConnId);
+            if (!pc || !msg.candidate) return;
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit));
+            } catch {
+              // ignore stale ice
+            }
+            return;
+          }
+
+          if (type === 'transcript_live') {
+            const entry = msg.entry as HighCouncilTranscriptEntry | undefined;
+            if (entry?.id && entry.meeting_id === activeMeetingRef.current?.id) {
+              setLiveTranscripts((prev) =>
+                prev.some((x) => x.id === entry.id) ? prev : [...prev, entry]
+              );
+            }
+            return;
+          }
+
+          if (type === 'meeting_ended') {
+            const endedId = String(msg.meetingId || '');
+            if (inCallRef.current && (!endedId || endedId === activeMeetingRef.current?.id)) {
+              stopVad();
+              cleanupLocalCall();
+              flash('ok', 'Sesli toplantı sonlandırıldı ve arşive kaydedildi.');
+            }
+            return;
+          }
+        };
+
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!unmountedRef.current) {
+            reconnectTimerRef.current = window.setTimeout(() => {
+              void connect();
+            }, 3500);
+          }
+        };
+
+        ws.onerror = () => {
+          setWsConnected(false);
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    };
+
+    void connect();
+    return () => {
+      unmountedRef.current = true;
+      if (reconnectTimerRef.current !== null) clearTimeout(reconnectTimerRef.current);
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
+      cleanupLocalCall();
+    };
+  }, [cleanupLocalCall, createPeerConnection, currentUser.custom_title, currentUser.full_name, currentUser.role_title, currentUser.username, detachPeer, flash, sendWs, stopVad]);
+
+  // Keepalive ping
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      sendWs({ type: 'ping' });
+    }, 25000);
+    return () => window.clearInterval(id);
+  }, [sendWs]);
+
+  // Active meeting lookup from Firestore or WS
+  const runningMeeting = useMemo(() => {
+    if (serverActiveMeetingId) {
+      const found = meetings.find((m) => m.id === serverActiveMeetingId);
+      if (found) return found;
+    }
+    return meetings.find((m) => m.status === 'active') || null;
+  }, [meetings, serverActiveMeetingId]);
+
+  // Join or Start Voice Meeting
+  const enterVoiceCall = useCallback(
+    async (meetingToJoin: HighCouncilMeeting, isCreator: boolean) => {
+      if (callBusy || inCallRef.current) return;
+      setCallBusy(true);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const mixDest = ctx.createMediaStreamDestination();
+        const localSource = ctx.createMediaStreamSource(stream);
+        const localGain = ctx.createGain();
+        localGain.gain.value = 1;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+
+        localSource.connect(localGain);
+        localGain.connect(mixDest);
+        localGain.connect(analyser);
+
+        localStreamRef.current = stream;
+        localGainRef.current = localGain;
+        audioCtxRef.current = ctx;
+        mixDestRef.current = mixDest;
+        uploadedAudioIdsRef.current = [...(meetingToJoin.audio_attachment_ids || [])];
+        segmentIndexRef.current = uploadedAudioIdsRef.current.length + 1;
+        segmentBytesRef.current = 0;
+        mixedChunksRef.current = [];
+        seenParticipantNamesRef.current = new Set([
+          ...(meetingToJoin.participant_names || []),
+          currentUser.full_name || currentUser.username || 'Yetkili',
+        ]);
+        callStartedAtMsRef.current = meetingToJoin.started_at
+          ? new Date(meetingToJoin.started_at).getTime() || Date.now()
+          : Date.now();
+
+        setActiveMeeting(meetingToJoin);
+        activeMeetingRef.current = meetingToJoin;
+        setInCall(true);
+        inCallRef.current = true;
+        setIsMuted(false);
+        isMutedRef.current = false;
+        setRecordingBytes(0);
+        setRecordingSegmentsSaved(uploadedAudioIdsRef.current.length);
+
+        // Start mixed audio recorder
+        const picked = pickAudioMimeType();
+        mixedMimeRef.current = picked;
+        try {
+          const rec = picked.mimeType
+            ? new MediaRecorder(mixDest.stream, {
+                mimeType: picked.mimeType,
+                audioBitsPerSecond: AUDIO_BITRATE,
+              })
+            : new MediaRecorder(mixDest.stream, { audioBitsPerSecond: AUDIO_BITRATE });
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              mixedChunksRef.current.push(ev.data);
+              segmentBytesRef.current += ev.data.size;
+              setRecordingBytes((prev) => prev + ev.data.size);
+              if (segmentBytesRef.current >= MAX_AUDIO_SEGMENT_BYTES && !rollingOverRef.current) {
+                rollingOverRef.current = true;
+                void flushAndUploadMixedAudio(activeMeetingRef.current, true).finally(() => {
+                  rollingOverRef.current = false;
+                });
+              }
+            }
+          };
+          rec.start(1000);
+          mixedRecorderRef.current = rec;
+        } catch (err) {
+          console.warn('Mixed MediaRecorder unavailable:', err);
+        }
+
+        // Update participant names in Firestore
+        await updateHcMeeting(meetingToJoin.id, {
+          participant_names: Array.from(seenParticipantNamesRef.current),
+        }).catch(() => {});
+
+        if (isCreator) {
+          await sendHcMessage(currentUser, {
+            content_text: `Sesli toplantı başlatıldı: "${meetingToJoin.title}". Tüm konuşmalar ses ve metin olarak kayıt altına alınıyor.`,
+            message_type: 'meeting_event',
+            meeting_id: meetingToJoin.id,
+          }).catch(() => {});
+        }
+
+        // Start per-speaker VAD transcription
+        startVadAndTranscription(stream, analyser);
+
+        // Announce join to WS hub
+        sendWs({
+          type: 'join_call',
+          meetingId: meetingToJoin.id,
+          title: meetingToJoin.title,
+          muted: false,
+        });
+
+        flash('ok', isCreator ? 'Sesli toplantı başlatıldı ve kayıt aktif.' : 'Sesli toplantıya katıldınız.');
+      } catch (err) {
+        cleanupLocalCall();
+        const msg = err instanceof Error ? err.message : 'Mikrofon erişimi alınamadı.';
+        flash('err', `Mikrofon başlatılamadı: ${msg}`);
+      } finally {
+        setCallBusy(false);
+      }
+    },
+    [callBusy, cleanupLocalCall, currentUser, flash, flushAndUploadMixedAudio, sendWs, startVadAndTranscription]
+  );
+
+  const handleStartNewMeeting = async () => {
+    if (callBusy || inCall) return;
+    setCallBusy(true);
+    try {
+      const created = await createHcMeeting(currentUser, customMeetingTitle, meetings);
+      setCustomMeetingTitle('');
+      setCallBusy(false);
+      await enterVoiceCall(created, true);
+    } catch (err) {
+      setCallBusy(false);
+      flash('err', err instanceof Error ? err.message : 'Toplantı başlatılamadı.');
+    }
+  };
+
+  const handleJoinRunningMeeting = async () => {
+    if (!runningMeeting) return;
+    await enterVoiceCall(runningMeeting, false);
+  };
+
+  const handleToggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    isMutedRef.current = next;
+    if (localStreamRef.current) {
+      localStreamRef.current.getAudioTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+    }
+    if (localGainRef.current) {
+      localGainRef.current.gain.value = next ? 0 : 1;
+    }
+    sendWs({ type: 'mute_state', muted: next });
+    if (next) sendWs({ type: 'speaking', speaking: false });
+  };
+
+  const handleLeaveCallOnly = async () => {
+    if (callBusy || !inCall) return;
+    setCallBusy(true);
+    try {
+      const meeting = activeMeetingRef.current;
+      stopVad();
+      // If leaving as the sole active participant, flush audio while meeting is still 'active'
+      if (meeting && callParticipants.length <= 1) {
+        const audioIds = await flushAndUploadMixedAudio(meeting, false);
+        await updateHcMeeting(meeting.id, {
+          audio_attachment_ids: audioIds,
+          participant_names: Array.from(seenParticipantNamesRef.current),
+          duration_sec: Math.max(meeting.duration_sec, callElapsedSec),
+        }).catch(() => {});
+      }
+      sendWs({ type: 'leave_call' });
+      cleanupLocalCall();
+      flash('ok', 'Sesli toplantıdan ayrıldınız.');
+    } finally {
+      setCallBusy(false);
+    }
+  };
+
+  const handleEndAndArchiveMeeting = async () => {
+    if (callBusy || !inCall) return;
+    const meeting = activeMeetingRef.current;
+    if (!meeting) return;
+    setCallBusy(true);
+    try {
+      stopVad();
+      const durationSec = Math.max(
+        meeting.duration_sec || 0,
+        callStartedAtMsRef.current ? Math.floor((Date.now() - callStartedAtMsRef.current) / 1000) : callElapsedSec
+      );
+      // Upload audio segment(s) BEFORE setting status = 'ended' so rules allow any active member
+      const audioIds = await flushAndUploadMixedAudio(meeting, false);
+      await updateHcMeeting(meeting.id, {
+        status: 'ended',
+        endNow: true,
+        duration_sec: durationSec,
+        participant_names: Array.from(seenParticipantNamesRef.current),
+        audio_attachment_ids: audioIds,
+      });
+      await sendHcMessage(currentUser, {
+        content_text: `Sesli toplantı tamamlandı ve arşive kaydedildi: "${meeting.title}" (${formatDurationClock(durationSec)} · ${audioIds.length} ses kaydı).`,
+        message_type: 'meeting_event',
+        meeting_id: meeting.id,
+      }).catch(() => {});
+      sendWs({ type: 'end_meeting', meetingId: meeting.id });
+      cleanupLocalCall();
+      flash('ok', 'Toplantı ses ve metin kaydıyla arşivlendi.');
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Toplantı arşivlenirken hata oluştu.');
+    } finally {
+      setCallBusy(false);
+    }
+  };
+
+  const handleSaveManualNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const meeting = activeMeetingRef.current;
+    const text = manualNoteDraft.trim();
+    if (!meeting || !text || savingNote) return;
+    setSavingNote(true);
+    try {
+      const entry = await addMeetingTranscriptEntry(currentUser, meeting.id, {
+        spoken_text: text,
+        source: 'manual_note',
+        timestamp_label: formatClockLabel(),
+      });
+      await updateHcMeeting(meeting.id, { incrementTranscript: 1 }).catch(() => {});
+      sendWs({ type: 'transcript_live', entry });
+      setManualNoteDraft('');
+    } catch {
+      flash('err', 'Toplantı notu kaydedilemedi.');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  // Send group chat message
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sendingMsg) return;
+    const trimmed = draftMsg.trim();
+    if (!trimmed && pendingFiles.length === 0) return;
+
+    setSendingMsg(true);
+    try {
+      let attachmentIds: string[] = [];
+      if (pendingFiles.length > 0) {
+        const uploaded = await uploadHcFiles(currentUser, pendingFiles, 'yuksek_konsey_sohbet');
+        attachmentIds = uploaded.map((f) => f.id);
+      }
+      await sendHcMessage(currentUser, {
+        content_text: trimmed || `${pendingFiles.length} dosya paylaşıldı.`,
+        message_type: attachmentIds.length > 0 && !trimmed ? 'attachment' : 'text',
+        attachment_ids: attachmentIds,
+      });
+      setDraftMsg('');
+      setPendingFiles([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Mesaj gönderilemedi.');
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  // Toggle invited member
+  const handleToggleMember = async (target: DirectoryUser, nextActive: boolean) => {
+    setMemberBusyUid(target.uid);
+    try {
+      await upsertHcMember(
+        currentUser,
+        {
+          uid: target.uid,
+          full_name: target.full_name || target.username,
+          role_title: target.custom_title || target.role_title || '',
+        },
+        nextActive
+      );
+      await refreshMembers();
+      flash('ok', nextActive ? `${target.full_name} odaya eklendi.` : `${target.full_name} oda erişimi kaldırıldı.`);
+    } catch {
+      flash('err', 'Üye erişimi güncellenemedi.');
+    } finally {
+      setMemberBusyUid('');
+    }
+  };
+
+  // History helpers
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    meetings.forEach((m) => {
+      if (m.period_month) set.add(m.period_month);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [meetings]);
+
+  const groupedMeetings = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    const filtered = meetings.filter((m) => {
+      if (historyMonth !== 'all' && m.period_month !== historyMonth) return false;
+      if (!q) return true;
+      return (
+        m.title.toLowerCase().includes(q) ||
+        m.summary_notes.toLowerCase().includes(q) ||
+        m.started_by_name.toLowerCase().includes(q) ||
+        m.participant_names.some((p) => p.toLowerCase().includes(q)) ||
+        formatTurkishMonthLabel(m.period_month).toLowerCase().includes(q)
+      );
+    });
+
+    const groups: Array<{ period_month: string; label: string; items: HighCouncilMeeting[] }> = [];
+    const byMonth = new Map<string, HighCouncilMeeting[]>();
+    filtered.forEach((m) => {
+      const list = byMonth.get(m.period_month) || [];
+      list.push(m);
+      byMonth.set(m.period_month, list);
+    });
+    Array.from(byMonth.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .forEach(([pm, items]) => {
+        groups.push({
+          period_month: pm,
+          label: formatTurkishMonthLabel(pm),
+          items: items.sort((a, b) => b.started_at.localeCompare(a.started_at)),
+        });
+      });
+    return groups;
+  }, [historyMonth, historySearch, meetings]);
+
+  const toggleExpandMeeting = async (meeting: HighCouncilMeeting) => {
+    if (expandedMeetingId === meeting.id) {
+      setExpandedMeetingId('');
+      return;
+    }
+    setExpandedMeetingId(meeting.id);
+    if (!historyTranscripts[meeting.id]) {
+      setLoadingTranscriptId(meeting.id);
+      try {
+        const list = await listMeetingTranscripts(meeting.id);
+        setHistoryTranscripts((prev) => ({ ...prev, [meeting.id]: list }));
+      } finally {
+        setLoadingTranscriptId('');
+      }
+    }
+  };
+
+  const handleExportPdf = async (meeting: HighCouncilMeeting) => {
+    setExportingPdfId(meeting.id);
+    try {
+      const list = historyTranscripts[meeting.id] || (await listMeetingTranscripts(meeting.id));
+      if (!historyTranscripts[meeting.id]) {
+        setHistoryTranscripts((prev) => ({ ...prev, [meeting.id]: list }));
+      }
+      await exportHcMeetingPdf(meeting, list);
+      flash('ok', 'Toplantı PDF tutanağı indirildi.');
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'PDF oluşturulamadı.');
+    } finally {
+      setExportingPdfId('');
+    }
+  };
+
+  const handleSaveSummary = async (meeting: HighCouncilMeeting) => {
+    setSavingSummary(true);
+    try {
+      await updateHcMeeting(meeting.id, { summary_notes: summaryDraft.trim() });
+      setEditingSummaryId('');
+      flash('ok', 'Toplantı özeti kaydedildi.');
+    } catch {
+      flash('err', 'Özet kaydedilemedi.');
+    } finally {
+      setSavingSummary(false);
+    }
+  };
+
+  const activeInvitedMap = useMemo(() => {
+    const map = new Map<string, HighCouncilRoomMember>();
+    members.forEach((m) => map.set(m.uid, m));
+    return map;
+  }, [members]);
+
+  const candidateDirectory = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return directory
+      .filter((u) => u.is_active === 1 && u.is_archived !== 1)
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          (u.full_name || '').toLowerCase().includes(q) ||
+          (u.username || '').toLowerCase().includes(q) ||
+          (u.role_title || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aCore = a.scope === 'top_executive' || a.scope === 'high_council' ? 1 : 0;
+        const bCore = b.scope === 'top_executive' || b.scope === 'high_council' ? 1 : 0;
+        if (aCore !== bCore) return bCore - aCore;
+        const aInv = activeInvitedMap.get(a.uid)?.is_active === 1 ? 1 : 0;
+        const bInv = activeInvitedMap.get(b.uid)?.is_active === 1 ? 1 : 0;
+        if (aInv !== bInv) return bInv - aInv;
+        return (a.full_name || '').localeCompare(b.full_name || '', 'tr');
+      });
+  }, [activeInvitedMap, directory, memberSearch]);
+
+  const defaultNextMeetingTitle = useMemo(() => {
+    const nowPm = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const countThisMonth = meetings.filter((m) => m.period_month === nowPm).length;
+    return buildDefaultMeetingTitle(nowPm, countThisMonth);
+  }, [meetings]);
+
+  return (
+    <div className="space-y-5">
+      {/* Notice Toast */}
+      {notice && (
+        <div
+          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-sm ${
+            notice.type === 'ok'
+              ? 'border-[#C4C9D4]/30 bg-[#46034D]/60 text-[#EAECEF]'
+              : 'border-rose-400/35 bg-rose-950/60 text-rose-100'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="ml-3 text-[#C4C9D4] hover:text-white"
+            aria-label="Kapat"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Room Header & Controls */}
+      <div className="rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs text-[#9A9FA8]">
+              <Shield className="h-3.5 w-3.5 text-[#C4C9D4]" />
+              <span>
+                Yüksek Konsey Özel Odası · {onlineUsers.length} çevrimiçi
+                {wsConnected ? ' · Canlı bağlantı' : ' · Yeniden bağlanıyor'}
+              </span>
+            </div>
+            <h2 className="font-serif text-xl font-semibold tracking-tight text-[#EAECEF]">
+              Gizli Konsey Sohbeti ve Sesli Toplantı Salonu
+            </h2>
+            <p className="text-xs text-[#9A9FA8]">
+              Yalnızca Yüksek Konsey mensupları ve yetkilendirilen üyeler erişebilir. Sesli toplantılar hem ses dosyası hem konuşmacı dökümüyle aylık olarak arşivlenir.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageMembers && (
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshMembers();
+                  setShowMemberModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/25 bg-[#161121] px-3.5 py-2 text-xs font-medium text-[#EAECEF] transition hover:bg-[#46034D]/60"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Üye Yönetimi
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Inner Tabs */}
+        {!hideInnerTabs && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-[#C4C9D4]/15 pt-4">
+            <button
+              type="button"
+              onClick={() => setInnerTab('room')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                innerTab === 'room'
+                  ? 'bg-[#EAECEF] text-[#09080C]'
+                  : 'border border-[#C4C9D4]/20 text-[#C4C9D4] hover:bg-[#191522] hover:text-white'
+              }`}
+            >
+              <PhoneCall className="h-3.5 w-3.5" />
+              Sohbet &amp; Sesli Toplantı
+              {runningMeeting && (
+                <span className="ml-1 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab('history')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                innerTab === 'history'
+                  ? 'bg-[#EAECEF] text-[#09080C]'
+                  : 'border border-[#C4C9D4]/20 text-[#C4C9D4] hover:bg-[#191522] hover:text-white'
+              }`}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Toplantı Geçmişi &amp; Kayıtlar ({meetings.length})
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* TAB 1: CHAT & LIVE VOICE MEETING */}
+      {innerTab === 'room' && (
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+          {/* Voice Meeting Panel */}
+          <div className="space-y-4 xl:col-span-5">
+            <div className="rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Headphones className="h-4 w-4 text-[#C4C9D4]" />
+                  <h3 className="font-serif text-base font-semibold text-[#EAECEF]">
+                    Sesli Konsey Toplantısı
+                  </h3>
+                </div>
+                {inCall && (
+                  <span className="inline-flex items-center gap-1.5 rounded border border-rose-400/40 bg-rose-950/60 px-2 py-0.5 font-mono text-[11px] font-medium text-rose-200 tabular-nums">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                    KAYITTA · {formatDurationClock(callElapsedSec)}
+                  </span>
+                )}
+              </div>
+
+              {!inCall ? (
+                <div className="mt-4 space-y-4">
+                  {runningMeeting ? (
+                    <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/25 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-emerald-300">
+                          Devam Eden Toplantı
+                        </span>
+                        <span className="font-mono text-[11px] text-[#C4C9D4] tabular-nums">
+                          {callParticipants.length} katılımcı
+                        </span>
+                      </div>
+                      <p className="font-serif text-base font-semibold text-[#EAECEF]">
+                        {serverActiveMeetingTitle || runningMeeting.title}
+                      </p>
+                      <p className="text-xs text-[#9A9FA8]">
+                        Başlatan: {runningMeeting.started_by_name} · {formatDateTime(runningMeeting.started_at)}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={callBusy}
+                        onClick={handleJoinRunningMeeting}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#EAECEF] px-4 py-2.5 text-sm font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                      >
+                        <PhoneCall className="h-4 w-4" />
+                        {callBusy ? 'Bağlanıyor...' : 'Sesli Toplantıya Katıl'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <label className="block space-y-1.5">
+                        <span className="text-xs text-[#9A9FA8]">Toplantı Başlığı (isteğe bağlı)</span>
+                        <input
+                          type="text"
+                          value={customMeetingTitle}
+                          onChange={(e) => setCustomMeetingTitle(e.target.value)}
+                          placeholder={defaultNextMeetingTitle}
+                          className="w-full rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-sm text-[#EAECEF] placeholder-[#9A9FA8]/60 focus:border-[#C4C9D4] focus:outline-none"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={callBusy}
+                        onClick={handleStartNewMeeting}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#EAECEF] px-4 py-2.5 text-sm font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                      >
+                        <PhoneCall className="h-4 w-4" />
+                        {callBusy ? 'Başlatılıyor...' : 'Sesli Toplantı Başlat'}
+                      </button>
+                      <p className="text-[11px] leading-relaxed text-[#9A9FA8]">
+                        Toplantı başladığında tüm katılımcı sesleri tek bir ses kaydında birleştirilir ve her konuşmacının sözleri kendi adıyla metin dökümüne eklenir.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Online Roster */}
+                  <div className="border-t border-[#C4C9D4]/15 pt-4">
+                    <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-[#9A9FA8]">
+                      Odada Çevrimiçi ({onlineUsers.length})
+                    </p>
+                    {onlineUsers.length === 0 ? (
+                      <p className="text-xs text-[#9A9FA8]">Şu an başka çevrimiçi üye yok.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {onlineUsers.map((u) => (
+                          <div
+                            key={u.uid}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/20 bg-[#070609] px-2.5 py-1.5 text-xs text-[#EAECEF]"
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                u.inCall ? 'bg-emerald-400' : 'bg-[#C4C9D4]/70'
+                              }`}
+                            />
+                            <span>{u.full_name}</span>
+                            {u.inCall && <span className="text-[10px] text-emerald-300">· görüşmede</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  <div className="rounded-lg border border-[#C4C9D4]/20 bg-[#070609]/80 p-3">
+                    <p className="font-serif text-sm font-semibold text-[#EAECEF]">
+                      {activeMeeting?.title || 'Yüksek Konsey Toplantısı'}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-[#9A9FA8] tabular-nums">
+                      Ses Kaydı: {formatBytesShort(recordingBytes)}
+                      {recordingSegmentsSaved > 0 ? ` · ${recordingSegmentsSaved} bölüm kaydedildi` : ''}
+                      {transcribingNow ? ' · Konuşma yazıya dökülüyor...' : ''}
+                    </p>
+                  </div>
+
+                  {/* Participant Grid */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {callParticipants.map((p) => (
+                      <div
+                        key={p.connId}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2.5 transition ${
+                          p.speaking
+                            ? 'border-emerald-400/70 bg-emerald-950/30 shadow-[0_0_16px_rgba(52,211,153,0.18)]'
+                            : 'border-[#C4C9D4]/20 bg-[#070609]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-[#EAECEF]">
+                            {p.full_name}
+                            {p.uid === currentUser.uid ? ' (Siz)' : ''}
+                          </p>
+                          <p className="truncate text-[10px] text-[#9A9FA8]">
+                            {p.role_title || 'Yüksek Konsey'}
+                          </p>
+                        </div>
+                        <div className="ml-2 shrink-0">
+                          {p.muted ? (
+                            <MicOff className="h-3.5 w-3.5 text-rose-300" />
+                          ) : (
+                            <Mic
+                              className={`h-3.5 w-3.5 ${
+                                p.speaking ? 'text-emerald-300' : 'text-[#9A9FA8]'
+                              }`}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Call Controls */}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                        isMuted
+                          ? 'border-rose-400/50 bg-rose-950/50 text-rose-200'
+                          : 'border-[#C4C9D4]/25 bg-[#161121] text-[#EAECEF] hover:bg-[#46034D]/60'
+                      }`}
+                    >
+                      {isMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                      {isMuted ? 'Sesi Aç' : 'Sessize Al'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={callBusy}
+                      onClick={handleLeaveCallOnly}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#C4C9D4]/25 px-3 py-2 text-xs font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
+                    >
+                      <PhoneOff className="h-3.5 w-3.5" />
+                      Ayrıl
+                    </button>
+                    <button
+                      type="button"
+                      disabled={callBusy}
+                      onClick={handleEndAndArchiveMeeting}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#EAECEF] px-3 py-2.5 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      {callBusy ? 'Kaydediliyor...' : 'Toplantıyı Bitir ve Arşivle'}
+                    </button>
+                  </div>
+
+                  {/* Live Transcript Stream */}
+                  <div className="border-t border-[#C4C9D4]/15 pt-3 space-y-2">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-[#9A9FA8]">
+                      Canlı Konuşma Dökümü ({liveTranscripts.length})
+                    </p>
+                    <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-[#C4C9D4]/15 bg-[#070609]/80 p-3">
+                      {liveTranscripts.length === 0 ? (
+                        <p className="text-xs text-[#9A9FA8]">
+                          Konuşulduğunda her katılımcının sözü kendi adıyla burada otomatik olarak görünür.
+                        </p>
+                      ) : (
+                        liveTranscripts.map((t) => (
+                          <div key={t.id} className="text-xs leading-relaxed">
+                            <span className="font-mono text-[10px] text-[#9A9FA8] tabular-nums">
+                              [{t.timestamp_label}]
+                            </span>{' '}
+                            <span className="font-semibold text-[#C4C9D4]">{t.speaker_name}:</span>{' '}
+                            <span className="text-[#EAECEF]">{t.spoken_text}</span>
+                            {t.source === 'manual_note' && (
+                              <span className="ml-1 text-[10px] text-[#9A9FA8]">(not)</span>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    <form onSubmit={handleSaveManualNote} className="flex gap-2">
+                      <input
+                        type="text"
+                        value={manualNoteDraft}
+                        onChange={(e) => setManualNoteDraft(e.target.value)}
+                        placeholder="Tutanağa hızlı karar / not ekle..."
+                        className="flex-1 rounded-lg border border-[#C4C9D4]/20 bg-[#070609] px-3 py-1.5 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/60 focus:border-[#C4C9D4] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingNote || !manualNoteDraft.trim()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#C4C9D4]/25 bg-[#161121] px-3 py-1.5 text-xs font-medium text-[#EAECEF] hover:bg-[#46034D]/60 disabled:opacity-40"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Ekle
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Group Chat Stream */}
+          <div className="flex min-h-[540px] flex-col rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] xl:col-span-7">
+            <div className="flex items-center justify-between border-b border-[#C4C9D4]/15 px-5 py-3.5">
+              <div>
+                <h3 className="font-serif text-base font-semibold text-[#EAECEF]">Konsey Yazışma Odası</h3>
+                <p className="text-[11px] text-[#9A9FA8]">
+                  Mesajlar kalıcı olarak saklanır ve silinemez · {messages.length} kayıt
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 max-h-[520px]">
+              {messages.length === 0 ? (
+                <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center text-xs text-[#9A9FA8]">
+                  <Shield className="mb-2 h-6 w-6 opacity-40" />
+                  <p>Henüz Yüksek Konsey mesajı bulunmuyor.</p>
+                  <p className="mt-1 opacity-75">İlk mesajı veya dosyayı aşağıdan paylaşabilirsiniz.</p>
+                </div>
+              ) : (
+                messages.map((m) => {
+                  const isMine = m.sender_uid === currentUser.uid;
+                  if (m.message_type === 'meeting_event') {
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-lg border border-[#C4C9D4]/20 bg-[#46034D]/35 px-4 py-2.5 text-xs text-[#EAECEF]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <PhoneCall className="h-3.5 w-3.5 text-[#C4C9D4]" />
+                            {m.content_text}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#C4C9D4] tabular-nums">
+                            {formatDateTime(m.created_at)}
+                          </span>
+                        </div>
+                        {m.meeting_id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInnerTab('history');
+                              const found = meetings.find((mt) => mt.id === m.meeting_id);
+                              if (found) void toggleExpandMeeting(found);
+                            }}
+                            className="mt-1.5 text-[11px] font-medium text-[#C4C9D4] underline decoration-[#C4C9D4]/40 underline-offset-2 hover:text-white"
+                          >
+                            Toplantı kaydına ve döküme git
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                    >
+                      <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] text-[#9A9FA8]">
+                        <span className="font-medium text-[#C4C9D4]">{m.sender_name}</span>
+                        {m.sender_title && <span>· {m.sender_title}</span>}
+                        <span className="font-mono text-[10px] tabular-nums">
+                          · {formatDateTime(m.created_at)}
+                        </span>
+                      </div>
+                      <div
+                        className={`max-w-[85%] rounded-xl border px-4 py-2.5 text-sm leading-relaxed ${
+                          isMine
+                            ? 'border-[#C4C9D4]/30 bg-[#46034D]/65 text-[#EAECEF]'
+                            : 'border-[#C4C9D4]/20 bg-[#070609] text-[#EAECEF]'
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap break-words">{m.content_text}</p>
+                        {m.attachments && m.attachments.length > 0 && (
+                          <div className="mt-2.5 space-y-1.5">
+                            {m.attachments.map((att) => (
+                              <button
+                                key={att.id}
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const { meta, blob } = await fetchFileBlob(att.id);
+                                    triggerDownload(blob, meta.original_name || att.original_name);
+                                  } catch {
+                                    flash('err', 'Ek indirilemedi.');
+                                  }
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded border border-[#C4C9D4]/20 bg-[#0E0C12] px-2.5 py-1.5 text-left text-xs text-[#C4C9D4] transition hover:border-[#C4C9D4]/45 hover:text-white"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">{att.original_name}</span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                                  {formatBytesShort(att.size_bytes)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Composer */}
+            <form onSubmit={handleSendMessage} className="border-t border-[#C4C9D4]/15 p-4 space-y-2.5">
+              {pendingFiles.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {pendingFiles.map((f, idx) => (
+                    <span
+                      key={`${f.name}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded border border-[#C4C9D4]/25 bg-[#070609] px-2.5 py-1 text-[11px] text-[#C4C9D4]"
+                    >
+                      <Paperclip className="h-3 w-3" />
+                      <span className="max-w-[160px] truncate">{f.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-[#9A9FA8] hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-end gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const list = Array.from(e.target.files || []);
+                    if (list.length > 0) setPendingFiles((prev) => [...prev, ...list].slice(0, 6));
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#C4C9D4]/25 bg-[#070609] text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white"
+                  title="Dosya ekle"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                <textarea
+                  rows={1}
+                  value={draftMsg}
+                  onChange={(e) => setDraftMsg(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendMessage(e as unknown as React.FormEvent);
+                    }
+                  }}
+                  placeholder="Yüksek Konsey üyelerine mesaj yazın..."
+                  className="max-h-32 min-h-[40px] flex-1 resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3.5 py-2 text-sm text-[#EAECEF] placeholder-[#9A9FA8]/60 focus:border-[#C4C9D4] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingMsg || (!draftMsg.trim() && pendingFiles.length === 0)}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[#EAECEF] px-4 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {sendingMsg ? 'Gönderiliyor...' : 'Gönder'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: MONTHLY-ARCHIVED MEETING HISTORY */}
+      {innerTab === 'history' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-4">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A9FA8]" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Toplantı başlığı, katılımcı veya dönem ara..."
+                className="w-full rounded-lg border border-[#C4C9D4]/25 bg-[#070609] py-2 pl-9 pr-3 text-sm text-[#EAECEF] placeholder-[#9A9FA8]/60 focus:border-[#C4C9D4] focus:outline-none"
+              />
+            </div>
+            <select
+              value={historyMonth}
+              onChange={(e) => setHistoryMonth(e.target.value)}
+              className="rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-sm text-[#EAECEF] focus:border-[#C4C9D4] focus:outline-none"
+            >
+              <option value="all">Tüm Aylar ({meetings.length})</option>
+              {availableMonths.map((pm) => (
+                <option key={pm} value={pm}>
+                  {formatTurkishMonthLabel(pm)} ({meetings.filter((m) => m.period_month === pm).length})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {groupedMeetings.length === 0 ? (
+            <div className="rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-10 text-center text-sm text-[#9A9FA8]">
+              Arşivlenmiş Yüksek Konsey toplantısı bulunamadı.
+            </div>
+          ) : (
+            groupedMeetings.map((group) => (
+              <div key={group.period_month} className="space-y-3">
+                <h3 className="font-serif text-lg font-semibold text-[#EAECEF]">
+                  {group.label} · {group.items.length} toplantı
+                </h3>
+                <div className="space-y-3">
+                  {group.items.map((mt) => {
+                    const isOpen = expandedMeetingId === mt.id;
+                    const transcripts = historyTranscripts[mt.id] || [];
+                    const audioAtts = mt.audio_attachments || [];
+                    return (
+                      <div
+                        key={mt.id}
+                        className="rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-serif text-base font-semibold text-[#EAECEF]">
+                                {mt.title}
+                              </h4>
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                                  mt.status === 'active'
+                                    ? 'border-emerald-400/40 bg-emerald-950/40 text-emerald-200'
+                                    : 'border-[#C4C9D4]/25 bg-[#070609] text-[#C4C9D4]'
+                                }`}
+                              >
+                                {mt.status === 'active' ? 'Devam Ediyor' : 'Arşivlendi'}
+                              </span>
+                            </div>
+                            <p className="flex flex-wrap items-center gap-2 text-xs text-[#9A9FA8]">
+                              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                                <Clock className="h-3 w-3" />
+                                {formatDateTime(mt.started_at)}
+                              </span>
+                              <span>· Süre: {formatDurationClock(mt.duration_sec)}</span>
+                              <span>· {mt.participant_names.length} katılımcı</span>
+                              <span>· {audioAtts.length} ses kaydı</span>
+                              <span>· {mt.transcript_count} döküm satırı</span>
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void toggleExpandMeeting(mt)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/25 px-3 py-1.5 text-xs font-medium text-[#EAECEF] transition hover:bg-[#191522]"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              {isOpen ? 'Gizle' : 'Kayıt ve Dökümü Aç'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportingPdfId === mt.id}
+                              onClick={() => void handleExportPdf(mt)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3 py-1.5 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              {exportingPdfId === mt.id ? 'Hazırlanıyor...' : 'PDF Tutanak İndir'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isOpen && (
+                          <div className="mt-4 space-y-4 border-t border-[#C4C9D4]/15 pt-4">
+                            {/* Participants */}
+                            <div className="text-xs text-[#9A9FA8]">
+                              <span className="font-medium text-[#C4C9D4]">Katılımcılar:</span>{' '}
+                              {mt.participant_names.join(', ') || '-'}
+                            </div>
+
+                            {/* Audio Recordings */}
+                            <div className="space-y-2">
+                              <p className="text-xs font-semibold uppercase tracking-wider text-[#9A9FA8]">
+                                Ses Kayıtları ({audioAtts.length})
+                              </p>
+                              {audioAtts.length === 0 ? (
+                                <p className="text-xs text-[#9A9FA8]">
+                                  Bu toplantıya ait kaydedilmiş ses dosyası bulunmuyor.
+                                </p>
+                              ) : (
+                                <div className="space-y-2">
+                                  {audioAtts.map((att) => (
+                                    <HcAudioPlayer key={att.id} attachment={att} />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Summary Notes */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <p className="text-xs font-semibold uppercase tracking-wider text-[#9A9FA8]">
+                                  Toplantı Özeti / Alınan Kararlar
+                                </p>
+                                {canManageMembers && editingSummaryId !== mt.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingSummaryId(mt.id);
+                                      setSummaryDraft(mt.summary_notes || '');
+                                    }}
+                                    className="text-[11px] font-medium text-[#C4C9D4] hover:text-white"
+                                  >
+                                    Özeti Düzenle
+                                  </button>
+                                )}
+                              </div>
+                              {editingSummaryId === mt.id ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    rows={3}
+                                    value={summaryDraft}
+                                    onChange={(e) => setSummaryDraft(e.target.value)}
+                                    placeholder="Önemli kararları ve özet notları yazın..."
+                                    className="w-full rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] focus:border-[#C4C9D4] focus:outline-none"
+                                  />
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={savingSummary}
+                                      onClick={() => void handleSaveSummary(mt)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#EAECEF] px-3 py-1.5 text-xs font-semibold text-[#09080C] disabled:opacity-50"
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                      Kaydet
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSummaryId('')}
+                                      className="rounded-lg border border-[#C4C9D4]/25 px-3 py-1.5 text-xs text-[#C4C9D4]"
+                                    >
+                                      Vazgeç
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#070609]/70 px-3 py-2 text-xs text-[#EAECEF] whitespace-pre-wrap">
+                                  {mt.summary_notes || 'Henüz toplantı özeti eklenmedi.'}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Speaker-Attributed Transcript */}
+                            <div className="space-y-2">
+                              <p className="text-xs font-semibold uppercase tracking-wider text-[#9A9FA8]">
+                                Konuşma Dökümü (Kim Ne Dedi)
+                              </p>
+                              {loadingTranscriptId === mt.id ? (
+                                <p className="text-xs text-[#9A9FA8]">Döküm yükleniyor...</p>
+                              ) : transcripts.length === 0 ? (
+                                <p className="text-xs text-[#9A9FA8]">
+                                  Bu toplantı için kaydedilmiş metin dökümü bulunmuyor.
+                                </p>
+                              ) : (
+                                <div className="max-h-96 space-y-1.5 overflow-y-auto rounded-lg border border-[#C4C9D4]/15 bg-[#070609]/80 p-3">
+                                  {transcripts.map((row) => (
+                                    <div
+                                      key={row.id}
+                                      className="grid grid-cols-1 gap-1 border-b border-[#C4C9D4]/10 pb-1.5 text-xs last:border-b-0 last:pb-0 sm:grid-cols-[54px_150px_1fr]"
+                                    >
+                                      <span className="font-mono text-[11px] text-[#9A9FA8] tabular-nums">
+                                        {row.timestamp_label}
+                                      </span>
+                                      <span className="font-semibold text-[#C4C9D4]">
+                                        {row.speaker_name}
+                                        {row.source === 'manual_note' && (
+                                          <span className="ml-1 font-normal text-[#9A9FA8]">(not)</span>
+                                        )}
+                                      </span>
+                                      <span className="text-[#EAECEF] leading-relaxed">
+                                        {row.spoken_text}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Member Allowlist Management Modal (FullViewers Only) */}
+      {showMemberModal && canManageMembers && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-[#C4C9D4]/25 bg-[#0E0C12]">
+            <div className="flex items-center justify-between border-b border-[#C4C9D4]/15 px-5 py-4">
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-[#EAECEF]">
+                  Yüksek Konsey Odası Üye Yönetimi
+                </h3>
+                <p className="text-xs text-[#9A9FA8]">
+                  Yüksek Konsey mensupları ve en üst yönetim otomatik erişime sahiptir. Aşağıdan başka yetkilileri özel odaya ekleyip çıkarabilirsiniz.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMemberModal(false)}
+                className="rounded-lg p-1.5 text-[#9A9FA8] hover:bg-[#191522] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="border-b border-[#C4C9D4]/15 px-5 py-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A9FA8]" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Yetkili adı veya unvan ara..."
+                  className="w-full rounded-lg border border-[#C4C9D4]/25 bg-[#070609] py-2 pl-9 pr-3 text-sm text-[#EAECEF] placeholder-[#9A9FA8]/60 focus:border-[#C4C9D4] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-5">
+              {candidateDirectory.map((u) => {
+                const isCore = u.scope === 'top_executive' || u.scope === 'high_council';
+                const inv = activeInvitedMap.get(u.uid);
+                const isInvitedActive = inv?.is_active === 1;
+                const busy = memberBusyUid === u.uid;
+                return (
+                  <div
+                    key={u.uid}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[#C4C9D4]/15 bg-[#070609] px-4 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[#EAECEF]">
+                        {u.full_name || u.username}
+                      </p>
+                      <p className="truncate text-xs text-[#9A9FA8]">
+                        {u.custom_title || u.role_title || u.scope}
+                      </p>
+                    </div>
+                    {isCore ? (
+                      <span className="shrink-0 rounded border border-[#C4C9D4]/25 bg-[#46034D]/40 px-2.5 py-1 text-[11px] font-medium text-[#EAECEF]">
+                        Asli Üye
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleMember(u, !isInvitedActive)}
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                          isInvitedActive
+                            ? 'border border-rose-400/40 bg-rose-950/40 text-rose-200 hover:bg-rose-950/70'
+                            : 'bg-[#EAECEF] text-[#09080C] hover:bg-white'
+                        }`}
+                      >
+                        {busy ? '...' : isInvitedActive ? 'Erişimi Kaldır' : 'Odaya Ekle'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {candidateDirectory.length === 0 && (
+                <p className="py-6 text-center text-xs text-[#9A9FA8]">Eşleşen yetkili bulunamadı.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

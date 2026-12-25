@@ -21,6 +21,7 @@ import {
   Mail,
   MapPin,
   Menu,
+  PhoneCall,
   Send,
   Shield,
   Sparkles,
@@ -34,6 +35,7 @@ import { CouncilOverview } from './components/CouncilOverview';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { ExamResultsView } from './components/ExamResultsView';
 import { HighCouncilCenter } from './components/HighCouncilCenter';
+import HighCouncilRoomView from './components/HighCouncilRoomView';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagementRosterView } from './components/ManagementRosterView';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -46,6 +48,7 @@ import { TaskResponsesView } from './components/TaskResponsesView';
 import { TasksAndArchive } from './components/TasksAndArchive';
 import { UnitWorkspace } from './components/UnitWorkspace';
 import { auth, PortalErrorBoundary } from './lib/firebase';
+import { checkMyHighCouncilMembership } from './lib/highCouncilClient';
 import {
   canUserManageTaskPool,
   checkAndSendOverdueSaleReminders,
@@ -83,6 +86,7 @@ type NavView =
   | { type: 'task_pool' }
   | { type: 'archive' }
   | { type: 'high_council' }
+  | { type: 'high_council_room' }
   | { type: 'system_movements' }
   | { type: 'management_roster' }
   | { type: 'exam_results' }
@@ -104,6 +108,7 @@ function PortalShell() {
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [view, setView] = useState<NavView>({ type: 'dashboard' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isInvitedHcMember, setIsInvitedHcMember] = useState(false);
 
   const initializedViewUidRef = useRef<string | null>(null);
   const overdueCheckUidRef = useRef<string | null>(null);
@@ -228,6 +233,24 @@ function PortalShell() {
     applyInitialViewForUser(loggedUser);
   };
 
+  useEffect(() => {
+    if (!user) {
+      setIsInvitedHcMember(false);
+      return;
+    }
+    if (isFullViewerUser(user)) {
+      setIsInvitedHcMember(true);
+      return;
+    }
+    let cancelled = false;
+    void checkMyHighCouncilMembership(user).then((allowed) => {
+      if (!cancelled) setIsInvitedHcMember(allowed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   const handleLogout = async () => {
     const active = user;
     initializedViewUidRef.current = null;
@@ -235,6 +258,7 @@ function PortalShell() {
     setUser(null);
     setBootstrapFbUser(null);
     setDashboard(null);
+    setIsInvitedHcMember(false);
     await signOutPortal(active);
   };
 
@@ -275,6 +299,7 @@ function PortalShell() {
     if (view.type === 'task_pool') return 'Görev Havuzu';
     if (view.type === 'archive') return 'Dijital Arşiv';
     if (view.type === 'high_council') return 'Yüksek Konsey Arşivi';
+    if (view.type === 'high_council_room') return 'Yüksek Konsey Odası';
     if (view.type === 'system_movements') return 'Sistem Hareketleri';
     if (view.type === 'management_roster') return 'Yönetim Kadrosu';
     if (view.type === 'exam_results') return 'Sınav Sonuçları';
@@ -678,6 +703,27 @@ function PortalShell() {
               </button>
             </div>
           )}
+
+          {/* Invited High Council Room Member Entry (Room & History Only) */}
+          {!isFullViewer && isInvitedHcMember && (
+            <div className="space-y-1 pt-2 border-t border-[#C4C9D4]/20">
+              <div className="px-3 text-[11px] font-semibold tracking-wider text-[#D1D5DB]">
+                ÖZEL ODA
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate({ type: 'high_council_room' })}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                  view.type === 'high_council_room'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+                }`}
+              >
+                <PhoneCall className="w-4 h-4 shrink-0" />
+                <span>Yüksek Konsey Odası</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         {/* Bottom Actions */}
@@ -993,8 +1039,17 @@ function PortalShell() {
           {view.type === 'high_council' && isFullViewer && (
             <HighCouncilCenter
               currentUser={user}
+              directory={directory}
               onOpenCouncil={(councilId) => navigate({ type: 'council', councilId })}
               onOpenUnit={(unitId) => navigate({ type: 'unit', unitId })}
+            />
+          )}
+
+          {view.type === 'high_council_room' && (isFullViewer || isInvitedHcMember) && (
+            <HighCouncilRoomView
+              currentUser={user}
+              directory={directory}
+              initialTab="room"
             />
           )}
 

@@ -83,6 +83,14 @@ service cloud.firestore {
         (isActiveUser() && currentUserData().scope == 'high_council');
     }
 
+    function isHighCouncilRoomMember() {
+      return isFullViewer() || (
+        isActiveUser() &&
+        exists(/databases/$(database)/documents/hc_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/hc_members/$(request.auth.uid)).data.is_active == 1
+      );
+    }
+
     function scopeRank(s) {
       return s == 'top_executive' ? 5 :
         (s == 'high_council' ? 4 :
@@ -537,7 +545,7 @@ service cloud.firestore {
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
         isOptStr(data, 'note_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant', 'high_council_room'] &&
         isStr(data.uploader_uid, 1, 128) &&
         isFlag(data.is_archived) &&
         data.created_at is timestamp;
@@ -559,18 +567,20 @@ service cloud.firestore {
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
         isOptStr(data, 'note_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant', 'high_council_room'] &&
         data.created_at is timestamp;
     }
 
     function canReadFileMeta(data) {
       return data.visibility == 'private_assistant'
         ? (data.uploader_uid == request.auth.uid || isQueen())
-        : data.visibility == 'private_note'
-          ? (data.uploader_uid == request.auth.uid ||
-             isQueen() ||
-             (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
-          : (isFullViewer() ||
+        : data.visibility == 'high_council_room'
+          ? isHighCouncilRoomMember()
+          : data.visibility == 'private_note'
+            ? (data.uploader_uid == request.auth.uid ||
+               isQueen() ||
+               (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
+            : (isFullViewer() ||
             data.uploader_uid == request.auth.uid ||
             data.visibility == 'all' ||
             (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
@@ -1722,9 +1732,11 @@ service cloud.firestore {
       allow update: if isValidId(fileId) && isActiveOrTopExec() && (
         existing().visibility == 'private_assistant'
           ? isQueen()
-          : existing().visibility == 'private_note'
-            ? (existing().uploader_uid == request.auth.uid || isQueen())
-            : isTopExecutive()
+          : existing().visibility == 'high_council_room'
+            ? isFullViewer()
+            : existing().visibility == 'private_note'
+              ? (existing().uploader_uid == request.auth.uid || isQueen())
+              : isTopExecutive()
       ) &&
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == existing().uploader_uid &&
@@ -2419,6 +2431,185 @@ service cloud.firestore {
           'updated_at'
         ]);
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // HIGH COUNCIL PRIVATE ROOM, CHAT, VOICE MEETINGS & TRANSCRIPTS
+    // =========================================================================
+
+    function isValidHcMember(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'full_name', 'added_by_uid', 'added_by_name',
+          'is_active', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'full_name', 'role_title', 'added_by_uid', 'added_by_name',
+          'is_active', 'created_at', 'updated_at'
+        ]) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        isStr(data.full_name, 1, 150) &&
+        isOptStr(data, 'role_title', 150) &&
+        isStr(data.added_by_uid, 1, 128) &&
+        isStr(data.added_by_name, 1, 150) &&
+        isFlag(data.is_active) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidHcMessage(data, msgId) {
+      return data.keys().hasAll([
+          'id', 'sender_uid', 'sender_name', 'content_text', 'message_type', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sender_uid', 'sender_name', 'sender_title', 'content_text',
+          'message_type', 'meeting_id', 'attachment_ids', 'created_at'
+        ]) &&
+        data.id == msgId &&
+        isStr(data.sender_uid, 1, 128) &&
+        isStr(data.sender_name, 1, 150) &&
+        isOptStr(data, 'sender_title', 150) &&
+        isStr(data.content_text, 1, 10000) &&
+        data.message_type in ['text', 'meeting_event', 'attachment'] &&
+        isOptStr(data, 'meeting_id', 128) &&
+        (!('attachment_ids' in data) || (
+          data.attachment_ids is list &&
+          data.attachment_ids.size() <= 10 &&
+          (data.attachment_ids.size() == 0 || data.attachment_ids[0] is string)
+        )) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidHcMeeting(data, meetingId) {
+      return data.keys().hasAll([
+          'id', 'title', 'period_month', 'status', 'started_by_uid', 'started_by_name',
+          'started_at', 'duration_sec', 'transcript_count', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'period_month', 'status', 'started_by_uid', 'started_by_name',
+          'started_at', 'ended_at', 'duration_sec', 'participant_names',
+          'audio_attachment_ids', 'transcript_count', 'summary_notes',
+          'created_at', 'updated_at'
+        ]) &&
+        data.id == meetingId &&
+        isStr(data.title, 1, 200) &&
+        data.period_month is string &&
+        data.period_month.matches('^\\d{4}-\\d{2}$') &&
+        data.status in ['active', 'ended'] &&
+        isStr(data.started_by_uid, 1, 128) &&
+        isStr(data.started_by_name, 1, 150) &&
+        data.started_at is timestamp &&
+        (!('ended_at' in data) || data.ended_at == null || data.ended_at is timestamp) &&
+        isNum(data.duration_sec, 0, 86400) &&
+        (!('participant_names' in data) || (
+          data.participant_names is list &&
+          data.participant_names.size() <= 40 &&
+          (data.participant_names.size() == 0 || data.participant_names[0] is string)
+        )) &&
+        (!('audio_attachment_ids' in data) || (
+          data.audio_attachment_ids is list &&
+          data.audio_attachment_ids.size() <= 20 &&
+          (data.audio_attachment_ids.size() == 0 || data.audio_attachment_ids[0] is string)
+        )) &&
+        isNum(data.transcript_count, 0, 20000) &&
+        isOptStr(data, 'summary_notes', 8000) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidHcTranscript(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'meeting_id', 'speaker_uid', 'speaker_name', 'spoken_text',
+          'source', 'timestamp_label', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'meeting_id', 'speaker_uid', 'speaker_name', 'speaker_title',
+          'spoken_text', 'source', 'timestamp_label', 'created_at'
+        ]) &&
+        data.id == entryId &&
+        isValidId(data.meeting_id) &&
+        isStr(data.speaker_uid, 1, 128) &&
+        isStr(data.speaker_name, 1, 150) &&
+        isOptStr(data, 'speaker_title', 150) &&
+        isStr(data.spoken_text, 1, 4000) &&
+        data.source in ['auto_stt', 'manual_note'] &&
+        isStr(data.timestamp_label, 1, 20) &&
+        data.created_at is timestamp;
+    }
+
+    match /hc_members/{memberUid} {
+      allow get: if isValidId(memberUid) && isActiveOrTopExec() && (
+        memberUid == request.auth.uid || isFullViewer()
+      );
+      allow list: if isActiveOrTopExec() && (
+        isFullViewer() || existing().uid == request.auth.uid
+      );
+      allow create: if isValidId(memberUid) && isFullViewer() &&
+        isValidHcMember(incoming(), memberUid) &&
+        incoming().added_by_uid == request.auth.uid &&
+        exists(userDocPath(memberUid)) &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(memberUid) && isFullViewer() &&
+        isValidHcMember(incoming(), memberUid) &&
+        incoming().uid == existing().uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'role_title', 'added_by_uid', 'added_by_name',
+          'is_active', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /hc_messages/{msgId} {
+      allow get: if isValidId(msgId) && isHighCouncilRoomMember();
+      allow list: if isHighCouncilRoomMember();
+      allow create: if isValidId(msgId) && isHighCouncilRoomMember() &&
+        isValidHcMessage(incoming(), msgId) &&
+        incoming().sender_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
+    match /hc_meetings/{meetingId} {
+      allow get: if isValidId(meetingId) && isHighCouncilRoomMember();
+      allow list: if isHighCouncilRoomMember();
+      allow create: if isValidId(meetingId) && isHighCouncilRoomMember() &&
+        isValidHcMeeting(incoming(), meetingId) &&
+        incoming().started_by_uid == request.auth.uid &&
+        incoming().status == 'active' &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(meetingId) && isHighCouncilRoomMember() &&
+        isValidHcMeeting(incoming(), meetingId) &&
+        incoming().started_by_uid == existing().started_by_uid &&
+        incoming().started_at == existing().started_at &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        (
+          (existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'status', 'ended_at', 'duration_sec', 'participant_names',
+              'audio_attachment_ids', 'transcript_count', 'summary_notes', 'updated_at'
+            ])) ||
+          (isFullViewer() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'audio_attachment_ids', 'transcript_count', 'summary_notes', 'updated_at'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /hc_meeting_transcripts/{entryId} {
+      allow get: if isValidId(entryId) && isHighCouncilRoomMember();
+      allow list: if isHighCouncilRoomMember();
+      allow create: if isValidId(entryId) && isHighCouncilRoomMember() &&
+        isValidHcTranscript(incoming(), entryId) &&
+        incoming().speaker_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/hc_meetings/$(incoming().meeting_id)) &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
     }
   }
 }

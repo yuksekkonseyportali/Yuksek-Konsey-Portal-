@@ -752,7 +752,7 @@ export async function uploadFilesToFirestore(
   fileList: FileList | File[],
   meta: {
     category?: string;
-    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note' | 'private_assistant';
+    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note' | 'private_assistant' | 'high_council_room';
     council_id?: string | null;
     unit_id?: string | null;
     note_id?: string | null;
@@ -840,7 +840,7 @@ export async function uploadFilesToFirestore(
     }
   }
 
-  if (visibility !== 'private_note' && visibility !== 'private_assistant') {
+  if (visibility !== 'private_note' && visibility !== 'private_assistant' && visibility !== 'high_council_room') {
     await recordHighCouncilLog({
       actor,
       actionType: 'Dosya Yükleme',
