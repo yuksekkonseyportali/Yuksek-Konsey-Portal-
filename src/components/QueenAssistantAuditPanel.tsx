@@ -76,9 +76,10 @@ function AuditMediaCard({ file }: { file: FileAttachment }) {
   const [loading, setLoading] = useState(false);
 
   const mime = (file.mime_type || '').toLowerCase();
+  const fname = (file.original_name || '').toLowerCase();
   const isImage = mime.startsWith('image/');
-  const isAudio = mime.startsWith('audio/');
-  const isVideo = mime.startsWith('video/');
+  const isVideo = mime.startsWith('video/') || /\.(webm|mp4|mov|m4v|ogv)$/.test(fname);
+  const isAudio = !isVideo && (mime.startsWith('audio/') || /\.(weba|ogg|mp3|m4a|wav)$/.test(fname));
 
   useEffect(() => {
     if (!isImage && !isAudio && !isVideo) return;
@@ -119,7 +120,13 @@ function AuditMediaCard({ file }: { file: FileAttachment }) {
         <audio controls src={url} className="w-full h-9" />
       )}
       {isVideo && url && (
-        <video controls src={url} className="w-full max-h-72 rounded-md bg-black" />
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          className="w-full max-h-72 rounded-md bg-black"
+        />
       )}
       {loading && (isImage || isAudio || isVideo) && (
         <div className="flex items-center gap-2 text-[11px] text-[#B8BDC7]">

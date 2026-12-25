@@ -159,13 +159,53 @@ function pcm16Base64ToFloat32(base64: string): Float32Array {
 function pickRecorderMime(kind: 'audio' | 'video'): string {
   const candidates =
     kind === 'video'
-      ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+      ? [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm;codecs=h264,opus',
+          'video/webm',
+          'video/mp4;codecs=avc1,mp4a',
+          'video/mp4',
+        ]
       : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
   if (typeof MediaRecorder === 'undefined') return '';
   for (const c of candidates) {
     if (MediaRecorder.isTypeSupported(c)) return c;
   }
   return '';
+}
+
+function normalizeMediaMime(rawMime: string | undefined, mode: 'voice' | 'video'): string {
+  const base = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (mode === 'video') {
+    if (base === 'video/mp4' || base === 'video/webm' || base === 'video/ogg' || base === 'video/quicktime') {
+      return base;
+    }
+    return 'video/webm';
+  }
+  if (base === 'audio/mp4' || base === 'audio/webm' || base === 'audio/ogg' || base === 'audio/mpeg' || base === 'audio/wav') {
+    return base;
+  }
+  return 'audio/webm';
+}
+
+function extensionForMime(mime: string, mode: 'voice' | 'video'): string {
+  const m = mime.toLowerCase();
+  if (m.includes('mp4') || m.includes('quicktime')) return mode === 'video' ? 'mp4' : 'm4a';
+  if (m.includes('ogg')) return mode === 'video' ? 'ogv' : 'ogg';
+  return 'webm';
+}
+
+function formatCallDuration(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function formatMegabytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function mergeMessagesById(
@@ -189,9 +229,10 @@ function AttachmentPreview({ file }: { file: FileAttachment }) {
   const [loading, setLoading] = useState(false);
 
   const mime = (file.mime_type || '').toLowerCase();
+  const fname = (file.original_name || '').toLowerCase();
   const isImage = mime.startsWith('image/');
-  const isAudio = mime.startsWith('audio/');
-  const isVideo = mime.startsWith('video/');
+  const isVideo = mime.startsWith('video/') || /\.(webm|mp4|mov|m4v|ogv)$/.test(fname);
+  const isAudio = !isVideo && (mime.startsWith('audio/') || /\.(weba|ogg|mp3|m4a|wav)$/.test(fname));
 
   useEffect(() => {
     if (!isImage && !isAudio && !isVideo) return;
@@ -203,6 +244,8 @@ function AttachmentPreview({ file }: { file: FileAttachment }) {
         if (active) {
           objUrl = u;
           setUrl(u);
+        } else {
+          URL.revokeObjectURL(u);
         }
       })
       .catch(() => {
@@ -230,7 +273,13 @@ function AttachmentPreview({ file }: { file: FileAttachment }) {
         <audio controls src={url} className="w-full h-9" />
       )}
       {isVideo && url && (
-        <video controls src={url} className="w-full max-h-72 rounded-md bg-black" />
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          className="w-full max-h-72 rounded-md bg-black"
+        />
       )}
       {loading && (isImage || isAudio || isVideo) && (
         <div className="flex items-center gap-2 text-[11px] text-[#B8BDC7]">
@@ -323,14 +372,25 @@ export function AssistantView({
   const [liveTranscript, setLiveTranscript] = useState<Array<{ who: 'user' | 'assistant'; text: string }>>([]);
   const [liveMicMuted, setLiveMicMuted] = useState(false);
   const [liveCamEnabled, setLiveCamEnabled] = useState(true);
+  const [liveDurationSec, setLiveDurationSec] = useState(0);
+  const [liveRecBytes, setLiveRecBytes] = useState(0);
 
   const liveWsRef = useRef<WebSocket | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
+  const liveRecordStreamRef = useRef<MediaStream | null>(null);
   const liveInputCtxRef = useRef<AudioContext | null>(null);
   const liveOutputCtxRef = useRef<AudioContext | null>(null);
+  const liveMixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const liveMicGainRef = useRef<GainNode | null>(null);
   const liveProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const liveRecorderRef = useRef<MediaRecorder | null>(null);
   const liveRecChunksRef = useRef<Blob[]>([]);
+  const liveRecSegmentsRef = useRef<Array<{ blob: Blob; mime: string }>>([]);
+  const liveRecCurrentBytesRef = useRef(0);
+  const liveRecTotalBytesRef = useRef(0);
+  const liveRecRotatingRef = useRef(false);
+  const liveRecMimeRef = useRef('');
+  const liveDurationTimerRef = useRef<number | null>(null);
   const liveNextStartRef = useRef(0);
   const liveVideoElRef = useRef<HTMLVideoElement | null>(null);
   const liveFrameTimerRef = useRef<number | null>(null);
@@ -352,10 +412,18 @@ export function AssistantView({
 
   useEffect(() => {
     liveMicMutedRef.current = liveMicMuted;
+    if (liveMicGainRef.current) {
+      liveMicGainRef.current.gain.value = liveMicMuted ? 0 : 1;
+    }
   }, [liveMicMuted]);
 
   useEffect(() => {
     liveCamEnabledRef.current = liveCamEnabled;
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getVideoTracks().forEach((track) => {
+        track.enabled = liveCamEnabled;
+      });
+    }
   }, [liveCamEnabled]);
 
   useEffect(() => {
@@ -913,6 +981,10 @@ export function AssistantView({
       window.clearInterval(liveFrameTimerRef.current);
       liveFrameTimerRef.current = null;
     }
+    if (liveDurationTimerRef.current) {
+      window.clearInterval(liveDurationTimerRef.current);
+      liveDurationTimerRef.current = null;
+    }
     liveActiveSourcesRef.current.forEach((src) => {
       try {
         src.stop();
@@ -927,6 +999,9 @@ export function AssistantView({
       // ignore
     }
     liveProcessorRef.current = null;
+    liveMicGainRef.current = null;
+    liveMixDestRef.current = null;
+    liveRecordStreamRef.current = null;
     try {
       liveInputCtxRef.current?.close();
     } catch {
@@ -956,6 +1031,78 @@ export function AssistantView({
     }
   };
 
+  const instantiateCallRecorder = (recordStream: MediaStream, mode: 'voice' | 'video'): MediaRecorder => {
+    const recMime = pickRecorderMime(mode === 'video' ? 'video' : 'audio');
+    const options: MediaRecorderOptions = {
+      ...(recMime ? { mimeType: recMime } : {}),
+      audioBitsPerSecond: 48_000,
+      ...(mode === 'video' ? { videoBitsPerSecond: 360_000 } : {}),
+    };
+    try {
+      return new MediaRecorder(recordStream, options);
+    } catch {
+      try {
+        return recMime ? new MediaRecorder(recordStream, { mimeType: recMime }) : new MediaRecorder(recordStream);
+      } catch {
+        return new MediaRecorder(recordStream);
+      }
+    }
+  };
+
+  const attachRecorderHandlers = (
+    recorder: MediaRecorder,
+    recordStream: MediaStream,
+    mode: 'voice' | 'video'
+  ) => {
+    const MAX_SEGMENT_BYTES = 16 * 1024 * 1024; // Auto-rollover safely under 20 MB upload cap
+    liveRecMimeRef.current = normalizeMediaMime(recorder.mimeType || pickRecorderMime(mode === 'video' ? 'video' : 'audio'), mode);
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size <= 0) return;
+      liveRecChunksRef.current.push(ev.data);
+      liveRecCurrentBytesRef.current += ev.data.size;
+      liveRecTotalBytesRef.current += ev.data.size;
+      setLiveRecBytes(liveRecTotalBytesRef.current);
+
+      // Seal standalone playable video/audio segment before hitting the 20 MB limit
+      if (
+        liveRecCurrentBytesRef.current >= MAX_SEGMENT_BYTES &&
+        !liveRecRotatingRef.current &&
+        liveRecorderRef.current === recorder &&
+        recorder.state === 'recording' &&
+        liveStreamRef.current
+      ) {
+        liveRecRotatingRef.current = true;
+        recorder.onstop = () => {
+          const cleanMime = normalizeMediaMime(recorder.mimeType || liveRecMimeRef.current, mode);
+          if (liveRecChunksRef.current.length > 0) {
+            const sealed = new Blob(liveRecChunksRef.current, { type: cleanMime });
+            if (sealed.size > 400) {
+              liveRecSegmentsRef.current.push({ blob: sealed, mime: cleanMime });
+            }
+          }
+          liveRecChunksRef.current = [];
+          liveRecCurrentBytesRef.current = 0;
+          if (liveStreamRef.current && recordStream.active) {
+            try {
+              const nextRec = instantiateCallRecorder(recordStream, mode);
+              attachRecorderHandlers(nextRec, recordStream, mode);
+              nextRec.start(1000);
+              liveRecorderRef.current = nextRec;
+            } catch {
+              liveRecorderRef.current = null;
+            }
+          }
+          liveRecRotatingRef.current = false;
+        };
+        try {
+          recorder.stop();
+        } catch {
+          liveRecRotatingRef.current = false;
+        }
+      }
+    };
+  };
+
   const appendLiveTranscriptLine = (who: 'user' | 'assistant', chunk: string) => {
     const clean = chunk.trim();
     if (!clean) return;
@@ -974,6 +1121,13 @@ export function AssistantView({
     setLiveError(null);
     setLiveTranscript([]);
     liveTranscriptRef.current = [];
+    liveRecSegmentsRef.current = [];
+    liveRecChunksRef.current = [];
+    liveRecCurrentBytesRef.current = 0;
+    liveRecTotalBytesRef.current = 0;
+    liveRecRotatingRef.current = false;
+    setLiveRecBytes(0);
+    setLiveDurationSec(0);
     setLiveMicMuted(false);
     setLiveCamEnabled(mode === 'video');
     setLiveState('connecting');
@@ -981,24 +1135,72 @@ export function AssistantView({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: mode === 'video' ? { facingMode: 'user', width: 640, height: 480 } : false,
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video:
+          mode === 'video'
+            ? {
+                facingMode: 'user',
+                width: { ideal: 640 },
+                height: { ideal: 480 },
+                frameRate: { ideal: 15, max: 24 },
+              }
+            : false,
       });
       liveStreamRef.current = stream;
 
       if (mode === 'video' && liveVideoElRef.current) {
         liveVideoElRef.current.srcObject = stream;
+        void liveVideoElRef.current.play().catch(() => {
+          // autoplay handled via muted attribute
+        });
       }
 
-      // Start local MediaRecorder so the call is permanently archived
-      const recMime = pickRecorderMime(mode === 'video' ? 'video' : 'audio');
-      const recorder = recMime ? new MediaRecorder(stream, { mimeType: recMime }) : new MediaRecorder(stream);
-      liveRecChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) liveRecChunksRef.current.push(ev.data);
-      };
+      // Create audio contexts right inside user gesture so playback & dual-sided recording work reliably
+      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      liveInputCtxRef.current = inputCtx;
+      liveOutputCtxRef.current = outputCtx;
+      liveNextStartRef.current = outputCtx.currentTime;
+      void inputCtx.resume().catch(() => {});
+      void outputCtx.resume().catch(() => {});
+
+      // Build mixed recording stream: user camera video + user mic + assistant live audio
+      let recordStream: MediaStream = stream;
+      try {
+        const mixDest = outputCtx.createMediaStreamDestination();
+        liveMixDestRef.current = mixDest;
+        if (stream.getAudioTracks().length > 0) {
+          const micSource = outputCtx.createMediaStreamSource(stream);
+          const micGain = outputCtx.createGain();
+          micGain.gain.value = liveMicMutedRef.current ? 0 : 1;
+          micSource.connect(micGain);
+          micGain.connect(mixDest);
+          liveMicGainRef.current = micGain;
+        }
+        const combinedTracks: MediaStreamTrack[] = [
+          ...(mode === 'video' ? stream.getVideoTracks() : []),
+          ...mixDest.stream.getAudioTracks(),
+        ];
+        if (combinedTracks.length > 0) {
+          recordStream = new MediaStream(combinedTracks);
+        }
+      } catch {
+        // Fallback to raw getUserMedia stream if Web Audio mixing fails
+        recordStream = stream;
+      }
+      liveRecordStreamRef.current = recordStream;
+
+      // Start local MediaRecorder immediately so the entire video + audio call is permanently archived
+      const recorder = instantiateCallRecorder(recordStream, mode);
+      attachRecorderHandlers(recorder, recordStream, mode);
       recorder.start(1000);
       liveRecorderRef.current = recorder;
+
+      const startedAt = Date.now();
+      if (liveDurationTimerRef.current) window.clearInterval(liveDurationTimerRef.current);
+      liveDurationTimerRef.current = window.setInterval(() => {
+        setLiveDurationSec(Math.floor((Date.now() - startedAt) / 1000));
+      }, 1000);
 
       const [token, snapshot] = await Promise.all([
         getFreshIdToken(),
@@ -1008,12 +1210,6 @@ export function AssistantView({
       const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProto}//${window.location.host}/api/assistant/live-ws`);
       liveWsRef.current = ws;
-
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
-      const outputCtx = new AudioContext({ sampleRate: 24000 });
-      liveInputCtxRef.current = inputCtx;
-      liveOutputCtxRef.current = outputCtx;
-      liveNextStartRef.current = outputCtx.currentTime;
 
       ws.onopen = () => {
         ws.send(
@@ -1077,6 +1273,13 @@ export function AssistantView({
           const node = outputCtx.createBufferSource();
           node.buffer = buffer;
           node.connect(outputCtx.destination);
+          if (liveMixDestRef.current) {
+            try {
+              node.connect(liveMixDestRef.current);
+            } catch {
+              // ignore if destination closed
+            }
+          }
           const startAt = Math.max(outputCtx.currentTime, liveNextStartRef.current);
           node.start(startAt);
           liveNextStartRef.current = startAt + buffer.duration;
@@ -1124,6 +1327,9 @@ export function AssistantView({
   useEffect(() => {
     if (liveModalMode === 'video' && liveVideoElRef.current && liveStreamRef.current) {
       liveVideoElRef.current.srcObject = liveStreamRef.current;
+      void liveVideoElRef.current.play().catch(() => {
+        // ignore autoplay warning
+      });
     }
   }, [liveModalMode, liveState]);
 
@@ -1131,28 +1337,65 @@ export function AssistantView({
     const mode = liveModalMode;
     if (!mode) return;
     setLiveState('saving');
+    const finalDuration = liveDurationSec;
 
-    // Stop MediaRecorder cleanly and grab Blob
-    const recordedBlob = await new Promise<Blob | null>((resolve) => {
+    // Wait briefly if a rollover is mid-stop
+    if (liveRecRotatingRef.current) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    // Stop MediaRecorder cleanly, flushing final video/audio buffer
+    const finalSegment = await new Promise<{ blob: Blob; mime: string } | null>((resolve) => {
       const rec = liveRecorderRef.current;
+      const fallbackMime = normalizeMediaMime(rec?.mimeType || liveRecMimeRef.current, mode);
       if (!rec || rec.state === 'inactive') {
         resolve(
           liveRecChunksRef.current.length > 0
-            ? new Blob(liveRecChunksRef.current, { type: mode === 'video' ? 'video/webm' : 'audio/webm' })
+            ? { blob: new Blob(liveRecChunksRef.current, { type: fallbackMime }), mime: fallbackMime }
             : null
         );
         return;
       }
-      rec.onstop = () => {
-        const b =
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        const cleanMime = normalizeMediaMime(rec.mimeType || fallbackMime, mode);
+        resolve(
           liveRecChunksRef.current.length > 0
-            ? new Blob(liveRecChunksRef.current, { type: rec.mimeType || (mode === 'video' ? 'video/webm' : 'audio/webm') })
-            : null;
-        resolve(b);
+            ? { blob: new Blob(liveRecChunksRef.current, { type: cleanMime }), mime: cleanMime }
+            : null
+        );
       };
-      rec.stop();
+      const timer = window.setTimeout(finish, 2500);
+      rec.onstop = () => {
+        window.clearTimeout(timer);
+        finish();
+      };
+      try {
+        if (rec.state === 'recording') {
+          try {
+            rec.requestData();
+          } catch {
+            // some browsers skip requestData right before stop
+          }
+          rec.stop();
+        } else {
+          window.clearTimeout(timer);
+          finish();
+        }
+      } catch {
+        window.clearTimeout(timer);
+        finish();
+      }
     });
     liveRecorderRef.current = null;
+    const allSegments = [
+      ...liveRecSegmentsRef.current,
+      ...(finalSegment && finalSegment.blob.size > 400 ? [finalSegment] : []),
+    ];
+    liveRecSegmentsRef.current = [];
+    liveRecChunksRef.current = [];
     stopLiveResources();
 
     try {
@@ -1162,25 +1405,41 @@ export function AssistantView({
       }
       if (thread) {
         const atts: FileAttachment[] = [];
-        if (recordedBlob && recordedBlob.size > 400 && recordedBlob.size <= 19 * 1024 * 1024) {
-          const ext = mode === 'video' ? 'webm' : 'webm';
-          const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-          const fname = `${mode === 'video' ? 'goruntulu_gorusme' : 'sesli_gorusme'}_${stamp}.${ext}`;
-          const uploaded = await uploadAssistantBlob(
-            currentUser,
-            recordedBlob,
-            fname,
-            mode === 'video' ? 'video/webm' : 'audio/webm'
-          );
+        const skippedOversize: number[] = [];
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        for (let idx = 0; idx < allSegments.length; idx++) {
+          const seg = allSegments[idx];
+          if (seg.blob.size > 19.5 * 1024 * 1024) {
+            skippedOversize.push(seg.blob.size);
+            continue;
+          }
+          const ext = extensionForMime(seg.mime, mode);
+          const partSuffix = allSegments.length > 1 ? `_parca${idx + 1}` : '';
+          const fname = `${mode === 'video' ? 'goruntulu_gorusme' : 'sesli_gorusme'}_${stamp}${partSuffix}.${ext}`;
+          const uploaded = await uploadAssistantBlob(currentUser, seg.blob, fname, seg.mime);
           atts.push(uploaded);
         }
+
+        if (skippedOversize.length > 0) {
+          setErrorMsg(
+            `Bazı kayıt bölümleri 19.5 MB sınırını aştığı için yüklenemedi (${skippedOversize.map(formatMegabytes).join(', ')}).`
+          );
+        } else if (mode === 'video' && atts.length === 0) {
+          setErrorMsg('Video kaydı yakalanamadı. Tarayıcı kamera/kayıt iznini kontrol edin.');
+        }
+
         const transcriptLines = liveTranscriptRef.current.map((line) =>
           `${line.who === 'user' ? currentUser.full_name : profile.assistant_name}: ${line.text}`
         );
-        const body =
-          transcriptLines.length > 0
-            ? `[${mode === 'video' ? 'Görüntülü' : 'Sesli'} Görüşme Kaydı]\n${transcriptLines.join('\n')}`
-            : `[${mode === 'video' ? 'Görüntülü' : 'Sesli'} Görüşme Kaydı tamamlandı]`;
+        const durLabel = finalDuration > 0 ? ` · ${formatCallDuration(finalDuration)}` : '';
+        const mediaLabel =
+          atts.length > 0
+            ? mode === 'video'
+              ? ` · Video + Ses (${atts.length} parça)`
+              : ` · Ses (${atts.length} parça)`
+            : '';
+        const header = `[${mode === 'video' ? 'Görüntülü' : 'Sesli'} Görüşme Kaydı${durLabel}${mediaLabel}]`;
+        const body = transcriptLines.length > 0 ? `${header}\n${transcriptLines.join('\n')}` : header;
 
         const savedMsg = await appendAssistantMessage(currentUser, thread, {
           role: 'user',
@@ -1214,6 +1473,8 @@ export function AssistantView({
     } finally {
       setLiveModalMode(null);
       setLiveState('connecting');
+      setLiveDurationSec(0);
+      setLiveRecBytes(0);
     }
   };
 
@@ -1870,11 +2131,12 @@ export function AssistantView({
                 <div className="font-serif text-lg font-semibold text-white">
                   {profile.assistant_name} · {liveModalMode === 'video' ? 'Görüntülü Görüşme' : 'Sesli Görüşme'}
                 </div>
-                <div className="text-[11px] text-[#E5E7EB]">
-                  {liveState === 'connecting' && 'Bağlantı kuruluyor…'}
-                  {liveState === 'ready' && 'Canlı görüşmede · Kayıt alınıyor'}
-                  {liveState === 'saving' && 'Görüşme kaydı ve metin dökümü kalıcı olarak kaydediliyor…'}
-                  {liveState === 'error' && 'Bağlantı hatası'}
+                <div className="text-[11px] text-[#E5E7EB] font-mono tabular-nums">
+                  {liveState === 'connecting' && `Bağlantı kuruluyor… · Kayıt aktif (${formatCallDuration(liveDurationSec)})`}
+                  {liveState === 'ready' &&
+                    `${liveModalMode === 'video' ? 'Video + ses kaydediliyor' : 'Ses kaydediliyor'} · ${formatCallDuration(liveDurationSec)}${liveRecBytes > 0 ? ` · ${formatMegabytes(liveRecBytes)}` : ''}`}
+                  {liveState === 'saving' && 'Video/ses kaydı ve konuşma dökümü kalıcı olarak kaydediliyor…'}
+                  {liveState === 'error' && `Bağlantı hatası · Kayıt süresi ${formatCallDuration(liveDurationSec)}`}
                 </div>
               </div>
               <Sparkles className="w-5 h-5 text-white" />
@@ -1896,6 +2158,12 @@ export function AssistantView({
                     playsInline
                     className={`w-full h-full object-cover ${liveCamEnabled ? '' : 'opacity-20'}`}
                   />
+                  {liveState !== 'saving' && (
+                    <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 border border-rose-400/50 text-[10px] font-mono font-semibold text-white">
+                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                      <span>VİDEO KAYIT · {formatCallDuration(liveDurationSec)}</span>
+                    </div>
+                  )}
                   {!liveCamEnabled && (
                     <div className="absolute inset-0 flex items-center justify-center text-xs text-[#D1D5DB]">
                       Kamera kapalı
