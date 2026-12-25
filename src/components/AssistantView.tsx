@@ -4,7 +4,9 @@ import {
   ArchiveRestore,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileText,
+  Globe,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
@@ -82,6 +84,43 @@ interface PendingClientAction {
   call_id: string;
   name: string;
   arguments: Record<string, unknown>;
+}
+
+interface WebSourceItem {
+  url: string;
+  title?: string;
+}
+
+const SOURCES_MARKER = '\n\nKaynaklar:\n';
+
+function appendSourcesBlock(text: string, sources: WebSourceItem[]): string {
+  const safe = sources.filter((s) => s?.url && /^https?:\/\//i.test(s.url));
+  if (safe.length === 0) return text;
+  const lines = safe.map((s) => {
+    const label = (s.title || s.url).replace(/\s+/g, ' ').trim().slice(0, 120);
+    return `- ${label} | ${s.url}`;
+  });
+  return `${text.trim()}${SOURCES_MARKER}${lines.join('\n')}`;
+}
+
+function parseSourcesBlock(text: string): { cleanText: string; sources: WebSourceItem[] } {
+  const idx = text.lastIndexOf(SOURCES_MARKER);
+  if (idx === -1) return { cleanText: text, sources: [] };
+  const cleanText = text.slice(0, idx).trim();
+  const block = text.slice(idx + SOURCES_MARKER.length).trim();
+  const sources: WebSourceItem[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.replace(/^-\s*/, '').trim();
+    if (!line) continue;
+    const parts = line.split(' | ');
+    const url = (parts.length >= 2 ? parts[parts.length - 1] : parts[0]).trim();
+    const title = parts.length >= 2 ? parts.slice(0, -1).join(' | ').trim() : '';
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    sources.push({ url, title: title || undefined });
+  }
+  return { cleanText, sources };
 }
 
 // PCM helpers for Live API (16kHz input / 24kHz output)
@@ -625,11 +664,17 @@ export function AssistantView({
       let continuationInput: unknown[] | undefined;
       const collectedGenerated: GeneratedFileItem[] = [];
       const collectedActions: AssistantToolAction[] = [];
+      const collectedSources: WebSourceItem[] = [];
+      const seenSourceUrls = new Set<string>();
       let finalReply = '';
       let portalMutated = false;
 
       for (let round = 0; round < 3; round++) {
-        setStatusNote(round === 0 ? `${profile.assistant_name} düşünüyor…` : 'Sonuç özetleniyor…');
+        setStatusNote(
+          round === 0
+            ? `${profile.assistant_name} portal ve interneti inceliyor…`
+            : 'Sonuç özetleniyor…'
+        );
         const resp = await fetch('/api/assistant/chat', {
           method: 'POST',
           headers: {
@@ -653,6 +698,7 @@ export function AssistantView({
           replyText?: string;
           generatedFiles?: GeneratedFileItem[];
           serverToolActions?: AssistantToolAction[];
+          sources?: WebSourceItem[];
           pendingActions?: PendingClientAction[];
           replayInput?: unknown[];
           error?: string;
@@ -667,6 +713,13 @@ export function AssistantView({
         }
         if (Array.isArray(data.serverToolActions)) {
           collectedActions.push(...data.serverToolActions);
+        }
+        if (Array.isArray(data.sources)) {
+          for (const src of data.sources) {
+            if (!src?.url || !/^https?:\/\//i.test(src.url) || seenSourceUrls.has(src.url)) continue;
+            seenSourceUrls.add(src.url);
+            collectedSources.push(src);
+          }
         }
 
         if (data.status === 'pending_actions' && Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
@@ -714,9 +767,14 @@ export function AssistantView({
         }
       }
 
+      const storedAssistantText = appendSourcesBlock(
+        finalReply || 'İşleminiz tamamlandı.',
+        collectedSources
+      );
+
       const assistantMsg = await appendAssistantMessage(currentUser, updatedThreadAfterUser, {
         role: 'assistant',
-        content_text: finalReply || 'İşleminiz tamamlandı.',
+        content_text: storedAssistantText,
         input_mode: 'text',
         attachment_ids: generatedAtts.map((a) => a.id),
         attachments: generatedAtts,
@@ -1479,12 +1537,13 @@ export function AssistantView({
                   Merhaba {currentUser.full_name}, ben {profile.assistant_name}.
                 </div>
                 <p className="text-xs text-[#D1D5DB] leading-relaxed">
-                  Portal içindeki yetkinize uygun tüm verileri inceleyebilir, satış/görev/gelir-gider/hedef/talimat oluşturabilir, Türkçe PDF belgeleri ve görsel özet kartları hazırlayabilirim. İsterseniz sesli yazabilir ya da canlı sesli/görüntülü görüşme başlatabilirsiniz.
+                  Portal içindeki yetkinize uygun tüm verileri ve canlı internet kaynaklarını (verdiğiniz bağlantılar ile herkese açık TikTok/Instagram içerikleri dahil) inceleyebilir, bulduğum bilgileri portala aktarabilir, Türkçe PDF belgeleri ve görsel kartlar hazırlayabilirim. İsterseniz sesli yazabilir ya da canlı sesli/görüntülü görüşme başlatabilirsiniz.
                 </p>
                 {!isInspectingOther && (
                   <div className="flex flex-wrap justify-center gap-2 pt-2">
                     {[
                       'Bu ayki özet durumumu anlat',
+                      'Güncel TikTok ve Instagram trendlerini araştırıp Notlarım\'a kaydet',
                       'Bu ayki verilerimle bir PDF rapor hazırla',
                       'Görsel performans özet kartı oluştur',
                     ].map((prompt) => (
@@ -1504,6 +1563,9 @@ export function AssistantView({
 
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
+              const parsed = !isUser
+                ? parseSourcesBlock(msg.content_text)
+                : { cleanText: msg.content_text, sources: [] as WebSourceItem[] };
               return (
                 <div
                   key={msg.id}
@@ -1528,8 +1590,35 @@ export function AssistantView({
                         : 'bg-[#070609] border-[#C4C9D4]/25 text-[#F3F4F6]'
                     }`}
                   >
-                    {msg.content_text}
+                    {parsed.cleanText}
                   </div>
+
+                  {/* Grounded Web Sources */}
+                  {parsed.sources.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 max-w-[88%] sm:max-w-[78%]">
+                      {parsed.sources.map((src, sIdx) => {
+                        let host = src.url;
+                        try {
+                          host = new URL(src.url).hostname.replace(/^www\./, '');
+                        } catch {
+                          // fallback
+                        }
+                        return (
+                          <a
+                            key={`${msg.id}_src_${sIdx}`}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#C4C9D4]/30 bg-[#070609] hover:border-white text-[11px] text-[#E5E7EB] max-w-full"
+                          >
+                            <Globe className="w-3 h-3 shrink-0 text-[#D1D5DB]" />
+                            <span className="truncate max-w-[240px]">{src.title || host}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0 text-[#9CA3AF]" />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Tool Action Badges */}
                   {Array.isArray(msg.tool_actions) && msg.tool_actions.length > 0 && (

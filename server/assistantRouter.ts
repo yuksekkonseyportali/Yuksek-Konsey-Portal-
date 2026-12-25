@@ -504,7 +504,56 @@ function buildVisualCardSvg(spec: {
 // TOOL DECLARATIONS (JSON Schema lowercase types for Interactions API)
 // =========================================================================
 
+interface WebSourcePayload {
+  url: string;
+  title?: string;
+}
+
+function extractWebSources(steps: unknown[]): WebSourcePayload[] {
+  const seen = new Set<string>();
+  const sources: WebSourcePayload[] = [];
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue;
+    const s = step as {
+      type?: string;
+      content?: Array<{
+        type?: string;
+        annotations?: Array<{ type?: string; url?: string; title?: string }>;
+      }>;
+    };
+    if (s.type !== 'model_output' || !Array.isArray(s.content)) continue;
+    for (const block of s.content) {
+      if (!block || block.type !== 'text' || !Array.isArray(block.annotations)) continue;
+      for (const ann of block.annotations) {
+        if (!ann || ann.type !== 'url_citation' || typeof ann.url !== 'string') continue;
+        const cleanUrl = ann.url.trim();
+        if (!/^https?:\/\//i.test(cleanUrl)) continue;
+        if (seen.has(cleanUrl)) continue;
+        seen.add(cleanUrl);
+        sources.push({
+          url: cleanUrl,
+          title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim().slice(0, 140) : undefined,
+        });
+        if (sources.length >= 15) return sources;
+      }
+    }
+  }
+  return sources;
+}
+
+function mergeWebSources(target: WebSourcePayload[], incoming: WebSourcePayload[]): void {
+  const seen = new Set(target.map((s) => s.url));
+  for (const src of incoming) {
+    if (!src?.url || !/^https?:\/\//i.test(src.url) || seen.has(src.url)) continue;
+    seen.add(src.url);
+    target.push(src);
+    if (target.length >= 15) break;
+  }
+}
+
 const ASSISTANT_TOOLS = [
+  { type: 'google_search' as const },
+  { type: 'url_context' as const },
   {
     type: 'function' as const,
     name: 'create_sale',
@@ -828,12 +877,18 @@ function buildSystemInstruction(params: {
     '=== PORTAL ANLIK VERİ ÖZETİ (Yalnızca bu kullanıcının yetki kapsamı) ===',
     snapshotStr,
     '',
+    '=== İNTERNET, URL, TIKTOK VE INSTAGRAM ERİŞİMİ ===',
+    '1. Canlı internet araması (`google_search`) ve doğrudan sayfa/link okuma (`url_context`) yetkin vardır. Güncel haberler, fiyatlar, trendler, araştırmalar, rakip analizleri, sektör verileri ve kullanıcının paylaştığı web bağlantılarını (up to 20 URL) doğrudan araştırıp inceleyebilirsin.',
+    '2. Kullanıcı TikTok veya Instagram hakkında bilgi istediğinde `site:tiktok.com` / `site:instagram.com` gibi hedefli aramalar ve verilen herkese açık linklerle arama motorlarında dizine eklenmiş herkese açık profil, başlık, hashtag, video/reels açıklamaları ve trend verilerine ulaşabilirsin.',
+    '3. Dürüstlük sınırı: TikTok ve Instagram’daki gizli hesaplar, giriş gerektiren sayfalar, hikayeler (story), DM kutuları veya dizine girmemiş anlık özel istatistikler herkese açık olmadığı için doğrudan okunamaz. Böyle bir durumda erişebildiğin herkese açık verileri aktar, erişemediğin kısmı net ve kibar biçimde söyle; asla uydurma takipçi sayısı veya özel veri yazma.',
+    '4. İnternetten bulduğun bilgileri kullanıcının isteği üzerine doğrudan portala aktarabilirsin (ör. Notlarım\'a kaydetme, Reklam/Kampanya hedefi açma, Gelişme ekleme, İstihbarat raporu oluşturma, Türkçe PDF belge veya SVG görsel özet kartı üretme).',
+    '',
     '=== GÖREV VE ARAÇ KURALLARI ===',
     '1. Kullanıcı senden satış girmek, gelişme kaydetmek, gelir/gider eklemek, yıllık/aylık reklam hedefi açmak, görev atamak, talimat göndermek, yazışma yollamak, kişisel not oluşturmak, il etkinliği planlamak, denetim/istihbarat raporu eklemek gibi bir portal işlemi isterse doğrudan ilgili aracı (tool) çağır. Eksik zorunlu bilgi varsa (ör. müşteri adı veya tutar) tek seferde net ve doğal biçimde sor.',
     '2. İşlem sonuçları sana geri döndüğünde, başarılıysa özeti samimi şekilde paylaş; yetki hatası varsa nedeni anlaşılır biçimde açıkla.',
     '3. Kullanıcı PDF belge, rapor, tablo veya özet isterse `generate_pdf_document` aracını kullan. Görsel özet kartı, afiş, infografik veya grafik kartı isterse `generate_visual_card` aracını kullan.',
     '4. Kullanıcı özellikle fotogerçekçi yapay zeka fotoğrafı / gerçekçi görsel üretimi isterse, bunun için Settings > Secrets panelinde faturalandırması açık bir API anahtarı etkinleştirilmesi gerektiğini kibarca söyle; ama yerine hemen indirilebilir şık bir SVG görsel kartı/afişi hazırlayabileceğini de belirt.',
-    '5. Tüm rakamları ve tarihleri yukarıdaki gerçek portal verisine dayandır. Bilmediğin veya veride olmayan bilgiyi asla uydurma.',
+    '5. Portal rakamlarını ve tarihlerini yukarıdaki gerçek portal verisine, internet bilgilerini ise arama/sayfa sonuçlarına dayandır. Bilmediğin veya doğrulanamayan bilgiyi asla uydurma.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -1024,6 +1079,7 @@ export function registerAssistantRoutes(
 
       const generatedFiles: GeneratedFilePayload[] = [];
       const serverToolActions: ToolActionSummary[] = [];
+      const collectedSources: WebSourcePayload[] = [];
 
       for (let round = 0; round < 3; round++) {
         const interaction = await ai.interactions.create({
@@ -1035,6 +1091,7 @@ export function registerAssistantRoutes(
         });
 
         const rawSteps = Array.isArray(interaction.steps) ? interaction.steps : [];
+        mergeWebSources(collectedSources, extractWebSources(rawSteps));
         const fnCalls = rawSteps.filter(
           (s): s is { type: 'function_call'; id: string; name: string; arguments: Record<string, unknown> } =>
             Boolean(s && (s as { type?: string }).type === 'function_call')
@@ -1046,6 +1103,7 @@ export function registerAssistantRoutes(
             replyText: (interaction.output_text || '').trim() || 'İşlem tamamlandı.',
             generatedFiles,
             serverToolActions,
+            sources: collectedSources,
           });
           return;
         }
@@ -1072,6 +1130,7 @@ export function registerAssistantRoutes(
             pendingActions,
             generatedFiles,
             serverToolActions,
+            sources: collectedSources,
             replayInput: [...currentInput, ...rawSteps, ...serverResultSteps],
           });
           return;
@@ -1086,6 +1145,7 @@ export function registerAssistantRoutes(
         replyText: 'İstediğiniz belgeleri ve işlemleri hazırladım.',
         generatedFiles,
         serverToolActions,
+        sources: collectedSources,
       });
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -1131,6 +1191,8 @@ export function registerAssistantRoutes(
     try {
       const { text, voice } = req.body as { text?: string; voice?: string };
       const cleanText = String(text || '')
+        .replace(/\n*Kaynaklar:\n[\s\S]*$/i, '')
+        .replace(/https?:\/\/\S+/gi, '')
         .replace(/[#*_`~>]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
