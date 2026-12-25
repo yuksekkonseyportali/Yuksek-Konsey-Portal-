@@ -124,8 +124,111 @@ function wrapSvgText(text: string, maxChars: number, maxLines: number): string[]
   return lines;
 }
 
+// Circuit-breaker cooldowns so quota-limited built-in tools never break normal chat
+let googleSearchDisabledUntil = 0;
+let urlContextDisabledUntil = 0;
+const SEARCH_COOLDOWN_MS = 10 * 60 * 1000;
+const URL_CONTEXT_COOLDOWN_MS = 5 * 60 * 1000;
+
+function extractErrorText(err: unknown): string {
+  if (err instanceof Error) return err.message || '';
+  return String(err || '');
+}
+
+function getErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const s = (err as { status?: unknown; code?: unknown }).status ?? (err as { code?: unknown }).code;
+  return typeof s === 'number' ? s : undefined;
+}
+
+function isAuthOrMissingKeyError(err: unknown): boolean {
+  if (!process.env.GEMINI_API_KEY) return true;
+  const lower = extractErrorText(err).toLowerCase();
+  const status = getErrorStatus(err);
+  return (
+    status === 401 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('unauthenticated')
+  );
+}
+
+function isQuotaOrToolError(err: unknown): boolean {
+  const lower = extractErrorText(err).toLowerCase();
+  const status = getErrorStatus(err);
+  return (
+    status === 429 ||
+    status === 400 ||
+    status === 403 ||
+    status === 404 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('429') ||
+    lower.includes('not supported') ||
+    lower.includes('unsupported')
+  );
+}
+
+function isTransientError(err: unknown): boolean {
+  const lower = extractErrorText(err).toLowerCase();
+  const status = getErrorStatus(err);
+  return (
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('econnreset') ||
+    lower.includes('fetch failed') ||
+    lower.includes('network')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function shouldTryGoogleSearch(userMessage: string): boolean {
+  const text = String(userMessage || '').toLowerCase();
+  if (!text) return false;
+  return /(internet|web|google|araştır|arastir|güncel|guncel|haber|trend|tiktok|instagram|youtube|sosyal medya|rakip|fiyat|hava durumu|döviz|doviz|kur|bugün dünyada|son dakika|https?:\/\/)/i.test(
+    text
+  );
+}
+
+function extractOutputText(interaction: { output_text?: string; steps?: unknown[] }): string {
+  if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+  const parts: string[] = [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i] as {
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    if (!s || s.type !== 'model_output' || !Array.isArray(s.content)) {
+      if (parts.length > 0) break;
+      continue;
+    }
+    const textChunk = s.content
+      .filter((c) => c && c.type === 'text' && typeof c.text === 'string')
+      .map((c) => c.text!)
+      .join('')
+      .trim();
+    if (textChunk) parts.unshift(textChunk);
+  }
+  return parts.join('\n').trim();
+}
+
 function mapGeminiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err || 'Bilinmeyen hata');
+  const raw = extractErrorText(err) || 'Bilinmeyen hata';
   const lower = raw.toLowerCase();
   if (!process.env.GEMINI_API_KEY) {
     return {
@@ -145,7 +248,7 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
     return {
       status: 429,
       message:
-        'Asistan kullanım kotası geçici olarak doldu. Bir süre sonra tekrar deneyebilir veya Settings > Secrets panelinden faturalandırması açık bir anahtar seçebilirsiniz.',
+        'Asistan servisi şu anda yoğunluk/kota sınırına ulaştı. Birkaç saniye sonra tekrar deneyin.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
@@ -551,9 +654,7 @@ function mergeWebSources(target: WebSourcePayload[], incoming: WebSourcePayload[
   }
 }
 
-const ASSISTANT_TOOLS = [
-  { type: 'google_search' as const },
-  { type: 'url_context' as const },
+const FUNCTION_TOOLS = [
   {
     type: 'function' as const,
     name: 'create_sale',
@@ -835,7 +936,12 @@ const ASSISTANT_TOOLS = [
   },
 ];
 
-const SERVER_ONLY_TOOLS = new Set(['generate_pdf_document', 'generate_visual_card']);
+const URL_CONTEXT_TOOLS = [{ type: 'url_context' as const }, ...FUNCTION_TOOLS];
+const SEARCH_AND_URL_TOOLS = [
+  { type: 'google_search' as const },
+  { type: 'url_context' as const },
+  ...FUNCTION_TOOLS,
+];
 
 function buildSystemInstruction(params: {
   assistantName: string;
@@ -843,6 +949,7 @@ function buildSystemInstruction(params: {
   userContext: Record<string, unknown>;
   portalSnapshot: unknown;
   isLive?: boolean;
+  searchUnavailable?: boolean;
 }): string {
   const assistantName = String(params.assistantName || 'Asistan').trim().slice(0, 60);
   const style = String(params.personaStyle || '').trim().slice(0, 400);
@@ -851,7 +958,7 @@ function buildSystemInstruction(params: {
 
   const snapshotStr = (() => {
     try {
-      return JSON.stringify(params.portalSnapshot ?? {}).slice(0, 48000);
+      return JSON.stringify(params.portalSnapshot ?? {}).slice(0, 32000);
     } catch {
       return '{}';
     }
@@ -882,6 +989,9 @@ function buildSystemInstruction(params: {
     '2. Kullanıcı TikTok veya Instagram hakkında bilgi istediğinde `site:tiktok.com` / `site:instagram.com` gibi hedefli aramalar ve verilen herkese açık linklerle arama motorlarında dizine eklenmiş herkese açık profil, başlık, hashtag, video/reels açıklamaları ve trend verilerine ulaşabilirsin.',
     '3. Dürüstlük sınırı: TikTok ve Instagram’daki gizli hesaplar, giriş gerektiren sayfalar, hikayeler (story), DM kutuları veya dizine girmemiş anlık özel istatistikler herkese açık olmadığı için doğrudan okunamaz. Böyle bir durumda erişebildiğin herkese açık verileri aktar, erişemediğin kısmı net ve kibar biçimde söyle; asla uydurma takipçi sayısı veya özel veri yazma.',
     '4. İnternetten bulduğun bilgileri kullanıcının isteği üzerine doğrudan portala aktarabilirsin (ör. Notlarım\'a kaydetme, Reklam/Kampanya hedefi açma, Gelişme ekleme, İstihbarat raporu oluşturma, Türkçe PDF belge veya SVG görsel özet kartı üretme).',
+    params.searchUnavailable
+      ? 'NOT: Canlı Google Arama aracı şu anda kota sınırı nedeniyle geçici olarak devre dışıdır; ancak kullanıcının doğrudan paylaştığı web bağlantılarını (`url_context`) okuyabilir, genel bilginden yanıt verebilir ve tüm portal işlemlerini gerçekleştirebilirsin. Canlı arama sonucunu uydurma, gerekirse kullanıcıdan ilgili sayfa bağlantısını paylaşmasını iste.'
+      : '',
     '',
     '=== GÖREV VE ARAÇ KURALLARI ===',
     '1. Kullanıcı senden satış girmek, gelişme kaydetmek, gelir/gider eklemek, yıllık/aylık reklam hedefi açmak, görev atamak, talimat göndermek, yazışma yollamak, kişisel not oluşturmak, il etkinliği planlamak, denetim/istihbarat raporu eklemek gibi bir portal işlemi isterse doğrudan ilgili aracı (tool) çağır. Eksik zorunlu bilgi varsa (ör. müşteri adı veya tutar) tek seferde net ve doğal biçimde sor.',
@@ -892,6 +1002,131 @@ function buildSystemInstruction(params: {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+const SERVER_ONLY_TOOLS = new Set(['generate_pdf_document', 'generate_visual_card']);
+
+async function runAssistantInteraction(params: {
+  input: unknown[];
+  systemInstruction: string;
+  wantsSearch: boolean;
+  isContinuation: boolean;
+  round: number;
+  buildSystem: (searchUnavailable: boolean) => string;
+}): Promise<{
+  output_text?: string;
+  steps?: unknown[];
+  usedSearchFallback: boolean;
+}> {
+  const now = Date.now();
+  const canTrySearch =
+    params.wantsSearch && !params.isContinuation && params.round === 0 && now >= googleSearchDisabledUntil;
+  const canTryUrlContext = now >= urlContextDisabledUntil;
+  const thinkingLevel: 'low' | 'medium' = params.isContinuation || params.round > 0 ? 'low' : 'medium';
+
+  const attempts: Array<{
+    label: string;
+    model: 'gemini-helium' | 'gemini-3.5-flash-lite';
+    tools?: unknown[];
+    thinkingLevel?: 'low' | 'medium';
+    systemInstruction: string;
+    onErrorMark?: 'search' | 'url_context';
+    usedSearchFallback: boolean;
+  }> = [];
+
+  if (canTrySearch) {
+    attempts.push({
+      label: 'helium+search+url+fn',
+      model: 'gemini-helium',
+      tools: SEARCH_AND_URL_TOOLS,
+      thinkingLevel,
+      systemInstruction: params.systemInstruction,
+      onErrorMark: 'search',
+      usedSearchFallback: false,
+    });
+  }
+
+  if (canTryUrlContext) {
+    attempts.push({
+      label: 'helium+url+fn',
+      model: 'gemini-helium',
+      tools: URL_CONTEXT_TOOLS,
+      thinkingLevel,
+      systemInstruction: params.wantsSearch ? params.buildSystem(true) : params.systemInstruction,
+      onErrorMark: 'url_context',
+      usedSearchFallback: params.wantsSearch,
+    });
+  }
+
+  attempts.push({
+    label: 'helium+fn',
+    model: 'gemini-helium',
+    tools: FUNCTION_TOOLS,
+    thinkingLevel,
+    systemInstruction: params.wantsSearch ? params.buildSystem(true) : params.systemInstruction,
+    usedSearchFallback: params.wantsSearch,
+  });
+
+  // Reliable fast fallback if gemini-helium experiences quota/5xx pressure
+  attempts.push({
+    label: 'flash-lite+fn',
+    model: 'gemini-3.5-flash-lite',
+    tools: FUNCTION_TOOLS,
+    systemInstruction: params.wantsSearch ? params.buildSystem(true) : params.systemInstruction,
+    usedSearchFallback: params.wantsSearch,
+  });
+
+  attempts.push({
+    label: 'flash-lite-text',
+    model: 'gemini-3.5-flash-lite',
+    systemInstruction: params.wantsSearch ? params.buildSystem(true) : params.systemInstruction,
+    usedSearchFallback: params.wantsSearch,
+  });
+
+  let lastErr: unknown = null;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    try {
+      const payload: Record<string, unknown> = {
+        model: attempt.model,
+        input: params.input,
+        system_instruction: attempt.systemInstruction,
+        store: false,
+      };
+      if (attempt.tools) payload.tools = attempt.tools;
+      if (attempt.thinkingLevel) {
+        payload.generation_config = { thinking_level: attempt.thinkingLevel };
+      }
+      const interaction = await ai.interactions.create(payload as never);
+      return {
+        output_text: interaction.output_text,
+        steps: Array.isArray(interaction.steps) ? interaction.steps : [],
+        usedSearchFallback: attempt.usedSearchFallback,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (isAuthOrMissingKeyError(err)) {
+        throw err;
+      }
+      if (attempt.onErrorMark === 'search' && isQuotaOrToolError(err)) {
+        googleSearchDisabledUntil = Date.now() + SEARCH_COOLDOWN_MS;
+        console.warn('Google Search grounding cooldown activated (10m):', extractErrorText(err).slice(0, 160));
+        continue;
+      }
+      if (attempt.onErrorMark === 'url_context' && isQuotaOrToolError(err)) {
+        urlContextDisabledUntil = Date.now() + URL_CONTEXT_COOLDOWN_MS;
+        console.warn('URL context cooldown activated (5m):', extractErrorText(err).slice(0, 160));
+        continue;
+      }
+      console.warn(`Assistant attempt "${attempt.label}" failed:`, extractErrorText(err).slice(0, 180));
+      if (isTransientError(err) && i < attempts.length - 1) {
+        await sleep(350);
+      }
+    }
+  }
+
+  throw lastErr || new Error('Asistan servisi şu anda yanıt veremiyor.');
 }
 
 async function executeServerTool(
@@ -1017,17 +1252,22 @@ export function registerAssistantRoutes(
         continuationInput?: unknown[];
       };
 
-      const systemInstruction = buildSystemInstruction({
-        assistantName: body.assistantName || 'Asistan',
-        personaStyle: body.personaStyle,
-        userContext: body.userContext || {},
-        portalSnapshot: body.portalSnapshot,
-        isLive: false,
-      });
+      const buildSystem = (searchUnavailable: boolean) =>
+        buildSystemInstruction({
+          assistantName: body.assistantName || 'Asistan',
+          personaStyle: body.personaStyle,
+          userContext: body.userContext || {},
+          portalSnapshot: body.portalSnapshot,
+          isLive: false,
+          searchUnavailable,
+        });
+      const systemInstruction = buildSystem(false);
+      const isContinuation = Array.isArray(body.continuationInput) && body.continuationInput.length > 0;
+      const wantsSearch = !isContinuation && shouldTryGoogleSearch(String(body.userMessage || ''));
 
       let currentInput: unknown[];
-      if (Array.isArray(body.continuationInput) && body.continuationInput.length > 0) {
-        currentInput = body.continuationInput;
+      if (isContinuation) {
+        currentInput = body.continuationInput!;
       } else {
         const steps: unknown[] = [];
         const hist = Array.isArray(body.history) ? body.history.slice(-14) : [];
@@ -1082,12 +1322,13 @@ export function registerAssistantRoutes(
       const collectedSources: WebSourcePayload[] = [];
 
       for (let round = 0; round < 3; round++) {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          input: currentInput as never,
-          system_instruction: systemInstruction,
-          tools: ASSISTANT_TOOLS as never,
-          store: false,
+        const interaction = await runAssistantInteraction({
+          input: currentInput,
+          systemInstruction,
+          wantsSearch,
+          isContinuation,
+          round,
+          buildSystem,
         });
 
         const rawSteps = Array.isArray(interaction.steps) ? interaction.steps : [];
@@ -1100,7 +1341,7 @@ export function registerAssistantRoutes(
         if (fnCalls.length === 0) {
           res.json({
             status: 'done',
-            replyText: (interaction.output_text || '').trim() || 'İşlem tamamlandı.',
+            replyText: extractOutputText(interaction) || 'İşlem tamamlandı.',
             generatedFiles,
             serverToolActions,
             sources: collectedSources,
@@ -1163,22 +1404,33 @@ export function registerAssistantRoutes(
         return;
       }
       const cleanMime = String(mime_type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.5-transcribe',
-        input: [
-          {
-            type: 'audio',
-            data: audio_b64,
-            mime_type: cleanMime,
-          },
-          {
-            type: 'text',
-            text: 'Bu ses kaydını Türkçe olarak eksiksiz ve doğal biçimde yazıya dök. Sadece konuşulan metni döndür.',
-          },
-        ],
-        store: false,
-      });
-      res.json({ text: (interaction.output_text || '').trim() });
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const interaction = await audioAi.interactions.create({
+            model: 'gemini-3.5-transcribe',
+            input: [
+              {
+                type: 'audio',
+                data: audio_b64,
+                mime_type: cleanMime,
+              },
+              {
+                type: 'text',
+                text: 'Bu ses kaydını Türkçe olarak eksiksiz ve doğal biçimde yazıya dök. Sadece konuşulan metni döndür.',
+              },
+            ],
+            store: false,
+          });
+          res.json({ text: extractOutputText(interaction) });
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (isAuthOrMissingKeyError(err) || attempt === 1) break;
+          await sleep(400);
+        }
+      }
+      throw lastErr;
     } catch (err) {
       const mapped = mapGeminiError(err);
       console.error('Assistant transcribe error:', err);

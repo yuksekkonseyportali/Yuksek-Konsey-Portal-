@@ -719,15 +719,26 @@ export function AssistantView({
       setInputText('');
       setPendingFiles([]);
 
-      // Build scoped portal snapshot (strict RBAC)
+      // Build scoped portal snapshot (strict RBAC) with resilient fallback
       setStatusNote(`${profile.assistant_name} portal verilerini inceliyor…`);
-      const snapshot = await buildScopedPortalSnapshot(currentUser, councils, units, directory);
+      let snapshot: unknown;
+      try {
+        snapshot = await buildScopedPortalSnapshot(currentUser, councils, units, directory);
+      } catch {
+        snapshot = {
+          councils: councils.map((c) => ({ id: c.id, name: c.name })),
+          units: units.map((u) => ({ id: u.id, name: u.name, council_id: u.council_id })),
+        };
+      }
       const token = await getFreshIdToken();
 
-      const historyPayload = messages.slice(-14).map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        text: m.content_text,
-      }));
+      const historyPayload = messages
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .slice(-14)
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          text: m.content_text,
+        }));
 
       let continuationInput: unknown[] | undefined;
       const collectedGenerated: GeneratedFileItem[] = [];
@@ -740,28 +751,60 @@ export function AssistantView({
       for (let round = 0; round < 3; round++) {
         setStatusNote(
           round === 0
-            ? `${profile.assistant_name} portal ve interneti inceliyor…`
+            ? `${profile.assistant_name} düşünüyor…`
             : 'Sonuç özetleniyor…'
         );
-        const resp = await fetch('/api/assistant/chat', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            assistantName: profile.assistant_name,
-            personaStyle: profile.persona_style,
-            userContext: userContextPayload,
-            portalSnapshot: snapshot,
-            history: continuationInput ? undefined : historyPayload,
-            userMessage: continuationInput ? undefined : text,
-            attachments: continuationInput ? undefined : apiAtts,
-            continuationInput,
-          }),
-        });
 
-        const data = (await resp.json()) as {
+        let resp: Response | null = null;
+        let lastFetchErr: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 75_000);
+          try {
+            resp = await fetch('/api/assistant/chat', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              signal: controller.signal,
+              body: JSON.stringify({
+                assistantName: profile.assistant_name,
+                personaStyle: profile.persona_style,
+                userContext: userContextPayload,
+                portalSnapshot: snapshot,
+                history: continuationInput ? undefined : historyPayload,
+                userMessage: continuationInput ? undefined : text,
+                attachments: continuationInput ? undefined : apiAtts,
+                continuationInput,
+              }),
+            });
+            window.clearTimeout(timer);
+            if (resp.status >= 502 && resp.status <= 504 && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 600));
+              continue;
+            }
+            break;
+          } catch (ferr) {
+            window.clearTimeout(timer);
+            lastFetchErr = ferr;
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 600));
+              continue;
+            }
+          }
+        }
+
+        if (!resp) {
+          throw new Error(
+            lastFetchErr instanceof Error && lastFetchErr.name === 'AbortError'
+              ? 'Asistan yanıt süresi doldu. Lütfen tekrar deneyin.'
+              : 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.'
+          );
+        }
+
+        const rawText = await resp.text();
+        let data: {
           status?: string;
           replyText?: string;
           generatedFiles?: GeneratedFileItem[];
@@ -770,7 +813,12 @@ export function AssistantView({
           pendingActions?: PendingClientAction[];
           replayInput?: unknown[];
           error?: string;
-        };
+        } = {};
+        try {
+          data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+        } catch {
+          throw new Error('Asistan sunucusundan beklenmeyen bir yanıt alındı. Lütfen tekrar deneyin.');
+        }
 
         if (!resp.ok) {
           throw new Error(data.error || 'Asistan yanıt veremedi.');
