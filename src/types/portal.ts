@@ -786,3 +786,47 @@ export interface ProvinceEvent {
   created_at: string;
   updated_at: string;
 }
+
+export interface AssistantProfile {
+  uid: string;
+  assistant_name: string;
+  voice_name: string;
+  persona_style?: string;
+  owner_name?: string;
+  owner_title?: string;
+  updated_at: string;
+}
+
+export interface AssistantThread {
+  id: string;
+  owner_uid: string;
+  owner_name: string;
+  owner_title?: string;
+  owner_scope?: string;
+  title: string;
+  mode: 'text' | 'voice' | 'video';
+  is_archived: number;
+  message_count: number;
+  last_message_preview?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssistantToolAction {
+  name: string;
+  summary: string;
+  ok: boolean;
+}
+
+export interface AssistantMessage {
+  id: string;
+  thread_id: string;
+  owner_uid: string;
+  role: 'user' | 'assistant' | 'system_tool';
+  content_text: string;
+  input_mode: 'text' | 'voice_dictation' | 'voice_live' | 'video_live';
+  attachment_ids?: string[];
+  attachments: FileAttachment[];
+  tool_actions?: AssistantToolAction[];
+  created_at: string;
+}

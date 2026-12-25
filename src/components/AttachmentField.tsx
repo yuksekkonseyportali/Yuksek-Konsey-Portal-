@@ -302,7 +302,7 @@ interface AttachmentUploaderProps {
   onChange: (next: FileAttachment[]) => void;
   currentUser: PortalUser;
   category?: string;
-  visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
+  visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note' | 'private_assistant';
   councilId?: string | null;
   unitId?: string | null;
   noteId?: string | null;

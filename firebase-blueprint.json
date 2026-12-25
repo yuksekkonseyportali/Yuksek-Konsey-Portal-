@@ -879,6 +879,58 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "source_app", "event_type", "detail", "occurred_at", "imported_by_uid", "imported_by_name", "created_at"]
+    },
+    "AssistantProfile": {
+      "title": "AssistantProfile",
+      "description": "Per-official customizable AI assistant settings (name, voice, tone).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "assistant_name": { "type": "string", "maxLength": 60 },
+        "voice_name": { "type": "string", "maxLength": 40 },
+        "persona_style": { "type": "string", "maxLength": 400 },
+        "owner_name": { "type": "string", "maxLength": 150 },
+        "owner_title": { "type": "string", "maxLength": 150 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "assistant_name", "voice_name", "updated_at"]
+    },
+    "AssistantThread": {
+      "title": "AssistantThread",
+      "description": "Strictly private AI assistant conversation thread; readable by owner and Cadıların Kraliçesi only. Cannot be deleted.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "owner_name": { "type": "string", "maxLength": 150 },
+        "owner_title": { "type": "string", "maxLength": 150 },
+        "owner_scope": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "mode": { "type": "string", "enum": ["text", "voice", "video"] },
+        "is_archived": { "type": "number" },
+        "message_count": { "type": "number" },
+        "last_message_preview": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "owner_uid", "owner_name", "title", "mode", "is_archived", "message_count", "created_at", "updated_at"]
+    },
+    "AssistantMessage": {
+      "title": "AssistantMessage",
+      "description": "Immutable AI assistant message or voice/video session record; readable by owner and Cadıların Kraliçesi only. Cannot be edited or deleted.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "thread_id": { "type": "string", "maxLength": 128 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant", "system_tool"] },
+        "content_text": { "type": "string", "maxLength": 60000 },
+        "input_mode": { "type": "string", "enum": ["text", "voice_dictation", "voice_live", "video_live"] },
+        "attachment_ids": { "type": "array" },
+        "tool_actions": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "thread_id", "owner_uid", "role", "content_text", "input_mode", "created_at"]
     }
   },
   "firestore": {
@@ -919,6 +971,9 @@
     "/province_members/{docId}": { "schema": { "$ref": "#/entities/ProvinceMember" }, "description": "Provincial organization roster members" },
     "/province_events/{docId}": { "schema": { "$ref": "#/entities/ProvinceEvent" }, "description": "Events planned and dispatched across 81 Turkish provinces" },
     "/personal_notes/{noteId}": { "schema": { "$ref": "#/entities/PersonalNote" }, "description": "Strictly private per-official note pages; readable by owner and Cadıların Kraliçesi only" },
-    "/exam_activity_logs/{logId}": { "schema": { "$ref": "#/entities/ExamActivityLog" }, "description": "External exam application login and movement logs" }
+    "/exam_activity_logs/{logId}": { "schema": { "$ref": "#/entities/ExamActivityLog" }, "description": "External exam application login and movement logs" },
+    "/assistant_profiles/{uid}": { "schema": { "$ref": "#/entities/AssistantProfile" }, "description": "Per-official customizable AI assistant profile" },
+    "/assistant_threads/{threadId}": { "schema": { "$ref": "#/entities/AssistantThread" }, "description": "Strictly private AI assistant conversation threads; readable by owner and Cadıların Kraliçesi only" },
+    "/assistant_messages/{msgId}": { "schema": { "$ref": "#/entities/AssistantMessage" }, "description": "Immutable AI assistant messages and voice/video session logs; readable by owner and Cadıların Kraliçesi only" }
   }
 }

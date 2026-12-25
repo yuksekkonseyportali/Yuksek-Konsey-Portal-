@@ -23,10 +23,12 @@ import {
   Menu,
   Send,
   Shield,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
+import { AssistantView } from './components/AssistantView';
 import { CommunicationsCenter } from './components/CommunicationsCenter';
 import { CouncilOverview } from './components/CouncilOverview';
 import { EmergencyBanner } from './components/EmergencyBanner';
@@ -86,6 +88,7 @@ type NavView =
   | { type: 'exam_results' }
   | { type: 'organizations' }
   | { type: 'personal_notes'; inspectUid?: string }
+  | { type: 'assistant' }
   | { type: 'admin' };
 
 function PortalShell() {
@@ -277,6 +280,7 @@ function PortalShell() {
     if (view.type === 'exam_results') return 'Sınav Sonuçları';
     if (view.type === 'organizations') return 'Teşkilatlar';
     if (view.type === 'personal_notes') return 'Notlarım';
+    if (view.type === 'assistant') return 'Asistan';
     if (view.type === 'admin') return 'Yönetici Paneli';
     return 'Portal';
   }, [view, units, councils]);
@@ -513,6 +517,18 @@ function PortalShell() {
             >
               <BookOpen className="w-4 h-4 shrink-0" />
               <span>Notlarım</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate({ type: 'assistant' })}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-left cursor-pointer ${
+                view.type === 'assistant'
+                  ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                  : 'text-[#E5E7EB] hover:bg-[#0E0C12] hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Asistan</span>
             </button>
           </div>
 
@@ -961,6 +977,16 @@ function PortalShell() {
               currentUser={user}
               directory={directory}
               initialInspectUid={view.inspectUid}
+            />
+          )}
+
+          {view.type === 'assistant' && (
+            <AssistantView
+              currentUser={user}
+              councils={councils}
+              units={units}
+              directory={directory}
+              onPortalDataChanged={() => void loadStructureAndDashboard(user)}
             />
           )}
 

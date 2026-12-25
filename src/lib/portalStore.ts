@@ -752,7 +752,7 @@ export async function uploadFilesToFirestore(
   fileList: FileList | File[],
   meta: {
     category?: string;
-    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note';
+    visibility?: 'all' | 'council' | 'unit' | 'executive' | 'roster' | 'exam' | 'private_note' | 'private_assistant';
     council_id?: string | null;
     unit_id?: string | null;
     note_id?: string | null;
@@ -840,7 +840,7 @@ export async function uploadFilesToFirestore(
     }
   }
 
-  if (visibility !== 'private_note') {
+  if (visibility !== 'private_note' && visibility !== 'private_assistant') {
     await recordHighCouncilLog({
       actor,
       actionType: 'Dosya Yükleme',
@@ -5262,9 +5262,13 @@ export async function collectClientArchiveData(options: {
     const allEmg = emSnap.docs.map((d) => mapDocWithAttachments(d.data()));
     const allTasks = taskSnap.docs.map((d) => mapDocWithAttachments(d.data()));
     const allArch = archSnap.docs.map((d) => mapDocWithAttachments(d.data()));
-    // Exclude roster/exam/private_note files from general HighCouncil operational archive
+    // Exclude roster/exam/private_note/private_assistant files from general HighCouncil operational archive
     const allOperationalFiles = [...rawFileMap.values()].filter(
-      (f) => f.visibility !== 'roster' && f.visibility !== 'exam' && f.visibility !== 'private_note'
+      (f) =>
+        f.visibility !== 'roster' &&
+        f.visibility !== 'exam' &&
+        f.visibility !== 'private_note' &&
+        f.visibility !== 'private_assistant'
     );
 
     allDevs.forEach((x) => trackMonth((x as Record<string, unknown>).event_date));

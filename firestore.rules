@@ -537,7 +537,7 @@ service cloud.firestore {
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
         isOptStr(data, 'note_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant'] &&
         isStr(data.uploader_uid, 1, 128) &&
         isFlag(data.is_archived) &&
         data.created_at is timestamp;
@@ -559,29 +559,101 @@ service cloud.firestore {
         isOptStr(data, 'council_id', 128) &&
         isOptStr(data, 'unit_id', 128) &&
         isOptStr(data, 'note_id', 128) &&
-        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note'] &&
+        data.visibility in ['all', 'council', 'unit', 'executive', 'roster', 'exam', 'private_note', 'private_assistant'] &&
         data.created_at is timestamp;
     }
 
     function canReadFileMeta(data) {
-      return data.visibility == 'private_note'
-        ? (data.uploader_uid == request.auth.uid ||
-           isQueen() ||
-           (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
-        : (isFullViewer() ||
-          data.uploader_uid == request.auth.uid ||
-          data.visibility == 'all' ||
-          (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
-            (isCouncilMember(data.council_id) ||
-             (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
-          (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
-            (isUnitMember(data.unit_id, data.council_id) ||
-             (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
-          (data.visibility == 'exam' && isHighAdminCouncil()) ||
-          (data.visibility == 'executive' && isTopExecutive()) ||
-          (data.visibility == 'roster' && isTopExecutive()) ||
-          (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
-          (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat'));
+      return data.visibility == 'private_assistant'
+        ? (data.uploader_uid == request.auth.uid || isQueen())
+        : data.visibility == 'private_note'
+          ? (data.uploader_uid == request.auth.uid ||
+             isQueen() ||
+             (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
+          : (isFullViewer() ||
+            data.uploader_uid == request.auth.uid ||
+            data.visibility == 'all' ||
+            (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
+              (isCouncilMember(data.council_id) ||
+               (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
+            (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
+              (isUnitMember(data.unit_id, data.council_id) ||
+               (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
+            (data.visibility == 'exam' && isHighAdminCouncil()) ||
+            (data.visibility == 'executive' && isTopExecutive()) ||
+            (data.visibility == 'roster' && isTopExecutive()) ||
+            (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
+            (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat'));
+    }
+
+    function isValidAssistantProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'assistant_name', 'voice_name', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'assistant_name', 'voice_name', 'persona_style',
+          'owner_name', 'owner_title', 'updated_at'
+        ]) &&
+        data.uid == uid &&
+        isStr(data.assistant_name, 1, 60) &&
+        isStr(data.voice_name, 1, 40) &&
+        isOptStr(data, 'persona_style', 400) &&
+        isOptStr(data, 'owner_name', 150) &&
+        isOptStr(data, 'owner_title', 150) &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAssistantThread(data, threadId) {
+      return data.keys().hasAll([
+          'id', 'owner_uid', 'owner_name', 'title', 'mode',
+          'is_archived', 'message_count', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'owner_uid', 'owner_name', 'owner_title', 'owner_scope',
+          'title', 'mode', 'is_archived', 'message_count',
+          'last_message_preview', 'created_at', 'updated_at'
+        ]) &&
+        data.id == threadId &&
+        isStr(data.owner_uid, 1, 128) &&
+        isStr(data.owner_name, 1, 150) &&
+        isOptStr(data, 'owner_title', 150) &&
+        isOptStr(data, 'owner_scope', 40) &&
+        isStr(data.title, 1, 200) &&
+        data.mode in ['text', 'voice', 'video'] &&
+        isFlag(data.is_archived) &&
+        isNum(data.message_count, 0, 100000) &&
+        isOptStr(data, 'last_message_preview', 300) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAssistantMessage(data, msgId) {
+      return data.keys().hasAll([
+          'id', 'thread_id', 'owner_uid', 'role', 'content_text', 'input_mode', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'thread_id', 'owner_uid', 'role', 'content_text',
+          'input_mode', 'attachment_ids', 'tool_actions', 'created_at'
+        ]) &&
+        data.id == msgId &&
+        isValidId(data.thread_id) &&
+        isStr(data.owner_uid, 1, 128) &&
+        data.role in ['user', 'assistant', 'system_tool'] &&
+        isStr(data.content_text, 0, 60000) &&
+        data.input_mode in ['text', 'voice_dictation', 'voice_live', 'video_live'] &&
+        (!('attachment_ids' in data) || isStrList(data.attachment_ids, 20, 128)) &&
+        (!('tool_actions' in data) || (
+          data.tool_actions is list &&
+          data.tool_actions.size() <= 20 &&
+          (data.tool_actions.size() == 0 || (
+            data.tool_actions[0] is map &&
+            data.tool_actions[0].keys().hasAll(['name', 'summary', 'ok']) &&
+            data.tool_actions[0].name is string &&
+            data.tool_actions[0].summary is string &&
+            data.tool_actions[0].ok is bool
+          ))
+        )) &&
+        data.created_at is timestamp;
     }
 
     function isValidDevelopment(data, docId) {
@@ -1573,6 +1645,73 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // STRICTLY PRIVATE AI ASSISTANT; ONLY "Cadıların Kraliçesi" MAY INSPECT OTHERS' CONVERSATIONS.
+    // ZERO HARD-DELETES AND IMMUTABLE MESSAGES.
+    match /assistant_profiles/{uid} {
+      allow get: if isValidId(uid) && isActiveOrTopExec() && (
+        uid == request.auth.uid || isQueen()
+      );
+      allow list: if isActiveOrTopExec() && (
+        existing().uid == request.auth.uid || isQueen()
+      );
+      allow create: if isValidId(uid) && isActiveOrTopExec() &&
+        uid == request.auth.uid &&
+        isValidAssistantProfile(incoming(), uid) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(uid) && isActiveOrTopExec() &&
+        uid == request.auth.uid &&
+        isValidAssistantProfile(incoming(), uid) &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'assistant_name', 'voice_name', 'persona_style',
+          'owner_name', 'owner_title', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /assistant_threads/{threadId} {
+      allow get: if isValidId(threadId) && isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow list: if isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow create: if isValidId(threadId) && isActiveOrTopExec() &&
+        isValidAssistantThread(incoming(), threadId) &&
+        incoming().owner_uid == request.auth.uid &&
+        incoming().is_archived == 0 &&
+        isCreatedNow(incoming()) &&
+        isUpdatedNow(incoming());
+      allow update: if isValidId(threadId) && isActiveOrTopExec() &&
+        isValidAssistantThread(incoming(), threadId) &&
+        existing().owner_uid == request.auth.uid &&
+        incoming().owner_uid == existing().owner_uid &&
+        incoming().created_at == existing().created_at &&
+        isUpdatedNow(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'owner_name', 'owner_title', 'owner_scope',
+          'title', 'mode', 'is_archived', 'message_count',
+          'last_message_preview', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /assistant_messages/{msgId} {
+      allow get: if isValidId(msgId) && isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow list: if isActiveOrTopExec() && (
+        existing().owner_uid == request.auth.uid || isQueen()
+      );
+      allow create: if isValidId(msgId) && isActiveOrTopExec() &&
+        isValidAssistantMessage(incoming(), msgId) &&
+        incoming().owner_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/assistant_threads/$(incoming().thread_id)) &&
+        get(/databases/$(database)/documents/assistant_threads/$(incoming().thread_id)).data.owner_uid == request.auth.uid &&
+        isCreatedNow(incoming());
+      allow update, delete: if false;
+    }
+
     match /files/{fileId} {
       allow get: if isValidId(fileId) && isActiveOrTopExec() && canReadFileMeta(existing());
       allow list: if isActiveOrTopExec() && canReadFileMeta(existing());
@@ -1581,9 +1720,11 @@ service cloud.firestore {
         incoming().uploader_uid == request.auth.uid &&
         isCreatedNow(incoming());
       allow update: if isValidId(fileId) && isActiveOrTopExec() && (
-        existing().visibility == 'private_note'
-          ? (existing().uploader_uid == request.auth.uid || isQueen())
-          : isTopExecutive()
+        existing().visibility == 'private_assistant'
+          ? isQueen()
+          : existing().visibility == 'private_note'
+            ? (existing().uploader_uid == request.auth.uid || isQueen())
+            : isTopExecutive()
       ) &&
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == existing().uploader_uid &&
