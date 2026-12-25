@@ -17,11 +17,13 @@ import {
   downloadFullJsonBackup,
   formatDateTime,
   getAdminOverview,
+  isQueenUser,
   listInvites,
   listUsers,
   toggleInviteActive,
   updateUserAccount,
 } from '../lib/portalStore';
+import { QueenAssistantAuditPanel } from './QueenAssistantAuditPanel';
 import type {
   Council,
   PortalUser,
@@ -61,7 +63,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onStructureChanged,
 }) => {
   const isExecutive = currentUser.scope === 'top_executive';
-  const [tab, setTab] = useState<'users' | 'structure' | 'security'>('users');
+  const isQueen = isQueenUser(currentUser);
+  const [tab, setTab] = useState<'users' | 'structure' | 'security' | 'assistant_logs'>('users');
   const [users, setUsers] = useState<PortalUser[]>([]);
   const [invites, setInvites] = useState<UserInvite[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -363,6 +366,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           >
             Güvenlik & Sistem Yedeği ({securityEvents.length})
           </button>
+          {isQueen && (
+            <button
+              type="button"
+              onClick={() => setTab('assistant_logs')}
+              className={`px-3.5 py-2 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
+                tab === 'assistant_logs'
+                  ? 'bg-[#EAECEF] border-white text-[#09080C] font-semibold'
+                  : 'bg-[#0B090E] border-[#C4C9D4]/25 text-[#D1D5DB] hover:text-white'
+              }`}
+            >
+              Asistan Sohbet &amp; Kayıtları
+            </button>
+          )}
         </div>
       </div>
 
@@ -992,6 +1008,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB: QUEEN-ONLY ASSISTANT CHATS, CALL & VIDEO RECORDINGS */}
+      {tab === 'assistant_logs' && isQueen && (
+        <QueenAssistantAuditPanel currentUser={currentUser} />
       )}
 
       {/* EDIT USER MODAL */}

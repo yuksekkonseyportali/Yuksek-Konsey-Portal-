@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Mail,
+  MessageSquare,
   Phone,
   Plus,
   RefreshCw,
@@ -37,6 +38,7 @@ import {
   syncRosterFromUsersAndInvites,
   uploadFilesToFirestore,
 } from '../lib/portalStore';
+import { QueenAssistantAuditPanel } from './QueenAssistantAuditPanel';
 
 interface ManagementRosterViewProps {
   currentUser: PortalUser;
@@ -135,6 +137,8 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
 }) => {
   const isTopExec = currentUser.scope === 'top_executive';
   const isQueen = isQueenUser(currentUser);
+  const [section, setSection] = useState<'roster' | 'assistant_logs'>('roster');
+  const [inspectAssistantUid, setInspectAssistantUid] = useState<string | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<{ url: string; fullName: string } | null>(null);
   const [members, setMembers] = useState<RosterMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -477,6 +481,19 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
                 Notlar Kontrolü
               </button>
             )}
+            {isQueen && m.linked_uid && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectAssistantUid(m.linked_uid);
+                  setSection('assistant_logs');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/45 bg-[#46034D] px-2.5 py-1 text-xs font-medium text-white hover:border-white cursor-pointer"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Sohbet &amp; Kayıtlar
+              </button>
+            )}
             {m.is_archived === 0 && (
               <button
                 type="button"
@@ -517,25 +534,63 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSync}
-            disabled={syncing}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#C4C9D4]/35 bg-[#070609] px-3.5 py-2 text-xs font-medium text-white hover:border-white disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Eşitleniyor...' : 'Kullanıcı ve Davetlerden Eşitle'}
-          </button>
-          <button
-            type="button"
-            onClick={() => openCreateModal({ role_category: 'unit_member' })}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#EAECEF] border border-white px-3.5 py-2 text-xs font-semibold text-[#09080C] hover:bg-white cursor-pointer"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Yeni Yetkili Ekle
-          </button>
+          {isQueen && (
+            <div className="flex gap-1 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] p-1">
+              <button
+                type="button"
+                onClick={() => setSection('roster')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                  section === 'roster'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#D1D5DB] hover:text-white'
+                }`}
+              >
+                Kadro Listesi
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('assistant_logs')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                  section === 'assistant_logs'
+                    ? 'bg-[#EAECEF] text-[#09080C] font-semibold'
+                    : 'text-[#D1D5DB] hover:text-white'
+                }`}
+              >
+                Asistan Kayıtları
+              </button>
+            </div>
+          )}
+          {section === 'roster' && (
+            <>
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#C4C9D4]/35 bg-[#070609] px-3.5 py-2 text-xs font-medium text-white hover:border-white disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? 'Eşitleniyor...' : 'Kullanıcı ve Davetlerden Eşitle'}
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateModal({ role_category: 'unit_member' })}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#EAECEF] border border-white px-3.5 py-2 text-xs font-semibold text-[#09080C] hover:bg-white cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Yeni Yetkili Ekle
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {section === 'assistant_logs' && isQueen ? (
+        <QueenAssistantAuditPanel
+          currentUser={currentUser}
+          initialOwnerUid={inspectAssistantUid}
+        />
+      ) : (
+        <>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -803,6 +858,8 @@ export const ManagementRosterView: React.FC<ManagementRosterViewProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Create / Edit Modal */}
