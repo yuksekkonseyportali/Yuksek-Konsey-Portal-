@@ -16,6 +16,7 @@ import {
   Send,
   Shield,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -80,17 +81,116 @@ interface CallParticipant {
 }
 
 const RTC_CONFIG: RTCConfiguration = {
+  iceCandidatePoolSize: 4,
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 };
 
 const MAX_AUDIO_SEGMENT_BYTES = 16 * 1024 * 1024;
 const AUDIO_BITRATE = 48_000;
-const VAD_THRESHOLD = 0.022;
-const VAD_SILENCE_STOP_MS = 1150;
+const RELAY_SAMPLE_RATE = 16_000;
+const VAD_THRESHOLD = 0.016;
+const VAD_SILENCE_STOP_MS = 1350;
 const VAD_MAX_TURN_MS = 18_000;
+const VAD_PRE_ROLL_MAX_SAMPLES = Math.round(RELAY_SAMPLE_RATE * 0.65);
+
+function downsampleTo16kInt16(input: Float32Array, inputSampleRate: number): Int16Array {
+  if (!input.length) return new Int16Array(0);
+  if (inputSampleRate === RELAY_SAMPLE_RATE) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+  const ratio = inputSampleRate / RELAY_SAMPLE_RATE;
+  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = input[idx] || 0;
+    const s1 = input[Math.min(idx + 1, input.length - 1)] || s0;
+    const interpolated = s0 + (s1 - s0) * frac;
+    const clamped = Math.max(-1, Math.min(1, interpolated));
+    out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+  }
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function int16ToBase64(samples: Int16Array): string {
+  return bytesToBase64(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength));
+}
+
+function base64ToFloat32(b64: string): Float32Array<ArrayBuffer> {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const sampleCount = Math.floor(bytes.byteLength / 2);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    out[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return out;
+}
+
+function encodeWavBase64(chunks: Int16Array[], sampleRate = RELAY_SAMPLE_RATE): string {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+  if (totalSamples < Math.floor(sampleRate * 0.25)) return '';
+
+  const dataByteLen = totalSamples * 2;
+  const buf = new ArrayBuffer(44 + dataByteLen);
+  const view = new DataView(buf);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLen, true);
+
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      view.setInt16(offset, chunk[i], true);
+      offset += 2;
+    }
+  }
+  return bytesToBase64(new Uint8Array(buf));
+}
 
 function pickAudioMimeType(): { mimeType: string; ext: string } {
   const candidates = [
@@ -112,17 +212,6 @@ function normalizeAudioMime(rawMime: string): { mimeType: string; ext: string } 
   if (base.includes('mp4') || base.includes('m4a')) return { mimeType: 'audio/mp4', ext: 'm4a' };
   if (base.includes('ogg')) return { mimeType: 'audio/ogg', ext: 'ogg' };
   return { mimeType: 'audio/webm', ext: 'webm' };
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
 }
 
 function formatBytesShort(bytes: number): string {
@@ -282,19 +371,30 @@ export default function HighCouncilRoomView({
   const [recordingBytes, setRecordingBytes] = useState(0);
   const [recordingSegmentsSaved, setRecordingSegmentsSaved] = useState(0);
   const [transcribingNow, setTranscribingNow] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [peerAudioModes, setPeerAudioModes] = useState<Record<string, 'p2p' | 'relay' | 'connecting'>>({});
 
-  // Refs for WebRTC + Mixed Audio Recording + Per-Speaker VAD
+  // Refs for WebRTC + WS Live PCM Relay + Mixed Audio Recording + Verbatim WAV VAD
   const inCallRef = useRef(false);
   const isMutedRef = useRef(false);
   const activeMeetingRef = useRef<HighCouncilMeeting | null>(null);
+  const callParticipantsRef = useRef<CallParticipant[]>([]);
+  const pendingJoinRef = useRef<{ meetingId: string; title: string; muted: boolean } | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const localGainRef = useRef<GainNode | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentSinkRef = useRef<GainNode | null>(null);
   const peerConnsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const restartTimersRef = useRef<Map<string, number>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const remoteSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
+  const relayCursorRef = useRef<Map<string, number>>(new Map());
+  const lastMicUiMsRef = useRef(0);
   const mixedRecorderRef = useRef<MediaRecorder | null>(null);
   const mixedChunksRef = useRef<Blob[]>([]);
   const mixedMimeRef = useRef<{ mimeType: string; ext: string }>({ mimeType: 'audio/webm', ext: 'webm' });
@@ -305,10 +405,10 @@ export default function HighCouncilRoomView({
   const callStartedAtMsRef = useRef(0);
   const seenParticipantNamesRef = useRef<Set<string>>(new Set());
 
-  // VAD refs
-  const vadRafRef = useRef<number | null>(null);
-  const vadRecorderRef = useRef<MediaRecorder | null>(null);
-  const vadChunksRef = useRef<Blob[]>([]);
+  // Lossless 16kHz PCM VAD refs (with 650ms pre-roll so first syllables are never clipped)
+  const vadPreRollRef = useRef<Int16Array[]>([]);
+  const vadPreRollSamplesRef = useRef(0);
+  const vadTurnChunksRef = useRef<Int16Array[]>([]);
   const vadSpeakingRef = useRef(false);
   const vadSpeechStartMsRef = useRef(0);
   const vadLastLoudMsRef = useRef(0);
@@ -338,13 +438,18 @@ export default function HighCouncilRoomView({
     activeMeetingRef.current = activeMeeting;
   }, [activeMeeting]);
 
-  const sendWs = useCallback((payload: Record<string, unknown>) => {
+  useEffect(() => {
+    callParticipantsRef.current = callParticipants;
+  }, [callParticipants]);
+
+  const sendWs = useCallback((payload: Record<string, unknown>): boolean => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     try {
       ws.send(JSON.stringify(payload));
+      return true;
     } catch {
-      // ignore send errors
+      return false;
     }
   }, []);
 
@@ -411,6 +516,66 @@ export default function HighCouncilRoomView({
     return () => window.clearInterval(timer);
   }, [inCall]);
 
+  // Play incoming WS-relayed 16kHz Int16 PCM frame smoothly (fallback when peer P2P isn't connected)
+  const playRelayedPcmFrame = useCallback((fromConnId: string, b64: string, sr: number) => {
+    const pc = peerConnsRef.current.get(fromConnId);
+    if (pc && pc.connectionState === 'connected') {
+      // Already hearing crisp direct WebRTC audio from this peer — prevent double audio / echo
+      return;
+    }
+    const ctx = audioCtxRef.current;
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      setAudioBlocked(true);
+      void ctx.resume().then(() => setAudioBlocked(false)).catch(() => {});
+      return;
+    }
+    try {
+      const floatSamples = base64ToFloat32(b64);
+      if (floatSamples.length === 0) return;
+      const sampleRate = Math.min(48000, Math.max(8000, Number(sr) || RELAY_SAMPLE_RATE));
+      const audioBuffer = ctx.createBuffer(1, floatSamples.length, sampleRate);
+      audioBuffer.copyToChannel(floatSamples, 0);
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(ctx.destination);
+      if (mixDestRef.current) {
+        src.connect(mixDestRef.current);
+      }
+
+      const now = ctx.currentTime;
+      const prevCursor = relayCursorRef.current.get(fromConnId) || 0;
+      const startAt = prevCursor > now + 0.01 && prevCursor < now + 0.65 ? prevCursor : now + 0.05;
+      src.start(startAt);
+      relayCursorRef.current.set(fromConnId, startAt + audioBuffer.duration);
+
+      setPeerAudioModes((prev) => (prev[fromConnId] === 'relay' ? prev : { ...prev, [fromConnId]: 'relay' }));
+    } catch {
+      // ignore malformed frame
+    }
+  }, []);
+
+  // Explicitly unlock speakers & resume AudioContext after browser autoplay block
+  const unlockSpeakers = useCallback(async () => {
+    const ctx = audioCtxRef.current;
+    if (ctx && ctx.state !== 'running') {
+      await ctx.resume().catch(() => {});
+    }
+    let anyBlocked = false;
+    for (const el of remoteAudioElsRef.current.values()) {
+      el.muted = false;
+      el.volume = 1;
+      try {
+        await el.play();
+      } catch {
+        anyBlocked = true;
+      }
+    }
+    setAudioBlocked(anyBlocked || Boolean(ctx && ctx.state !== 'running'));
+    if (!anyBlocked) flash('ok', 'Hoparlörler ve canlı ses açıldı.');
+  }, [flash]);
+
   // Attach remote audio stream into mixer + audio element
   const attachRemoteAudio = useCallback((connId: string, stream: MediaStream) => {
     remoteStreamsRef.current.set(connId, stream);
@@ -418,14 +583,18 @@ export default function HighCouncilRoomView({
     if (!audioEl) {
       audioEl = document.createElement('audio');
       audioEl.autoplay = true;
+      audioEl.muted = false;
+      audioEl.volume = 1;
       audioEl.setAttribute('playsinline', 'true');
       audioEl.style.display = 'none';
       document.body.appendChild(audioEl);
       remoteAudioElsRef.current.set(connId, audioEl);
     }
     audioEl.srcObject = stream;
+    audioEl.muted = false;
+    audioEl.volume = 1;
     void audioEl.play().catch(() => {
-      // autoplay handled after user gesture
+      setAudioBlocked(true);
     });
 
     if (audioCtxRef.current && mixDestRef.current) {
@@ -448,6 +617,14 @@ export default function HighCouncilRoomView({
   }, []);
 
   const detachPeer = useCallback((connId: string) => {
+    const rt = restartTimersRef.current.get(connId);
+    if (rt !== undefined) {
+      window.clearTimeout(rt);
+      restartTimersRef.current.delete(connId);
+    }
+    pendingIceRef.current.delete(connId);
+    relayCursorRef.current.delete(connId);
+
     const pc = peerConnsRef.current.get(connId);
     if (pc) {
       try {
@@ -478,6 +655,25 @@ export default function HighCouncilRoomView({
       remoteAudioElsRef.current.delete(connId);
     }
     remoteStreamsRef.current.delete(connId);
+    setPeerAudioModes((prev) => {
+      if (!(connId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[connId];
+      return copy;
+    });
+  }, []);
+
+  const flushPendingIce = useCallback(async (connId: string, pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.get(connId);
+    if (!queued || queued.length === 0) return;
+    pendingIceRef.current.delete(connId);
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {
+        // ignore obsolete candidate
+      }
+    }
   }, []);
 
   const createPeerConnection = useCallback(
@@ -487,6 +683,7 @@ export default function HighCouncilRoomView({
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
       peerConnsRef.current.set(targetConnId, pc);
+      setPeerAudioModes((prev) => ({ ...prev, [targetConnId]: 'connecting' }));
 
       if (localStreamRef.current) {
         localStreamRef.current.getAudioTracks().forEach((track) => {
@@ -510,7 +707,40 @@ export default function HighCouncilRoomView({
       };
 
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        const st = pc.connectionState;
+        if (st === 'connected') {
+          const rt = restartTimersRef.current.get(targetConnId);
+          if (rt !== undefined) {
+            window.clearTimeout(rt);
+            restartTimersRef.current.delete(targetConnId);
+          }
+          setPeerAudioModes((prev) => ({ ...prev, [targetConnId]: 'p2p' }));
+          return;
+        }
+        if (st === 'disconnected' || st === 'failed') {
+          // Immediately fall back to WS live PCM relay so zero speech is lost!
+          setPeerAudioModes((prev) => ({ ...prev, [targetConnId]: 'relay' }));
+          if (!restartTimersRef.current.has(targetConnId) && inCallRef.current) {
+            const tId = window.setTimeout(async () => {
+              restartTimersRef.current.delete(targetConnId);
+              const cur = peerConnsRef.current.get(targetConnId);
+              if (!cur || !inCallRef.current) return;
+              if (cur.connectionState === 'connected') return;
+              try {
+                cur.restartIce();
+                if (myConnIdRef.current > targetConnId) {
+                  const offer = await cur.createOffer({ iceRestart: true });
+                  await cur.setLocalDescription(offer);
+                  sendWs({ type: 'rtc_offer', targetConnId, sdp: offer });
+                }
+              } catch {
+                // WS relay continues smoothly
+              }
+            }, 2200);
+            restartTimersRef.current.set(targetConnId, tId);
+          }
+        }
+        if (st === 'closed') {
           detachPeer(targetConnId);
         }
       };
@@ -601,28 +831,38 @@ export default function HighCouncilRoomView({
     [currentUser]
   );
 
-  // Stop VAD cleanly
+  // Stop VAD & PCM relay cleanly
   const stopVad = useCallback(() => {
-    if (vadRafRef.current !== null) {
-      cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = null;
-    }
-    if (vadRecorderRef.current && vadRecorderRef.current.state !== 'inactive') {
+    if (processorRef.current) {
       try {
-        vadRecorderRef.current.stop();
+        processorRef.current.disconnect();
+        processorRef.current.onaudioprocess = null;
       } catch {
         // ignore
       }
+      processorRef.current = null;
     }
-    vadRecorderRef.current = null;
-    vadChunksRef.current = [];
+    if (silentSinkRef.current) {
+      try {
+        silentSinkRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      silentSinkRef.current = null;
+    }
+    vadPreRollRef.current = [];
+    vadPreRollSamplesRef.current = 0;
+    vadTurnChunksRef.current = [];
     vadSpeakingRef.current = false;
+    vadLoudStreakRef.current = 0;
+    setMicLevel(0);
     sendWs({ type: 'speaking', speaking: false });
   }, [sendWs]);
 
   // Tear down local call media & peer connections
   const cleanupLocalCall = useCallback(() => {
     stopVad();
+    pendingJoinRef.current = null;
     for (const connId of Array.from(peerConnsRef.current.keys())) {
       detachPeer(connId);
     }
@@ -643,27 +883,32 @@ export default function HighCouncilRoomView({
     activeMeetingRef.current = null;
     setIsMuted(false);
     isMutedRef.current = false;
+    setAudioBlocked(false);
+    setMicLevel(0);
+    setPeerAudioModes({});
     setRecordingBytes(0);
     setRecordingSegmentsSaved(0);
   }, [detachPeer, stopVad]);
 
-  // Start per-speaker VAD + turn transcription on local mic
-  const startVadAndTranscription = useCallback(
-    (localStream: MediaStream, analyser: AnalyserNode) => {
-      const data = new Uint8Array(analyser.fftSize);
-      const picked = pickAudioMimeType();
-
-      const submitTurnBlob = async (chunks: Blob[], tsLabel: string) => {
+  // Single 16kHz PCM pipeline for: (1) Live WS audio relay fallback, (2) Mic level meter, (3) Lossless WAV pre-roll verbatim Turkish transcription
+  const startAudioEngine = useCallback(
+    (ctx: AudioContext, localGain: GainNode) => {
+      const submitWavTurn = async (chunks: Int16Array[], tsLabel: string) => {
         const meeting = activeMeetingRef.current;
         if (!meeting || chunks.length === 0) return;
-        const { mimeType } = normalizeAudioMime(picked.mimeType);
-        const blob = new Blob(chunks, { type: mimeType });
-        if (blob.size < 2200) return;
+        const wavB64 = encodeWavBase64(chunks, RELAY_SAMPLE_RATE);
+        if (!wavB64) return;
 
         setTranscribingNow(true);
         try {
-          const b64 = await blobToBase64(blob);
-          const text = await transcribeHcAudioTurn(b64, mimeType);
+          const contextHint = [
+            meeting.title || '',
+            currentUser.full_name || '',
+            ...Array.from(seenParticipantNamesRef.current),
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const text = await transcribeHcAudioTurn(wavB64, 'audio/wav', contextHint);
           if (!text) return;
           const entry = await addMeetingTranscriptEntry(currentUser, meeting.id, {
             spoken_text: text,
@@ -683,81 +928,107 @@ export default function HighCouncilRoomView({
         if (!vadSpeakingRef.current) return;
         vadSpeakingRef.current = false;
         sendWs({ type: 'speaking', speaking: false });
-        const rec = vadRecorderRef.current;
+        const copy = vadTurnChunksRef.current.slice();
         const tsLabel = vadTurnStartedLabelRef.current || formatClockLabel();
-        if (rec && rec.state !== 'inactive') {
-          rec.onstop = () => {
-            const copy = vadChunksRef.current.slice();
-            vadChunksRef.current = [];
-            vadRecorderRef.current = null;
-            void submitTurnBlob(copy, tsLabel);
-          };
-          try {
-            rec.stop();
-          } catch {
-            vadRecorderRef.current = null;
+        vadTurnChunksRef.current = [];
+        void submitWavTurn(copy, tsLabel);
+      };
+
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      const silentSink = ctx.createGain();
+      silentSink.gain.value = 0;
+
+      localGain.connect(processor);
+      processor.connect(silentSink);
+      silentSink.connect(ctx.destination);
+
+      processorRef.current = processor;
+      silentSinkRef.current = silentSink;
+
+      processor.onaudioprocess = (ev) => {
+        if (!inCallRef.current) return;
+        const input = ev.inputBuffer.getChannelData(0);
+
+        if (isMutedRef.current) {
+          const now = Date.now();
+          if (now - lastMicUiMsRef.current > 90) {
+            lastMicUiMsRef.current = now;
+            setMicLevel(0);
+          }
+          if (vadSpeakingRef.current) finishTurn();
+          return;
+        }
+
+        // Compute RMS volume
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i++) {
+          sumSq += input[i] * input[i];
+        }
+        const rms = Math.sqrt(sumSq / input.length);
+        const now = Date.now();
+        if (now - lastMicUiMsRef.current > 90) {
+          lastMicUiMsRef.current = now;
+          setMicLevel(Math.min(100, Math.round(rms * 520)));
+        }
+
+        const pcm16 = downsampleTo16kInt16(input, ctx.sampleRate);
+        if (pcm16.length === 0) return;
+
+        // 1) Guaranteed live WS audio relay for any peer whose WebRTC connection isn't 'connected' yet
+        const relayTargets: string[] = [];
+        for (const p of callParticipantsRef.current) {
+          if (!p.connId || p.connId === myConnIdRef.current) continue;
+          const pc = peerConnsRef.current.get(p.connId);
+          if (!pc || pc.connectionState !== 'connected') {
+            relayTargets.push(p.connId);
           }
         }
-      };
-
-      const beginTurn = () => {
-        if (vadSpeakingRef.current || !inCallRef.current || isMutedRef.current) return;
-        vadSpeakingRef.current = true;
-        vadSpeechStartMsRef.current = Date.now();
-        vadLastLoudMsRef.current = Date.now();
-        vadTurnStartedLabelRef.current = formatClockLabel();
-        vadChunksRef.current = [];
-        sendWs({ type: 'speaking', speaking: true });
-
-        try {
-          const rec = picked.mimeType
-            ? new MediaRecorder(localStream, { mimeType: picked.mimeType, audioBitsPerSecond: 32_000 })
-            : new MediaRecorder(localStream, { audioBitsPerSecond: 32_000 });
-          rec.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) {
-              vadChunksRef.current.push(ev.data);
-            }
-          };
-          rec.start(250);
-          vadRecorderRef.current = rec;
-        } catch {
-          vadRecorderRef.current = null;
+        if (relayTargets.length > 0 && pcm16.length <= 8192) {
+          sendWs({
+            type: 'audio_pcm',
+            pcm: int16ToBase64(pcm16),
+            sr: RELAY_SAMPLE_RATE,
+            targets: relayTargets,
+          });
         }
-      };
 
-      const tick = () => {
-        if (!inCallRef.current) return;
-        analyser.getByteTimeDomainData(data);
-        let sumSq = 0;
-        for (let i = 0; i < data.length; i++) {
-          const centered = (data[i] - 128) / 128;
-          sumSq += centered * centered;
+        // 2) Rolling pre-roll buffer (keeps ~650ms BEFORE speech starts so first words aren't clipped!)
+        if (!vadSpeakingRef.current) {
+          vadPreRollRef.current.push(pcm16);
+          vadPreRollSamplesRef.current += pcm16.length;
+          while (vadPreRollSamplesRef.current > VAD_PRE_ROLL_MAX_SAMPLES && vadPreRollRef.current.length > 1) {
+            const removed = vadPreRollRef.current.shift()!;
+            vadPreRollSamplesRef.current -= removed.length;
+          }
         }
-        const rms = Math.sqrt(sumSq / data.length);
-        const now = Date.now();
 
-        if (!isMutedRef.current && rms >= VAD_THRESHOLD) {
+        // 3) Voice Activity Detection for verbatim turn capture
+        if (rms >= VAD_THRESHOLD) {
           vadLoudStreakRef.current += 1;
           vadLastLoudMsRef.current = now;
-          if (!vadSpeakingRef.current && vadLoudStreakRef.current >= 4) {
-            beginTurn();
+          if (!vadSpeakingRef.current && vadLoudStreakRef.current >= 2) {
+            vadSpeakingRef.current = true;
+            vadSpeechStartMsRef.current = now;
+            vadTurnStartedLabelRef.current = formatClockLabel();
+            vadTurnChunksRef.current = [...vadPreRollRef.current, pcm16];
+            vadPreRollRef.current = [];
+            vadPreRollSamplesRef.current = 0;
+            sendWs({ type: 'speaking', speaking: true });
+            return;
           }
         } else {
           vadLoudStreakRef.current = 0;
         }
 
         if (vadSpeakingRef.current) {
+          vadTurnChunksRef.current.push(pcm16);
           const silentTooLong = now - vadLastLoudMsRef.current > VAD_SILENCE_STOP_MS;
           const tooLong = now - vadSpeechStartMsRef.current > VAD_MAX_TURN_MS;
-          if (isMutedRef.current || silentTooLong || tooLong) {
+          if (silentTooLong || tooLong) {
             finishTurn();
           }
         }
-
-        vadRafRef.current = requestAnimationFrame(tick);
       };
-
-      vadRafRef.current = requestAnimationFrame(tick);
     },
     [currentUser, sendWs]
   );
@@ -798,6 +1069,19 @@ export default function HighCouncilRoomView({
           if (type === 'authed') {
             myConnIdRef.current = String(msg.connId || '');
             setWsConnected(true);
+            // If user clicked Join/Start before WS auth finished, OR WS reconnected mid-call, immediately emit join_call!
+            if (pendingJoinRef.current) {
+              const pj = pendingJoinRef.current;
+              pendingJoinRef.current = null;
+              sendWs({ type: 'join_call', meetingId: pj.meetingId, title: pj.title, muted: pj.muted });
+            } else if (inCallRef.current && activeMeetingRef.current) {
+              sendWs({
+                type: 'join_call',
+                meetingId: activeMeetingRef.current.id,
+                title: activeMeetingRef.current.title,
+                muted: isMutedRef.current,
+              });
+            }
             return;
           }
 
@@ -853,7 +1137,16 @@ export default function HighCouncilRoomView({
             if (!fromConnId || !inCallRef.current) return;
             const pc = createPeerConnection(fromConnId);
             try {
+              // Polite peer glare resolution
+              if (pc.signalingState !== 'stable') {
+                if (myConnIdRef.current < fromConnId) {
+                  await pc.setLocalDescription({ type: 'rollback' });
+                } else {
+                  return;
+                }
+              }
               await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+              await flushPendingIce(fromConnId, pc);
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               sendWs({
@@ -872,7 +1165,10 @@ export default function HighCouncilRoomView({
             const pc = peerConnsRef.current.get(fromConnId);
             if (!pc) return;
             try {
-              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+              if (pc.signalingState === 'have-local-offer') {
+                await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+                await flushPendingIce(fromConnId, pc);
+              }
             } catch (err) {
               console.warn('WebRTC setRemoteAnswer error:', err);
             }
@@ -881,13 +1177,29 @@ export default function HighCouncilRoomView({
 
           if (type === 'rtc_ice') {
             const fromConnId = String(msg.fromConnId || '');
+            const candidate = msg.candidate as RTCIceCandidateInit | undefined;
+            if (!fromConnId || !candidate) return;
             const pc = peerConnsRef.current.get(fromConnId);
-            if (!pc || !msg.candidate) return;
+            if (!pc || !pc.remoteDescription) {
+              // Queue candidate until remoteDescription arrives!
+              const arr = pendingIceRef.current.get(fromConnId) || [];
+              if (arr.length < 40) arr.push(candidate);
+              pendingIceRef.current.set(fromConnId, arr);
+              return;
+            }
             try {
-              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit));
+              await pc.addIceCandidate(new RTCIceCandidate(candidate));
             } catch {
               // ignore stale ice
             }
+            return;
+          }
+
+          if (type === 'audio_pcm') {
+            const fromConnId = String(msg.fromConnId || '');
+            const pcm = msg.pcm;
+            if (!fromConnId || !inCallRef.current || typeof pcm !== 'string') return;
+            playRelayedPcmFrame(fromConnId, pcm, Number(msg.sr) || RELAY_SAMPLE_RATE);
             return;
           }
 
@@ -917,7 +1229,7 @@ export default function HighCouncilRoomView({
           if (!unmountedRef.current) {
             reconnectTimerRef.current = window.setTimeout(() => {
               void connect();
-            }, 3500);
+            }, 2000);
           }
         };
 
@@ -943,7 +1255,7 @@ export default function HighCouncilRoomView({
       }
       cleanupLocalCall();
     };
-  }, [cleanupLocalCall, createPeerConnection, currentUser.custom_title, currentUser.full_name, currentUser.role_title, currentUser.username, detachPeer, flash, sendWs, stopVad]);
+  }, [cleanupLocalCall, createPeerConnection, currentUser.custom_title, currentUser.full_name, currentUser.role_title, currentUser.username, detachPeer, flash, flushPendingIce, playRelayedPcmFrame, sendWs, stopVad]);
 
   // Keepalive ping
   useEffect(() => {
@@ -979,16 +1291,19 @@ export default function HighCouncilRoomView({
 
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        if (ctx.state !== 'running') {
+          setAudioBlocked(true);
+        }
         const mixDest = ctx.createMediaStreamDestination();
         const localSource = ctx.createMediaStreamSource(stream);
         const localGain = ctx.createGain();
         localGain.gain.value = 1;
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
 
         localSource.connect(localGain);
         localGain.connect(mixDest);
-        localGain.connect(analyser);
 
         localStreamRef.current = stream;
         localGainRef.current = localGain;
@@ -1015,7 +1330,7 @@ export default function HighCouncilRoomView({
         setRecordingBytes(0);
         setRecordingSegmentsSaved(uploadedAudioIdsRef.current.length);
 
-        // Start mixed audio recorder
+        // Start mixed audio recorder (captures local mic + WebRTC peers + WS-relayed peers)
         const picked = pickAudioMimeType();
         mixedMimeRef.current = picked;
         try {
@@ -1057,18 +1372,25 @@ export default function HighCouncilRoomView({
           }).catch(() => {});
         }
 
-        // Start per-speaker VAD transcription
-        startVadAndTranscription(stream, analyser);
+        // Start unified 16kHz PCM audio engine (WS live relay fallback + mic level + lossless WAV verbatim transcription)
+        startAudioEngine(ctx, localGain);
 
-        // Announce join to WS hub
-        sendWs({
+        // Announce join to WS hub (queue cleanly if WS is still authenticating)
+        const sent = sendWs({
           type: 'join_call',
           meetingId: meetingToJoin.id,
           title: meetingToJoin.title,
           muted: false,
         });
+        if (!sent) {
+          pendingJoinRef.current = {
+            meetingId: meetingToJoin.id,
+            title: meetingToJoin.title,
+            muted: false,
+          };
+        }
 
-        flash('ok', isCreator ? 'Sesli toplantı başlatıldı ve kayıt aktif.' : 'Sesli toplantıya katıldınız.');
+        flash('ok', isCreator ? 'Sesli toplantı başlatıldı, canlı ses ve kayıt aktif.' : 'Sesli toplantıya katıldınız, canlı ses aktif.');
       } catch (err) {
         cleanupLocalCall();
         const msg = err instanceof Error ? err.message : 'Mikrofon erişimi alınamadı.';
@@ -1077,7 +1399,7 @@ export default function HighCouncilRoomView({
         setCallBusy(false);
       }
     },
-    [callBusy, cleanupLocalCall, currentUser, flash, flushAndUploadMixedAudio, sendWs, startVadAndTranscription]
+    [callBusy, cleanupLocalCall, currentUser, flash, flushAndUploadMixedAudio, sendWs, startAudioEngine]
   );
 
   const handleStartNewMeeting = async () => {
@@ -1103,6 +1425,9 @@ export default function HighCouncilRoomView({
     const next = !isMuted;
     setIsMuted(next);
     isMutedRef.current = next;
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume().then(() => setAudioBlocked(false)).catch(() => {});
+    }
     if (localStreamRef.current) {
       localStreamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = !next;
@@ -1111,6 +1436,7 @@ export default function HighCouncilRoomView({
     if (localGainRef.current) {
       localGainRef.current.gain.value = next ? 0 : 1;
     }
+    if (next) setMicLevel(0);
     sendWs({ type: 'mute_state', muted: next });
     if (next) sendWs({ type: 'speaking', speaking: false });
   };
@@ -1577,39 +1903,84 @@ export default function HighCouncilRoomView({
                     </p>
                   </div>
 
+                  {audioBlocked && (
+                    <button
+                      type="button"
+                      onClick={() => void unlockSpeakers()}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-amber-400/50 bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-900/60"
+                    >
+                      <Volume2 className="h-4 w-4" />
+                      Sesleri Duymak İçin Hoparlörleri Aç
+                    </button>
+                  )}
+
+                  {/* Live Mic Level Bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[#9A9FA8]">
+                      <span>{isMuted ? 'Mikrofonunuz kapalı' : 'Mikrofonunuz aktif — ses karşıya gidiyor'}</span>
+                      <span className="font-mono tabular-nums">{isMuted ? '0%' : `${micLevel}%`}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#070609]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-75 ${
+                          isMuted ? 'bg-rose-400/40' : micLevel > 12 ? 'bg-emerald-400' : 'bg-[#C4C9D4]/60'
+                        }`}
+                        style={{ width: `${isMuted ? 0 : Math.max(2, micLevel)}%` }}
+                      />
+                    </div>
+                  </div>
+
                   {/* Participant Grid */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {callParticipants.map((p) => (
-                      <div
-                        key={p.connId}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2.5 transition ${
-                          p.speaking
-                            ? 'border-emerald-400/70 bg-emerald-950/30 shadow-[0_0_16px_rgba(52,211,153,0.18)]'
-                            : 'border-[#C4C9D4]/20 bg-[#070609]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-[#EAECEF]">
-                            {p.full_name}
-                            {p.uid === currentUser.uid ? ' (Siz)' : ''}
-                          </p>
-                          <p className="truncate text-[10px] text-[#9A9FA8]">
-                            {p.role_title || 'Yüksek Konsey'}
-                          </p>
+                    {callParticipants.map((p) => {
+                      const isMe = p.uid === currentUser.uid;
+                      const mode = peerAudioModes[p.connId];
+                      const statusText = isMe
+                        ? 'Mikrofon'
+                        : mode === 'p2p'
+                          ? 'Doğrudan ses'
+                          : mode === 'relay'
+                            ? 'Canlı aktarım'
+                            : 'Bağlanıyor...';
+                      return (
+                        <div
+                          key={p.connId}
+                          className={`flex items-center justify-between rounded-lg border px-3 py-2.5 transition ${
+                            p.speaking
+                              ? 'border-emerald-400/70 bg-emerald-950/30 shadow-[0_0_16px_rgba(52,211,153,0.18)]'
+                              : 'border-[#C4C9D4]/20 bg-[#070609]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[#EAECEF]">
+                              {p.full_name}
+                              {isMe ? ' (Siz)' : ''}
+                            </p>
+                            <p className="truncate text-[10px] text-[#9A9FA8]">
+                              {p.role_title || 'Yüksek Konsey'} ·{' '}
+                              <span
+                                className={
+                                  mode === 'p2p' || mode === 'relay' ? 'text-emerald-300' : 'text-[#9A9FA8]'
+                                }
+                              >
+                                {statusText}
+                              </span>
+                            </p>
+                          </div>
+                          <div className="ml-2 shrink-0">
+                            {p.muted ? (
+                              <MicOff className="h-3.5 w-3.5 text-rose-300" />
+                            ) : (
+                              <Mic
+                                className={`h-3.5 w-3.5 ${
+                                  p.speaking ? 'text-emerald-300' : 'text-[#9A9FA8]'
+                                }`}
+                              />
+                            )}
+                          </div>
                         </div>
-                        <div className="ml-2 shrink-0">
-                          {p.muted ? (
-                            <MicOff className="h-3.5 w-3.5 text-rose-300" />
-                          ) : (
-                            <Mic
-                              className={`h-3.5 w-3.5 ${
-                                p.speaking ? 'text-emerald-300' : 'text-[#9A9FA8]'
-                              }`}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Call Controls */}
@@ -1625,6 +1996,15 @@ export default function HighCouncilRoomView({
                     >
                       {isMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                       {isMuted ? 'Sesi Aç' : 'Sessize Al'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void unlockSpeakers()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#C4C9D4]/25 px-3 py-2 text-xs font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white"
+                      title="Hoparlörleri yeniden başlat"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      Hoparlör
                     </button>
                     <button
                       type="button"

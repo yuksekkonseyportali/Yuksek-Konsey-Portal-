@@ -273,10 +273,14 @@ export function registerHighCouncilRoutes(
   verifyFirebaseBearer: (req: VerifiedRequest, res: Response, next: NextFunction) => Promise<void> | void,
   adminApp: AdminApp
 ) {
-  // 1) Transcribe a single speaker's voice turn into clean Turkish text
+  // 1) Transcribe a single speaker's voice turn into strict verbatim Turkish text
   app.post('/api/high-council/transcribe-turn', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
     try {
-      const { audio_b64, mime_type } = req.body as { audio_b64?: string; mime_type?: string };
+      const { audio_b64, mime_type, context_hint } = req.body as {
+        audio_b64?: string;
+        mime_type?: string;
+        context_hint?: string;
+      };
       if (!audio_b64 || typeof audio_b64 !== 'string' || audio_b64.length < 200) {
         res.json({ text: '' });
         return;
@@ -285,7 +289,19 @@ export function registerHighCouncilRoutes(
         res.status(503).json({ error: 'Ses yazıya döküm anahtarı tanımlanmamış.' });
         return;
       }
-      const cleanMime = String(mime_type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+      const cleanMime = String(mime_type || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+      const safeHint = typeof context_hint === 'string' ? context_hint.replace(/[\r\n]+/g, ' ').trim().slice(0, 400) : '';
+      const instruction = [
+        'Bu ses kaydındaki Türkçe konuşmayı KELİMESİ KELİMESİNE, söylendiği şekliyle AYNEN yazıya dök.',
+        'Kesin kurallar:',
+        '- Cümleleri özetleme, düzeltme, eş anlamlısıyla değiştirme veya yeniden yazma; konuşmacının ağzından çıkan gerçek kelimeleri birebir yaz.',
+        '- Duyulmayan veya olmayan hiçbir kelimeyi uydurma/ekleme.',
+        '- Sadece sessizlik, nefes, tıklama veya arka plan gürültüsü varsa tamamen boş döndür.',
+        '- Özel isimler, sayılar, tarihler, kurul ve birim adlarına özellikle dikkat et.',
+        '- Sadece dökülen metni döndür; açıklama, tırnak veya ön ek ekleme.',
+        ...(safeHint ? [`Toplantı bağlamı / olası isimler (yalnızca doğru yazım için ipucu, metinde yoksa ekleme): ${safeHint}`] : []),
+      ].join('\n');
+
       let rawText = '';
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -300,7 +316,7 @@ export function registerHighCouncilRoutes(
               },
               {
                 type: 'text',
-                text: 'Bu ses kaydındaki Türkçe konuşmayı eksiksiz yazıya dök. Konuşma yoksa veya sadece sessizlik/gürültü varsa hiçbir şey yazma, boş döndür.',
+                text: instruction,
               },
             ],
             store: false,
@@ -318,7 +334,11 @@ export function registerHighCouncilRoutes(
         res.json({ text: '' });
         return;
       }
-      res.json({ text: isNoiseTranscript(rawText) ? '' : rawText.slice(0, 3800) });
+      const cleaned = rawText
+        .replace(/^\s*["'“”]+|["'“”]+\s*$/g, '')
+        .replace(/^(transkript|metin|konuşma|döküm)\s*:\s*/i, '')
+        .trim();
+      res.json({ text: isNoiseTranscript(cleaned) ? '' : cleaned.slice(0, 3800) });
     } catch (err) {
       console.error('High council transcribe error:', err);
       res.json({ text: '' });
@@ -401,6 +421,34 @@ export function registerHighCouncilRoutes(
     broadcast(buildPresencePayload());
   };
 
+  // Keepalive heartbeat to prune dead sockets quickly
+  const heartbeatMap = new WeakMap<WebSocket, boolean>();
+  const heartbeatInterval = setInterval(() => {
+    for (const [cid, peer] of peers.entries()) {
+      const isAlive = heartbeatMap.get(peer.ws);
+      if (isAlive === false) {
+        try {
+          peer.ws.terminate();
+        } catch {
+          // ignore
+        }
+        peers.delete(cid);
+        if (peer.inCall) {
+          broadcast({ type: 'peer_left', connId: cid, uid: peer.uid, meetingId: peer.meetingId });
+        }
+        broadcastRoomState();
+        continue;
+      }
+      heartbeatMap.set(peer.ws, false);
+      try {
+        peer.ws.ping();
+      } catch {
+        // ignore
+      }
+    }
+  }, 20000);
+  wss.on('close', () => clearInterval(heartbeatInterval));
+
   httpServer.on('upgrade', (request, socket, head) => {
     try {
       const host = request.headers.host || 'localhost';
@@ -418,6 +466,11 @@ export function registerHighCouncilRoutes(
 
   wss.on('connection', (ws: WebSocket) => {
     let peer: RoomPeer | null = null;
+    heartbeatMap.set(ws, true);
+    ws.on('pong', () => {
+      heartbeatMap.set(ws, true);
+    });
+
     const authTimer = setTimeout(() => {
       if (!peer) {
         safeSend(ws, { type: 'error', message: 'Oturum doğrulaması zaman aşımına uğradı.' });
@@ -426,6 +479,7 @@ export function registerHighCouncilRoutes(
     }, 10000);
 
     ws.on('message', async (raw) => {
+      heartbeatMap.set(ws, true);
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -471,10 +525,22 @@ export function registerHighCouncilRoutes(
         const meetingId = String(msg.meetingId || activeMeetingId || '').trim().slice(0, 128);
         const title = String(msg.title || activeMeetingTitle || 'Yüksek Konsey Toplantısı').trim().slice(0, 200);
         if (!meetingId) return;
+
+        // Clean up any stale in-call socket belonging to this exact UID (e.g. reconnect / mobile background)
+        for (const [oldCid, existing] of peers.entries()) {
+          if (oldCid !== peer.connId && existing.uid === peer.uid && existing.inCall) {
+            existing.inCall = false;
+            existing.speaking = false;
+            const prevMeetingId = existing.meetingId;
+            existing.meetingId = null;
+            broadcast({ type: 'peer_left', connId: oldCid, uid: existing.uid, meetingId: prevMeetingId }, oldCid);
+          }
+        }
+
         activeMeetingId = meetingId;
         activeMeetingTitle = title;
         const existingPeers = Array.from(peers.values())
-          .filter((p) => p.inCall && p.connId !== peer!.connId)
+          .filter((p) => p.inCall && p.connId !== peer!.connId && p.meetingId === meetingId)
           .map((p) => ({
             connId: p.connId,
             uid: p.uid,
@@ -558,6 +624,41 @@ export function registerHighCouncilRoutes(
           sdp: msg.sdp,
           candidate: msg.candidate,
         });
+        return;
+      }
+
+      // Live WebSocket PCM audio relay fallback (guarantees voice delivery across strict NATs / mobile 4G/5G / firewalls)
+      if (type === 'audio_pcm') {
+        if (!peer.inCall || peer.muted || !peer.meetingId) return;
+        const pcm = msg.pcm;
+        if (typeof pcm !== 'string' || pcm.length < 16 || pcm.length > 32768) return;
+        const sr = Math.min(48000, Math.max(8000, Number(msg.sr) || 16000));
+        const targets = Array.isArray(msg.targets) ? new Set(msg.targets.map(String)) : null;
+        const relayPayload = {
+          type: 'audio_pcm',
+          fromConnId: peer.connId,
+          fromUid: peer.uid,
+          fromName: peer.full_name,
+          meetingId: peer.meetingId,
+          sr,
+          pcm,
+        };
+        if (targets && targets.size > 0) {
+          for (const targetId of targets) {
+            if (targetId === peer.connId) continue;
+            const target = peers.get(targetId);
+            if (target && target.inCall && target.meetingId === peer.meetingId) {
+              safeSend(target.ws, relayPayload);
+            }
+          }
+        } else {
+          for (const [cid, other] of peers.entries()) {
+            if (cid === peer.connId) continue;
+            if (other.inCall && other.meetingId === peer.meetingId) {
+              safeSend(other.ws, relayPayload);
+            }
+          }
+        }
         return;
       }
 

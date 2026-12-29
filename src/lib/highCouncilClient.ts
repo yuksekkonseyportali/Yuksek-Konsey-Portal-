@@ -529,7 +529,8 @@ export async function addMeetingTranscriptEntry(
 
 export async function transcribeHcAudioTurn(
   audioBase64: string,
-  mimeType: string
+  mimeType: string,
+  contextHint?: string
 ): Promise<string> {
   const token = await getFreshIdToken();
   const res = await fetch('/api/high-council/transcribe-turn', {
@@ -541,6 +542,7 @@ export async function transcribeHcAudioTurn(
     body: JSON.stringify({
       audio_b64: audioBase64,
       mime_type: mimeType,
+      context_hint: contextHint || '',
     }),
   });
   if (!res.ok) return '';
