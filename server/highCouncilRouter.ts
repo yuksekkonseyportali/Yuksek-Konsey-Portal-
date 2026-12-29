@@ -9,6 +9,11 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 const GEMINI_HEADERS = { 'User-Agent': 'aistudio-build' };
 
+const textAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: GEMINI_HEADERS },
+});
+
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   apiVersion: 'v1beta',
@@ -51,6 +56,510 @@ interface MeetingPdfPayload {
   audio_file_names?: string[];
   summary_notes?: string;
   transcripts?: TranscriptExportRow[];
+}
+
+interface AiReportGoal {
+  title: string;
+  detail: string;
+  target_date: string;
+}
+
+interface AiReportTodo {
+  item: string;
+  priority: 'Yüksek' | 'Orta' | 'Düşük';
+  due_date: string;
+}
+
+interface AiReportTask {
+  assignee: string;
+  task: string;
+  due_date: string;
+  note: string;
+}
+
+interface AiMeetingReport {
+  executive_summary: string;
+  key_decisions: string[];
+  goals: AiReportGoal[];
+  todos: AiReportTodo[];
+  assigned_tasks: AiReportTask[];
+  open_questions: string[];
+  formatted_summary_text: string;
+}
+
+const MEETING_REPORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    executive_summary: {
+      type: 'string',
+      description: 'Toplantının kısa, net ve resmi Türkçe genel özeti (2-5 cümle).',
+    },
+    key_decisions: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Toplantıda konuşulup alınan net kararların maddeli listesi.',
+    },
+    goals: {
+      type: 'array',
+      description: 'Toplantıda belirlenen hedefler.',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Hedef başlığı.' },
+          detail: { type: 'string', description: 'Hedef açıklaması veya kapsamı.' },
+          target_date: { type: 'string', description: 'Varsa hedef tarih veya dönem; yoksa boş bırak.' },
+        },
+        required: ['title', 'detail', 'target_date'],
+      },
+    },
+    todos: {
+      type: 'array',
+      description: 'Yapılacaklar listesi.',
+      items: {
+        type: 'object',
+        properties: {
+          item: { type: 'string', description: 'Yapılacak iş.' },
+          priority: {
+            type: 'string',
+            enum: ['Yüksek', 'Orta', 'Düşük'],
+            description: 'Öncelik düzeyi.',
+          },
+          due_date: { type: 'string', description: 'Varsa tarih; yoksa boş bırak.' },
+        },
+        required: ['item', 'priority', 'due_date'],
+      },
+    },
+    assigned_tasks: {
+      type: 'array',
+      description: 'Belirli kişilere veya birimlere verilen görevler.',
+      items: {
+        type: 'object',
+        properties: {
+          assignee: { type: 'string', description: 'Görevin verildiği kişi veya birim adı.' },
+          task: { type: 'string', description: 'Verilen görev.' },
+          due_date: { type: 'string', description: 'Varsa son tarih; yoksa boş bırak.' },
+          note: { type: 'string', description: 'Varsa ek açıklama; yoksa boş bırak.' },
+        },
+        required: ['assignee', 'task', 'due_date', 'note'],
+      },
+    },
+    open_questions: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Sonraki toplantıya bırakılan veya netleşmeyen açık konular.',
+    },
+  },
+  required: ['executive_summary', 'key_decisions', 'goals', 'todos', 'assigned_tasks', 'open_questions'],
+};
+
+function formatReportSummaryText(report: Omit<AiMeetingReport, 'formatted_summary_text'>): string {
+  const parts: string[] = [];
+  if (report.executive_summary) {
+    parts.push(`GENEL ÖZET\n${report.executive_summary}`);
+  }
+  if (report.key_decisions.length > 0) {
+    parts.push(`ALINAN KARARLAR\n${report.key_decisions.map((d, i) => `${i + 1}. ${d}`).join('\n')}`);
+  }
+  if (report.goals.length > 0) {
+    parts.push(
+      `HEDEF LİSTESİ\n${report.goals
+        .map((g, i) => `${i + 1}. ${g.title}${g.detail ? ` — ${g.detail}` : ''}${g.target_date ? ` (${g.target_date})` : ''}`)
+        .join('\n')}`
+    );
+  }
+  if (report.todos.length > 0) {
+    parts.push(
+      `YAPILACAKLAR\n${report.todos
+        .map((t) => `[ ] ${t.item} [${t.priority}]${t.due_date ? ` (${t.due_date})` : ''}`)
+        .join('\n')}`
+    );
+  }
+  if (report.assigned_tasks.length > 0) {
+    parts.push(
+      `KİŞİLERE VERİLEN GÖREVLER\n${report.assigned_tasks
+        .map((a) => `• ${a.assignee}: ${a.task}${a.due_date ? ` (Son tarih: ${a.due_date})` : ''}`)
+        .join('\n')}`
+    );
+  }
+  if (report.open_questions.length > 0) {
+    parts.push(`AÇIK KONULAR\n${report.open_questions.map((q) => `• ${q}`).join('\n')}`);
+  }
+  return parts.join('\n\n').slice(0, 7600);
+}
+
+function normalizeAiReport(raw: Record<string, unknown>): AiMeetingReport {
+  const strList = (v: unknown): string[] =>
+    Array.isArray(v)
+      ? v.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 40)
+      : [];
+
+  const goals: AiReportGoal[] = Array.isArray(raw.goals)
+    ? raw.goals
+        .map((g) => {
+          const obj = (g || {}) as Record<string, unknown>;
+          return {
+            title: String(obj.title || '').trim(),
+            detail: String(obj.detail || '').trim(),
+            target_date: String(obj.target_date || '').trim(),
+          };
+        })
+        .filter((g) => g.title)
+        .slice(0, 40)
+    : [];
+
+  const todos: AiReportTodo[] = Array.isArray(raw.todos)
+    ? raw.todos
+        .map((t) => {
+          const obj = (t || {}) as Record<string, unknown>;
+          const p = String(obj.priority || 'Orta');
+          const priority: AiReportTodo['priority'] =
+            p === 'Yüksek' || p === 'Düşük' ? p : 'Orta';
+          return {
+            item: String(obj.item || '').trim(),
+            priority,
+            due_date: String(obj.due_date || '').trim(),
+          };
+        })
+        .filter((t) => t.item)
+        .slice(0, 50)
+    : [];
+
+  const assigned_tasks: AiReportTask[] = Array.isArray(raw.assigned_tasks)
+    ? raw.assigned_tasks
+        .map((a) => {
+          const obj = (a || {}) as Record<string, unknown>;
+          return {
+            assignee: String(obj.assignee || 'Belirtilmedi').trim(),
+            task: String(obj.task || '').trim(),
+            due_date: String(obj.due_date || '').trim(),
+            note: String(obj.note || '').trim(),
+          };
+        })
+        .filter((a) => a.task)
+        .slice(0, 50)
+    : [];
+
+  const base = {
+    executive_summary: String(raw.executive_summary || '').trim(),
+    key_decisions: strList(raw.key_decisions),
+    goals,
+    todos,
+    assigned_tasks,
+    open_questions: strList(raw.open_questions),
+  };
+
+  return {
+    ...base,
+    formatted_summary_text: formatReportSummaryText(base),
+  };
+}
+
+function buildHighCouncilAiReportPdfBuffer(payload: {
+  meeting: MeetingPdfPayload;
+  report: AiMeetingReport;
+  transcript_text?: string;
+  include_transcript?: boolean;
+}): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'A4',
+      margins: { top: 44, bottom: 52, left: 44, right: 44 },
+      bufferPages: true,
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const fonts = getTurkishFonts();
+    if (fonts.regular.endsWith('.ttf')) doc.registerFont('Regular', fonts.regular);
+    if (fonts.bold.endsWith('.ttf')) doc.registerFont('Bold', fonts.bold);
+    if (fonts.serif.endsWith('.ttf')) doc.registerFont('Serif', fonts.serif);
+
+    const useRegular = fonts.regular.endsWith('.ttf') ? 'Regular' : 'Helvetica';
+    const useBold = fonts.bold.endsWith('.ttf') ? 'Bold' : 'Helvetica-Bold';
+    const useSerif = fonts.serif.endsWith('.ttf') ? 'Serif' : 'Times-Bold';
+
+    const left = 44;
+    const width = doc.page.width - left * 2;
+    const bottom = doc.page.height - 60;
+    const { meeting, report } = payload;
+
+    const ensureSpace = (needed: number) => {
+      if (doc.y + needed > bottom) {
+        doc.addPage();
+        doc.y = 44;
+      }
+    };
+
+    const drawSectionHeading = (title: string) => {
+      ensureSpace(34);
+      const y = doc.y;
+      doc.rect(left, y, 4, 15).fill('#680571');
+      doc.font(useBold).fontSize(11.5).fillColor('#46034D').text(title, left + 12, y + 1, { width: width - 12 });
+      doc.y = y + 23;
+    };
+
+    // Cover Banner Header
+    const topY = doc.y;
+    doc.roundedRect(left, topY, width, 96, 8).fill('#46034D');
+    doc.rect(left + 18, topY + 26, 48, 1.5).fill('#C4C9D4');
+    doc
+      .font(useSerif)
+      .fontSize(9.5)
+      .fillColor('#D1D5DB')
+      .text('THE WITCHES COMMUNITY PORTAL  ·  YÜKSEK KONSEY  ·  TOPLANTI RAPORU', left + 18, topY + 12, {
+        width: width - 36,
+      });
+    doc
+      .font(useBold)
+      .fontSize(16)
+      .fillColor('#FFFFFF')
+      .text(String(meeting.title || 'Yüksek Konsey Toplantı Raporu').slice(0, 140), left + 18, topY + 36, {
+        width: width - 36,
+      });
+    doc
+      .font(useRegular)
+      .fontSize(8.5)
+      .fillColor('#E5E7EB')
+      .text(
+        `Dönem: ${meeting.period_month || '-'}   ·   Süre: ${formatDurationTurkish(Number(meeting.duration_sec || 0))}   ·   Başlatan: ${meeting.started_by_name || '-'}`,
+        left + 18,
+        topY + 70,
+        { width: width - 36 }
+      );
+    doc.y = topY + 112;
+
+    // Metadata Card
+    const participants = Array.isArray(meeting.participant_names) ? meeting.participant_names.filter(Boolean) : [];
+    const metaLines = [
+      `Başlangıç: ${meeting.started_at || '-'}   |   Bitiş: ${meeting.ended_at || 'Arşivlendi'}`,
+      `Katılımcılar (${participants.length}): ${participants.join(', ') || '-'}`,
+    ];
+    if (Array.isArray(meeting.audio_file_names) && meeting.audio_file_names.length > 0) {
+      metaLines.push(`Kaynak Ses Kayıtları: ${meeting.audio_file_names.join(', ')}`);
+    }
+    doc.font(useRegular).fontSize(8.7);
+    let metaH = 16;
+    for (const l of metaLines) metaH += doc.heightOfString(l, { width: width - 24 }) + 4;
+    ensureSpace(metaH + 10);
+    const my = doc.y;
+    doc.roundedRect(left, my, width, metaH, 6).fillAndStroke('#F4F2F7', '#D1D5DB');
+    let curY = my + 8;
+    for (const l of metaLines) {
+      doc.font(useRegular).fontSize(8.7).fillColor('#1F2937').text(l, left + 12, curY, { width: width - 24 });
+      curY = doc.y + 4;
+    }
+    doc.y = my + metaH + 16;
+
+    // 1) Executive Summary
+    if (report.executive_summary) {
+      drawSectionHeading('1. Genel Özet');
+      doc.font(useRegular).fontSize(9.3);
+      const h = doc.heightOfString(report.executive_summary, { width: width - 24, lineGap: 3 }) + 20;
+      ensureSpace(h + 8);
+      const ey = doc.y;
+      doc.roundedRect(left, ey, width, h, 6).fillAndStroke('#FAFAFC', '#D8D3E0');
+      doc.font(useRegular).fontSize(9.3).fillColor('#111827').text(report.executive_summary, left + 12, ey + 10, {
+        width: width - 24,
+        lineGap: 3,
+      });
+      doc.y = ey + h + 14;
+    }
+
+    // 2) Key Decisions
+    if (report.key_decisions.length > 0) {
+      drawSectionHeading(`2. Alınan Kararlar (${report.key_decisions.length})`);
+      report.key_decisions.forEach((dec, idx) => {
+        doc.font(useRegular).fontSize(9.1);
+        const th = doc.heightOfString(dec, { width: width - 38, lineGap: 2 });
+        const rh = Math.max(24, th + 12);
+        ensureSpace(rh + 4);
+        const ry = doc.y;
+        doc.roundedRect(left, ry, width, rh, 4).fillAndStroke(idx % 2 === 0 ? '#F9F7FB' : '#FFFFFF', '#E5E7EB');
+        doc.roundedRect(left + 6, ry + 6, 18, 16, 3).fill('#46034D');
+        doc.font(useBold).fontSize(8).fillColor('#FFFFFF').text(String(idx + 1), left + 6, ry + 9.5, {
+          width: 18,
+          align: 'center',
+        });
+        doc.font(useRegular).fontSize(9.1).fillColor('#111827').text(dec, left + 32, ry + 6, {
+          width: width - 40,
+          lineGap: 2,
+        });
+        doc.y = ry + rh + 4;
+      });
+      doc.moveDown(0.6);
+    }
+
+    // 3) Goals Table
+    if (report.goals.length > 0) {
+      drawSectionHeading(`3. Hedef Listesi (${report.goals.length})`);
+      const w1 = 152;
+      const w3 = 82;
+      const w2 = width - w1 - w3;
+      ensureSpace(24);
+      const hy = doc.y;
+      doc.rect(left, hy, width, 22).fill('#0E0C12');
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Hedef', left + 8, hy + 6, { width: w1 - 12 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Açıklama / Kapsam', left + w1 + 8, hy + 6, { width: w2 - 12 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Tarih / Dönem', left + w1 + w2 + 8, hy + 6, { width: w3 - 12 });
+      doc.y = hy + 22;
+
+      report.goals.forEach((g, idx) => {
+        doc.font(useBold).fontSize(8.6);
+        const h1 = doc.heightOfString(g.title, { width: w1 - 14 });
+        doc.font(useRegular).fontSize(8.6);
+        const h2 = doc.heightOfString(g.detail || '-', { width: w2 - 14, lineGap: 2 });
+        const h3 = doc.heightOfString(g.target_date || '-', { width: w3 - 14 });
+        const rh = Math.max(24, Math.max(h1, h2, h3) + 12);
+        ensureSpace(rh + 3);
+        const ry = doc.y;
+        doc.rect(left, ry, width, rh).fillAndStroke(idx % 2 === 0 ? '#FAFAFC' : '#F3F4F6', '#E5E7EB');
+        doc.font(useBold).fontSize(8.6).fillColor('#46034D').text(g.title, left + 8, ry + 6, { width: w1 - 14 });
+        doc.font(useRegular).fontSize(8.6).fillColor('#111827').text(g.detail || '-', left + w1 + 8, ry + 6, {
+          width: w2 - 14,
+          lineGap: 2,
+        });
+        doc.font(useRegular).fontSize(8.2).fillColor('#4B5563').text(g.target_date || '-', left + w1 + w2 + 8, ry + 6, {
+          width: w3 - 14,
+        });
+        doc.y = ry + rh;
+      });
+      doc.moveDown(0.9);
+    }
+
+    // 4) To-Do List Table
+    if (report.todos.length > 0) {
+      drawSectionHeading(`4. Yapılacaklar Listesi (${report.todos.length})`);
+      const wCheck = 26;
+      const wPrio = 68;
+      const wDue = 78;
+      const wItem = width - wCheck - wPrio - wDue;
+      ensureSpace(24);
+      const hy = doc.y;
+      doc.rect(left, hy, width, 22).fill('#0E0C12');
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('✓', left + 8, hy + 6, { width: wCheck - 8 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Yapılacak İş', left + wCheck + 6, hy + 6, { width: wItem - 10 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Öncelik', left + wCheck + wItem + 6, hy + 6, { width: wPrio - 10 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Tarih', left + wCheck + wItem + wPrio + 6, hy + 6, { width: wDue - 10 });
+      doc.y = hy + 22;
+
+      report.todos.forEach((t, idx) => {
+        doc.font(useRegular).fontSize(8.7);
+        const hText = doc.heightOfString(t.item, { width: wItem - 12, lineGap: 2 });
+        const rh = Math.max(24, hText + 12);
+        ensureSpace(rh + 3);
+        const ry = doc.y;
+        doc.rect(left, ry, width, rh).fillAndStroke(idx % 2 === 0 ? '#FAFAFC' : '#F3F4F6', '#E5E7EB');
+        doc.rect(left + 8, ry + 7, 10, 10).strokeColor('#680571').lineWidth(1).stroke();
+        doc.font(useRegular).fontSize(8.7).fillColor('#111827').text(t.item, left + wCheck + 6, ry + 6, {
+          width: wItem - 12,
+          lineGap: 2,
+        });
+        const prioColor = t.priority === 'Yüksek' ? '#991B1B' : t.priority === 'Düşük' ? '#065F46' : '#6B21A8';
+        doc.font(useBold).fontSize(8.1).fillColor(prioColor).text(t.priority, left + wCheck + wItem + 6, ry + 6, {
+          width: wPrio - 10,
+        });
+        doc.font(useRegular).fontSize(8.2).fillColor('#4B5563').text(t.due_date || '-', left + wCheck + wItem + wPrio + 6, ry + 6, {
+          width: wDue - 10,
+        });
+        doc.y = ry + rh;
+      });
+      doc.moveDown(0.9);
+    }
+
+    // 5) Assigned Tasks Table
+    if (report.assigned_tasks.length > 0) {
+      drawSectionHeading(`5. Kişilere Verilen Görevler (${report.assigned_tasks.length})`);
+      const wWho = 128;
+      const wDue = 76;
+      const wNote = 104;
+      const wTask = width - wWho - wDue - wNote;
+      ensureSpace(24);
+      const hy = doc.y;
+      doc.rect(left, hy, width, 22).fill('#0E0C12');
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Sorumlu Kişi / Birim', left + 8, hy + 6, { width: wWho - 10 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Verilen Görev', left + wWho + 6, hy + 6, { width: wTask - 10 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Son Tarih', left + wWho + wTask + 6, hy + 6, { width: wDue - 10 });
+      doc.font(useBold).fontSize(8.2).fillColor('#FFFFFF').text('Not', left + wWho + wTask + wDue + 6, hy + 6, { width: wNote - 10 });
+      doc.y = hy + 22;
+
+      report.assigned_tasks.forEach((a, idx) => {
+        doc.font(useBold).fontSize(8.5);
+        const h1 = doc.heightOfString(a.assignee, { width: wWho - 12 });
+        doc.font(useRegular).fontSize(8.6);
+        const h2 = doc.heightOfString(a.task, { width: wTask - 12, lineGap: 2 });
+        const h3 = doc.heightOfString(a.due_date || '-', { width: wDue - 12 });
+        const h4 = doc.heightOfString(a.note || '-', { width: wNote - 12 });
+        const rh = Math.max(24, Math.max(h1, h2, h3, h4) + 12);
+        ensureSpace(rh + 3);
+        const ry = doc.y;
+        doc.rect(left, ry, width, rh).fillAndStroke(idx % 2 === 0 ? '#FAFAFC' : '#F3F4F6', '#E5E7EB');
+        doc.font(useBold).fontSize(8.5).fillColor('#46034D').text(a.assignee, left + 8, ry + 6, { width: wWho - 12 });
+        doc.font(useRegular).fontSize(8.6).fillColor('#111827').text(a.task, left + wWho + 6, ry + 6, {
+          width: wTask - 12,
+          lineGap: 2,
+        });
+        doc.font(useRegular).fontSize(8.1).fillColor('#4B5563').text(a.due_date || '-', left + wWho + wTask + 6, ry + 6, {
+          width: wDue - 12,
+        });
+        doc.font(useRegular).fontSize(8.1).fillColor('#4B5563').text(a.note || '-', left + wWho + wTask + wDue + 6, ry + 6, {
+          width: wNote - 12,
+        });
+        doc.y = ry + rh;
+      });
+      doc.moveDown(0.9);
+    }
+
+    // 6) Open Questions
+    if (report.open_questions.length > 0) {
+      drawSectionHeading('6. Açık Kalan Konular ve Takip Notları');
+      report.open_questions.forEach((q) => {
+        doc.font(useRegular).fontSize(9);
+        const qh = doc.heightOfString(`• ${q}`, { width: width - 16, lineGap: 2 });
+        ensureSpace(qh + 6);
+        doc.font(useRegular).fontSize(9).fillColor('#1F2937').text(`• ${q}`, left + 8, doc.y, {
+          width: width - 16,
+          lineGap: 2,
+        });
+        doc.moveDown(0.35);
+      });
+      doc.moveDown(0.6);
+    }
+
+    // 7) Optional Full Transcript Appendix
+    if (payload.include_transcript && payload.transcript_text && payload.transcript_text.trim()) {
+      doc.addPage();
+      doc.y = 44;
+      drawSectionHeading('Ek: Ses Kaydı Konuşma Dökümü (Birebir Metin)');
+      doc
+        .font(useRegular)
+        .fontSize(8.7)
+        .fillColor('#1F2937')
+        .text(payload.transcript_text.trim(), left, doc.y, { width, lineGap: 3 });
+    }
+
+    // Footer with page numbers across all buffered pages
+    const range = doc.bufferedPageRange();
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const fy = doc.page.height - 34;
+      doc.moveTo(left, fy - 6).lineTo(left + width, fy - 6).strokeColor('#D1D5DB').lineWidth(0.5).stroke();
+      doc
+        .font(useRegular)
+        .fontSize(7.5)
+        .fillColor('#6B7280')
+        .text(
+          `THE WITCHES COMMUNITY PORTAL · Gizli Yüksek Konsey Raporu · ${stamp} · Sayfa ${i + 1} / ${range.count}`,
+          left,
+          fy,
+          { width, align: 'center' }
+        );
+    }
+
+    doc.end();
+  });
 }
 
 function getTurkishFonts() {
@@ -361,6 +870,200 @@ export function registerHighCouncilRoutes(
     } catch (err) {
       console.error('High council PDF export error:', err);
       res.status(500).json({ error: 'Toplantı PDF tutanağı oluşturulamadı.' });
+    }
+  });
+
+  // 2b) Full recording audio chunk -> strict verbatim Turkish transcription
+  app.post('/api/high-council/transcribe-recording', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
+    try {
+      const { audio_b64, mime_type, title, participant_names, chunk_label } = req.body as {
+        audio_b64?: string;
+        mime_type?: string;
+        title?: string;
+        participant_names?: string[];
+        chunk_label?: string;
+      };
+      if (!audio_b64 || typeof audio_b64 !== 'string' || audio_b64.length < 300) {
+        res.status(400).json({ error: 'Geçerli ses kaydı verisi gönderilmedi.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Ses yazıya döküm anahtarı tanımlanmamış.' });
+        return;
+      }
+      const cleanMime = String(mime_type || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+      const participants = Array.isArray(participant_names) ? participant_names.filter(Boolean).slice(0, 30) : [];
+      const instruction = [
+        'Bu ses kaydı bir Yüksek Konsey toplantısının kaydıdır.',
+        ...(chunk_label ? [`Bölüm: ${chunk_label}`] : []),
+        ...(title ? [`Toplantı: ${title}`] : []),
+        ...(participants.length > 0 ? [`Katılımcı isimleri (yalnızca doğru yazım için ipucu): ${participants.join(', ')}`] : []),
+        '',
+        'Bu ses kaydındaki TÜM Türkçe konuşmaları KELİMESİ KELİMESİNE, söylendiği şekliyle AYNEN yazıya dök:',
+        '- Hiçbir cümleyi özetleme, kısaltma veya yeniden ifade etme.',
+        '- Konuşmacı değiştiğinde yeni satıra geç. Kimin konuştuğu açıkça belli oluyorsa satır başına adını yaz (ör. "Ayşe: ..."), emin değilsen yalnızca konuşmayı yaz veya "Konuşmacı 1:", "Konuşmacı 2:" kullan.',
+        '- Sayıları, tarihleri, kişi/kurul/birim adlarını ve verilen görevleri eksiksiz ve doğru yaz.',
+        '- Duyulmayan veya olmayan hiçbir kelimeyi uydurma.',
+        '- Sadece sessizlik veya gürültü varsa boş döndür.',
+      ].join('\n');
+
+      let rawText = '';
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const interaction = await audioAi.interactions.create({
+            model: 'gemini-3.5-transcribe',
+            input: [
+              {
+                type: 'audio',
+                data: audio_b64,
+                mime_type: cleanMime,
+              },
+              {
+                type: 'text',
+                text: instruction,
+              },
+            ],
+            store: false,
+          });
+          rawText = String(interaction.output_text || '').trim();
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
+        }
+      }
+
+      if (lastErr) {
+        const msg = lastErr instanceof Error ? lastErr.message : 'Ses kaydı metne çevrilemedi.';
+        console.error('transcribe-recording failed:', msg);
+        res.status(502).json({ error: `Ses yazıya döküm servisi hatası: ${msg}` });
+        return;
+      }
+
+      res.json({ text: isNoiseTranscript(rawText) ? '' : rawText });
+    } catch (err) {
+      console.error('transcribe-recording error:', err);
+      res.status(500).json({ error: 'Ses kaydı işlenirken beklenmeyen hata oluştu.' });
+    }
+  });
+
+  // 2c) Generate structured Turkish AI meeting report (goals, todos, assigned tasks, decisions) from transcript
+  app.post('/api/high-council/generate-meeting-report', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
+    try {
+      const { meeting, transcript_text } = req.body as {
+        meeting?: MeetingPdfPayload;
+        transcript_text?: string;
+      };
+      const cleanTranscript = String(transcript_text || '').trim();
+      if (cleanTranscript.length < 15) {
+        res.status(400).json({ error: 'Rapor oluşturmak için yeterli konuşma metni bulunmuyor.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Yapay zeka anahtarı tanımlanmamış.' });
+        return;
+      }
+
+      const participants = Array.isArray(meeting?.participant_names)
+        ? meeting!.participant_names!.filter(Boolean).join(', ')
+        : '';
+
+      const prompt = [
+        `Toplantı Başlığı: ${meeting?.title || 'Yüksek Konsey Toplantısı'}`,
+        `Dönem: ${meeting?.period_month || '-'}`,
+        `Tarih: ${meeting?.started_at || '-'}`,
+        ...(participants ? [`Katılımcılar: ${participants}`] : []),
+        '',
+        'Aşağıdaki toplantı konuşma dökümünü dikkatlice incele ve eksiksiz, resmi, düzenli bir Türkçe toplantı raporu çıkar.',
+        '',
+        'KONUŞMA DÖKÜMÜ:',
+        cleanTranscript.slice(0, 60000),
+      ].join('\n');
+
+      const systemInstruction = [
+        'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey resmi toplantı raportörüsün.',
+        'Görev: Verilen toplantı konuşma metninden yalnızca GERÇEKTEN konuşulan bilgilere dayanarak şunları çıkar:',
+        '1. executive_summary: Kısa, net ve resmi genel özet.',
+        '2. key_decisions: Alınan kararlar listesi.',
+        '3. goals: Belirlenen hedefler (başlık, açıklama, varsa hedef tarih/dönem).',
+        '4. todos: Yapılacaklar listesi (iş, öncelik: Yüksek/Orta/Düşük, varsa tarih).',
+        '5. assigned_tasks: Kişilere veya birimlere verilen görevler (sorumlu kişi/birim adı, verilen görev, varsa son tarih, varsa not).',
+        '6. open_questions: Netleşmeyen veya sonraki toplantıya bırakılan konular.',
+        'KESİN KURAL: Metinde geçmeyen hiçbir isim, tarih, hedef veya görev uydurma. Eğer bir kategori konuşmada hiç geçmediyse boş dizi döndür.',
+      ].join('\n');
+
+      let parsedRaw: Record<string, unknown> | null = null;
+      let lastErr: unknown = null;
+      const models = ['gemini-helium', 'gemini-3.5-flash-lite'];
+      for (const model of models) {
+        try {
+          const interaction = await textAi.interactions.create({
+            model,
+            input: prompt,
+            system_instruction: systemInstruction,
+            generation_config: model === 'gemini-helium' ? { thinking_level: 'medium' } : undefined,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: MEETING_REPORT_SCHEMA,
+            },
+            store: false,
+          });
+          const jsonStr = String(interaction.output_text || '').trim();
+          if (jsonStr) {
+            parsedRaw = JSON.parse(jsonStr) as Record<string, unknown>;
+            lastErr = null;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!parsedRaw) {
+        const msg = lastErr instanceof Error ? lastErr.message : 'Toplantı raporu oluşturulamadı.';
+        console.error('generate-meeting-report failed:', msg);
+        res.status(502).json({ error: `Yapay zeka rapor hatası: ${msg}` });
+        return;
+      }
+
+      const report = normalizeAiReport(parsedRaw);
+      res.json({ report });
+    } catch (err) {
+      console.error('generate-meeting-report error:', err);
+      res.status(500).json({ error: 'Toplantı raporu oluşturulurken beklenmeyen hata oluştu.' });
+    }
+  });
+
+  // 2d) Export structured AI High Council Meeting Report as institutional A4 PDF
+  app.post('/api/export/high-council-report-pdf', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
+    try {
+      const { meeting, report, transcript_text, include_transcript } = req.body as {
+        meeting?: MeetingPdfPayload;
+        report?: Record<string, unknown>;
+        transcript_text?: string;
+        include_transcript?: boolean;
+      };
+      if (!meeting || !report || typeof report !== 'object') {
+        res.status(400).json({ error: 'Rapor veya toplantı verisi eksik.' });
+        return;
+      }
+      const normalized = normalizeAiReport(report);
+      const pdfBuffer = await buildHighCouncilAiReportPdfBuffer({
+        meeting,
+        report: normalized,
+        transcript_text: typeof transcript_text === 'string' ? transcript_text : '',
+        include_transcript: Boolean(include_transcript),
+      });
+      const filename = `${safeSlug(meeting.title || 'Yuksek_Konsey_Toplanti')}_AI_Rapor.pdf`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+      res.send(pdfBuffer);
+    } catch (err) {
+      console.error('High council AI report PDF error:', err);
+      res.status(500).json({ error: 'Yapay zeka toplantı raporu PDF dosyası oluşturulamadı.' });
     }
   });
 

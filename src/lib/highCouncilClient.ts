@@ -19,6 +19,7 @@ import type {
   HighCouncilRoomMember,
   HighCouncilRoomMessage,
   HighCouncilTranscriptEntry,
+  MeetingAiReport,
   PortalUser,
 } from '../types/portal';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -601,3 +602,259 @@ export async function exportHcMeetingPdf(
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
+function encodeFloat32SegmentToWavBase64(
+  channelData: Float32Array,
+  inputSampleRate: number,
+  startSample: number,
+  endSample: number,
+  targetRate = 16000
+): string {
+  const len = Math.max(0, endSample - startSample);
+  if (len === 0) return '';
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(len / ratio));
+  const dataByteLen = outLen * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLen);
+  const view = new DataView(buffer);
+
+  const writeStr = (off: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLen, true);
+
+  let offset = 44;
+  for (let i = 0; i < outLen; i++) {
+    const srcPos = startSample + i * ratio;
+    const idx = Math.min(endSample - 1, Math.floor(srcPos));
+    const frac = srcPos - idx;
+    const s0 = channelData[idx] || 0;
+    const s1 = channelData[Math.min(endSample - 1, idx + 1)] || s0;
+    const val = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    view.setInt16(offset, val < 0 ? val * 0x8000 : val * 0x7fff, true);
+    offset += 2;
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function blobToRawBase64(blob: Blob): Promise<string> {
+  const arr = await blob.arrayBuffer();
+  const bytes = new Uint8Array(arr);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+export async function transcribeAudioBlobToText(
+  blob: Blob,
+  meta: {
+    title: string;
+    participant_names?: string[];
+    fileLabel?: string;
+    mimeType?: string;
+  },
+  onProgress?: (msg: string) => void
+): Promise<string> {
+  const token = await getFreshIdToken();
+  const CHUNK_SECONDS = 90;
+
+  let chunksToSend: Array<{ b64: string; mime: string; label: string }> = [];
+
+  // Try decoding and slicing into crisp 90-second 16kHz mono WAV chunks for maximum verbatim accuracy
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const arrayBuf = await blob.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+    await ctx.close().catch(() => {});
+
+    // Downmix to mono Float32Array
+    const totalLen = audioBuf.length;
+    const mono = new Float32Array(totalLen);
+    const chCount = audioBuf.numberOfChannels;
+    for (let c = 0; c < chCount; c++) {
+      const data = audioBuf.getChannelData(c);
+      for (let i = 0; i < totalLen; i++) {
+        mono[i] += data[i] / chCount;
+      }
+    }
+
+    const sr = audioBuf.sampleRate;
+    const chunkLen = Math.floor(sr * CHUNK_SECONDS);
+    const totalChunks = Math.max(1, Math.ceil(totalLen / chunkLen));
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * chunkLen;
+      const end = Math.min(totalLen, start + chunkLen);
+      const b64 = encodeFloat32SegmentToWavBase64(mono, sr, start, end, 16000);
+      if (b64) {
+        const startMin = Math.floor((start / sr) / 60);
+        const startSec = Math.floor((start / sr) % 60);
+        const endMin = Math.floor((end / sr) / 60);
+        const endSec = Math.floor((end / sr) % 60);
+        const rangeLabel = `${String(startMin).padStart(2, '0')}:${String(startSec).padStart(2, '0')} - ${String(endMin).padStart(2, '0')}:${String(endSec).padStart(2, '0')}`;
+        chunksToSend.push({
+          b64,
+          mime: 'audio/wav',
+          label: `${meta.fileLabel ? `${meta.fileLabel} · ` : ''}Bölüm ${i + 1}/${totalChunks} (${rangeLabel})`,
+        });
+      }
+    }
+  } catch {
+    // Fallback: send original audio file directly
+    const rawMime = (meta.mimeType || blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const b64 = await blobToRawBase64(blob);
+    chunksToSend = [
+      {
+        b64,
+        mime: rawMime,
+        label: meta.fileLabel || 'Tam Kayıt',
+      },
+    ];
+  }
+
+  const transcriptParts: string[] = [];
+  for (let i = 0; i < chunksToSend.length; i++) {
+    const ch = chunksToSend[i];
+    if (onProgress) {
+      onProgress(
+        chunksToSend.length > 1
+          ? `Ses kaydı metne çevriliyor (${i + 1}/${chunksToSend.length} bölüm)...`
+          : 'Ses kaydı metne çevriliyor...'
+      );
+    }
+    const res = await fetch('/api/high-council/transcribe-recording', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        audio_b64: ch.b64,
+        mime_type: ch.mime,
+        title: meta.title,
+        participant_names: meta.participant_names || [],
+        chunk_label: ch.label,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || `Ses kaydı metne çevrilemedi (bölüm ${i + 1}).`);
+    }
+    const data = (await res.json().catch(() => ({}))) as { text?: string };
+    const text = (data.text || '').trim();
+    if (text) {
+      transcriptParts.push(
+        chunksToSend.length > 1 ? `[${ch.label}]\n${text}` : text
+      );
+    }
+  }
+
+  return transcriptParts.join('\n\n').trim();
+}
+
+export async function generateHcMeetingAiReport(
+  meeting: HighCouncilMeeting,
+  transcriptText: string
+): Promise<MeetingAiReport> {
+  const token = await getFreshIdToken();
+  const res = await fetch('/api/high-council/generate-meeting-report', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      meeting: {
+        title: meeting.title,
+        period_month: formatTurkishMonthLabel(meeting.period_month),
+        started_by_name: meeting.started_by_name,
+        started_at: meeting.started_at ? meeting.started_at.replace('T', ' ').slice(0, 16) : '-',
+        ended_at: meeting.ended_at ? meeting.ended_at.replace('T', ' ').slice(0, 16) : 'Arşivlendi',
+        duration_sec: meeting.duration_sec,
+        participant_names: meeting.participant_names,
+        audio_file_names: (meeting.audio_attachments || []).map((a) => a.original_name),
+      },
+      transcript_text: transcriptText,
+    }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Yapay zeka toplantı raporu oluşturulamadı.');
+  }
+  const data = (await res.json()) as { report: MeetingAiReport };
+  return data.report;
+}
+
+export async function exportHcAiReportPdf(
+  meeting: HighCouncilMeeting,
+  report: MeetingAiReport,
+  transcriptText: string,
+  includeTranscript: boolean
+): Promise<void> {
+  const token = await getFreshIdToken();
+  const res = await fetch('/api/export/high-council-report-pdf', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      meeting: {
+        title: meeting.title,
+        period_month: formatTurkishMonthLabel(meeting.period_month),
+        started_by_name: meeting.started_by_name,
+        started_at: meeting.started_at ? meeting.started_at.replace('T', ' ').slice(0, 16) : '-',
+        ended_at: meeting.ended_at ? meeting.ended_at.replace('T', ' ').slice(0, 16) : 'Arşivlendi',
+        duration_sec: meeting.duration_sec,
+        participant_names: meeting.participant_names,
+        audio_file_names: (meeting.audio_attachments || []).map((a) => a.original_name),
+      },
+      report,
+      transcript_text: transcriptText,
+      include_transcript: includeTranscript,
+    }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'PDF toplantı raporu indirilemedi.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const safeSlug = (meeting.title || 'yuksek-konsey-rapor')
+    .toLowerCase()
+    .replace(/[^a-z0-9ğüşıöç]+/gi, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 80);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeSlug || 'yuksek-konsey-rapor'}-ai-rapor.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+

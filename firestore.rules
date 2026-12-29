@@ -572,28 +572,31 @@ service cloud.firestore {
     }
 
     function canReadFileMeta(data) {
-      return data.visibility == 'private_assistant'
-        ? (data.uploader_uid == request.auth.uid || isQueen())
-        : data.visibility == 'high_council_room'
-          ? isHighCouncilRoomMember()
-          : data.visibility == 'private_note'
-            ? (data.uploader_uid == request.auth.uid ||
-               isQueen() ||
-               (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
-            : (isFullViewer() ||
-            data.uploader_uid == request.auth.uid ||
-            data.visibility == 'all' ||
-            (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
-              (isCouncilMember(data.council_id) ||
-               (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
-            (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
-              (isUnitMember(data.unit_id, data.council_id) ||
-               (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
-            (data.visibility == 'exam' && isHighAdminCouncil()) ||
-            (data.visibility == 'executive' && isTopExecutive()) ||
-            (data.visibility == 'roster' && isTopExecutive()) ||
-            (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
-            (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat'));
+      return isQueen() || (
+        ('visibility' in data) && (
+          data.visibility == 'private_assistant'
+            ? data.uploader_uid == request.auth.uid
+            : data.visibility == 'high_council_room'
+              ? isHighCouncilRoomMember()
+              : data.visibility == 'private_note'
+                ? (data.uploader_uid == request.auth.uid ||
+                   (('note_id' in data) && data.note_id != '' && isNoteCollaboratorOrOwner(data.note_id)))
+                : (isFullViewer() ||
+                  data.uploader_uid == request.auth.uid ||
+                  data.visibility == 'all' ||
+                  (data.visibility == 'council' && ('council_id' in data) && data.council_id != '' &&
+                    (isCouncilMember(data.council_id) ||
+                     (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().council_id == data.council_id))) ||
+                  (data.visibility == 'unit' && ('unit_id' in data) && ('council_id' in data) && data.unit_id != '' &&
+                    (isUnitMember(data.unit_id, data.council_id) ||
+                     (('category' in data) && data.category in ['gorev', 'gorev_yanit', 'gorev_cevabi'] && isActiveUser() && currentUserData().unit_id == data.unit_id))) ||
+                  (data.visibility == 'exam' && isHighAdminCouncil()) ||
+                  (data.visibility == 'executive' && isTopExecutive()) ||
+                  (data.visibility == 'roster' && isTopExecutive()) ||
+                  (hasUnitAuditPermission() && (currentUserData().unit_slug == 'denetim-birimi' || currentUserData().unit_slug == 'icra-birimi') && ('council_id' in data) && data.council_id == 'yuksek-idare') ||
+                  (hasUnitAuditPermission() && currentUserData().unit_slug == 'guvenlik-ve-kriz' && ('council_id' in data) && data.council_id == 'koruma-ve-istihbarat'))
+        )
+      );
     }
 
     function isValidAssistantProfile(data, uid) {
@@ -1723,8 +1726,8 @@ service cloud.firestore {
     }
 
     match /files/{fileId} {
-      allow get: if isValidId(fileId) && isActiveOrTopExec() && canReadFileMeta(existing());
-      allow list: if isActiveOrTopExec() && canReadFileMeta(existing());
+      allow get: if isValidId(fileId) && (isQueen() || (isActiveOrTopExec() && canReadFileMeta(existing())));
+      allow list: if isQueen() || (isActiveOrTopExec() && canReadFileMeta(existing()));
       allow create: if isValidId(fileId) && isActiveOrTopExec() &&
         isValidFileRecord(incoming(), fileId) &&
         incoming().uploader_uid == request.auth.uid &&
@@ -1746,8 +1749,8 @@ service cloud.firestore {
     }
 
     match /file_chunks/{chunkId} {
-      allow get: if isValidId(chunkId) && isActiveOrTopExec() && canReadFileMeta(existing());
-      allow list: if isActiveOrTopExec() && canReadFileMeta(existing());
+      allow get: if isValidId(chunkId) && (isQueen() || (isActiveOrTopExec() && canReadFileMeta(existing())));
+      allow list: if isQueen() || (isActiveOrTopExec() && canReadFileMeta(existing()));
       allow create: if isValidId(chunkId) && isActiveOrTopExec() &&
         isValidFileChunk(incoming(), chunkId) &&
         incoming().uploader_uid == request.auth.uid &&

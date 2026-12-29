@@ -5181,6 +5181,10 @@ export async function collectClientArchiveData(options: {
   try {
     const periodMonth = options.periodMonth?.trim() || 'all';
     const isAllMonths = periodMonth === 'all';
+    const tagged = <T,>(col: string, p: Promise<T>): Promise<T> =>
+      p.catch((err) => {
+        throw { __hcCol: col, __hcErr: err };
+      });
     const [
       { councils, units },
       devSnap,
@@ -5200,23 +5204,33 @@ export async function collectClientArchiveData(options: {
       fileSnap,
       logSnap,
     ] = await Promise.all([
-      fetchStructure(),
-      getDocs(collection(db, 'developments')),
-      getDocs(collection(db, 'audit_reports')),
-      getDocs(collection(db, 'audit_minutes')),
-      getDocs(collection(db, 'directives')),
-      getDocs(collection(db, 'correspondence')),
-      getDocs(collection(db, 'sales')),
-      getDocs(collection(db, 'financial_entries')),
-      getDocs(collection(db, 'inventory_items')),
-      getDocs(collection(db, 'marketing_goals')),
-      getDocs(collection(db, 'marketing_strategies')),
-      getDocs(collection(db, 'intelligence_reports')),
-      getDocs(collection(db, 'emergency_broadcasts')),
-      getDocs(collection(db, 'tasks')),
-      getDocs(collection(db, 'archive_documents')),
-      getDocs(collection(db, 'files')),
-      options.includeSystemLogs ? getDocs(collection(db, 'high_council_logs')) : Promise.resolve(null),
+      tagged('councils/units/roles/directory', fetchStructure()),
+      tagged('developments', getDocs(collection(db, 'developments'))),
+      tagged('audit_reports', getDocs(collection(db, 'audit_reports'))),
+      tagged('audit_minutes', getDocs(collection(db, 'audit_minutes'))),
+      tagged('directives', getDocs(collection(db, 'directives'))),
+      tagged('correspondence', getDocs(collection(db, 'correspondence'))),
+      tagged('sales', getDocs(collection(db, 'sales'))),
+      tagged('financial_entries', getDocs(collection(db, 'financial_entries'))),
+      tagged('inventory_items', getDocs(collection(db, 'inventory_items'))),
+      tagged('marketing_goals', getDocs(collection(db, 'marketing_goals'))),
+      tagged('marketing_strategies', getDocs(collection(db, 'marketing_strategies'))),
+      tagged('intelligence_reports', getDocs(collection(db, 'intelligence_reports'))),
+      tagged('emergency_broadcasts', getDocs(collection(db, 'emergency_broadcasts'))),
+      tagged('tasks', getDocs(collection(db, 'tasks'))),
+      tagged('archive_documents', getDocs(collection(db, 'archive_documents'))),
+      tagged(
+        'files',
+        getDocs(
+          query(
+            collection(db, 'files'),
+            where('visibility', 'in', ['all', 'council', 'unit', 'executive', 'high_council_room'])
+          )
+        )
+      ),
+      options.includeSystemLogs
+        ? tagged('high_council_logs', getDocs(collection(db, 'high_council_logs')))
+        : Promise.resolve(null),
     ]);
 
     const unitById = new Map(units.map((u) => [u.id, u]));
@@ -5469,6 +5483,10 @@ export async function collectClientArchiveData(options: {
       availableMonths: [...monthSet].sort((a, b) => b.localeCompare(a)),
     };
   } catch (err) {
+    if (err && typeof err === 'object' && '__hcCol' in err && '__hcErr' in err) {
+      const wrapped = err as { __hcCol: string; __hcErr: unknown };
+      handleFirestoreError(wrapped.__hcErr, OperationType.LIST, wrapped.__hcCol);
+    }
     handleFirestoreError(err, OperationType.LIST, 'high_council_archive');
   }
 }
