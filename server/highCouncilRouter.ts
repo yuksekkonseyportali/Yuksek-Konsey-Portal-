@@ -1601,6 +1601,264 @@ export function registerHighCouncilRoutes(
     }
   });
 
+  // 2c-audio-edit) Multimodal transcript + report editing ("Ses Kaydını Dinleyip Metni & Raporu Düzenle")
+  app.post('/api/high-council/revise-transcript-with-audio', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
+    try {
+      const {
+        meeting,
+        transcript_text,
+        instruction,
+        audio_clips,
+        current_report,
+        update_report,
+      } = req.body as {
+        meeting?: MeetingPdfPayload;
+        transcript_text?: string;
+        instruction?: string;
+        audio_clips?: Array<{ audio_b64?: string; mime_type?: string; label?: string }>;
+        current_report?: Record<string, unknown>;
+        update_report?: boolean;
+      };
+
+      const cleanInstruction = String(instruction || '').trim();
+      const cleanTranscript = String(transcript_text || '').trim();
+      const safeClips: Array<{ audio_b64: string; mime_type: string; label: string }> = [];
+      let totalB64Len = 0;
+
+      if (Array.isArray(audio_clips)) {
+        for (const clip of audio_clips.slice(0, 8)) {
+          const b64 = typeof clip?.audio_b64 === 'string' ? clip.audio_b64.trim() : '';
+          if (b64.length < 300) continue;
+          if (totalB64Len + b64.length > 36_000_000) break;
+          totalB64Len += b64.length;
+          const cleanMime = String(clip?.mime_type || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+          safeClips.push({
+            audio_b64: b64,
+            mime_type: cleanMime,
+            label: String(clip?.label || `Kayıt Bölümü ${safeClips.length + 1}`).slice(0, 120),
+          });
+        }
+      }
+
+      if (cleanInstruction.length < 2) {
+        res.status(400).json({ error: 'Lütfen yapay zekaya neyin düzenleneceğini yazın veya söyleyin.' });
+        return;
+      }
+      if (!cleanTranscript && safeClips.length === 0) {
+        res.status(400).json({ error: 'Düzenleme için metin dökümü veya ses kaydı bulunamadı.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Yapay zeka anahtarı tanımlanmamış.' });
+        return;
+      }
+
+      const participants = Array.isArray(meeting?.participant_names)
+        ? meeting!.participant_names!.filter(Boolean).slice(0, 30).join(', ')
+        : '';
+
+      const systemInstruction = [
+        'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey toplantı ses kaydı ve döküm editörüsün.',
+        safeClips.length > 0
+          ? 'Sana toplantının GERÇEK SES KAYDI ve mevcut konuşma metni birlikte verildi. Ses kaydını dikkatle dinle, mevcut metinle karşılaştır ve kullanıcının talimatını eksiksiz uygula.'
+          : 'Sana mevcut toplantı konuşma metni verildi. Kullanıcının talimatını eksiksiz uygula.',
+        '',
+        'KURALLAR:',
+        '- Kullanıcının talimatı dışındaki doğru cümleleri ASLA silme veya özetleme; tam konuşma dökümünü koru.',
+        '- Ses kaydında duyulan yanlış yazılmış kelimeleri, sayıları, tarihleri, adetleri (ör. "20 çalışma satacağız"), kişi/birim adlarını ve eksik cümleleri düzelt/ekle.',
+        '- Konuşmacı değiştiğinde satır başına "Ad Soyad: ..." formatını koru; kullanıcı isim düzeltmesi isterse veya sesten doğru kişi anlaşılıyorsa konuşmacı etiketini düzelt.',
+        '- Sesten veya metinden doğrulanamayan hiçbir bilgi uydurma (yalnızca kullanıcının açıkça eklemeni istediği notları ekle).',
+        '',
+        'YANIT FORMATI (Bu iki etiketi AYNEN kullan, başka giriş/kapanış yazma):',
+        '<<<DEGISIKLIK_NOTU>>>',
+        'Kısa, anlaşılır Türkçe açıklama (ses kaydında ne duyuldu / ne düzeltildi, 1-4 cümle).',
+        '<<<GUNCEL_METIN>>>',
+        'Güncellenmiş eksiksiz, konuşmacı isimli tam konuşma metni.',
+      ].join('\n');
+
+      const textPrompt = [
+        `Toplantı Başlığı: ${meeting?.title || 'Yüksek Konsey Toplantısı'}`,
+        ...(participants ? [`Katılımcı İsimleri: ${participants}`] : []),
+        ...(safeClips.length > 0 ? [`Eklenen Ses Kaydı Bölümü Sayısı: ${safeClips.length}`] : []),
+        '',
+        'KULLANICININ TALİMATI:',
+        cleanInstruction.slice(0, 3500),
+        '',
+        'MEVCUT KONUŞMA METNİ:',
+        cleanTranscript ? cleanTranscript.slice(0, 65000) : '(Henüz döküm yok; doğrudan ses kaydından birebir yazıya dök.)',
+      ].join('\n');
+
+      let rawReply = '';
+      if (safeClips.length > 0) {
+        const multimodalInput: Array<Record<string, unknown>> = [];
+        for (const clip of safeClips) {
+          multimodalInput.push({ type: 'text', text: `[Ses Kaydı: ${clip.label}]` });
+          multimodalInput.push({
+            type: 'audio',
+            data: clip.audio_b64,
+            mime_type: clip.mime_type,
+          });
+        }
+        multimodalInput.push({ type: 'text', text: textPrompt });
+
+        try {
+          const interaction = await textAi.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: multimodalInput as never,
+            system_instruction: systemInstruction,
+            store: false,
+          });
+          rawReply = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Ses kaydı dinlenirken hata oluştu.';
+          console.error('revise-transcript-with-audio (audio step) failed:', msg);
+          res.status(isRateLimitOrQuotaError(err) ? 429 : 502).json({
+            error: isRateLimitOrQuotaError(err)
+              ? 'Yapay zeka kotası geçici olarak doldu. Lütfen biraz sonra tekrar deneyin.'
+              : `Ses kaydı analiz hatası: ${msg.slice(0, 220)}`,
+          });
+          return;
+        }
+      } else {
+        let lastErr: unknown = null;
+        for (const model of ['gemini-helium', 'gemini-3.5-flash-lite']) {
+          try {
+            const interaction = await textAi.interactions.create({
+              model,
+              input: textPrompt,
+              system_instruction: systemInstruction,
+              generation_config: model === 'gemini-helium' ? { thinking_level: 'low' } : undefined,
+              store: false,
+            });
+            rawReply = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+            if (rawReply.trim()) {
+              lastErr = null;
+              break;
+            }
+          } catch (err) {
+            lastErr = err;
+            console.warn(
+              `revise-transcript-with-audio (text-only ${model}) failed:`,
+              err instanceof Error ? err.message.slice(0, 200) : err
+            );
+          }
+        }
+        if (!rawReply.trim()) {
+          const msg = lastErr instanceof Error ? lastErr.message : 'Metin düzenlenemedi.';
+          res.status(isRateLimitOrQuotaError(lastErr) ? 429 : 502).json({
+            error: isRateLimitOrQuotaError(lastErr)
+              ? 'Yapay zeka kotası geçici olarak doldu. Lütfen biraz sonra tekrar deneyin.'
+              : `Metin düzenleme hatası: ${msg.slice(0, 220)}`,
+          });
+          return;
+        }
+      }
+
+      // Parse structured markers cleanly
+      const noteMarker = '<<<DEGISIKLIK_NOTU>>>';
+      const textMarker = '<<<GUNCEL_METIN>>>';
+      let aiNote = '';
+      let updatedTranscript = '';
+
+      const textIdx = rawReply.indexOf(textMarker);
+      const noteIdx = rawReply.indexOf(noteMarker);
+      if (textIdx >= 0) {
+        if (noteIdx >= 0 && noteIdx < textIdx) {
+          aiNote = rawReply.slice(noteIdx + noteMarker.length, textIdx).trim();
+        }
+        updatedTranscript = rawReply.slice(textIdx + textMarker.length).trim();
+      } else if (noteIdx >= 0) {
+        aiNote = rawReply.slice(noteIdx + noteMarker.length).trim();
+        updatedTranscript = cleanTranscript;
+      } else {
+        updatedTranscript = rawReply.trim();
+        aiNote =
+          safeClips.length > 0
+            ? 'Ses kaydı ve mevcut metin incelenerek talimatınız uygulandı.'
+            : 'Mevcut metin talimatınız doğrultusunda güncellendi.';
+      }
+
+      if (!updatedTranscript) {
+        updatedTranscript = cleanTranscript;
+      }
+      if (!aiNote) {
+        aiNote =
+          safeClips.length > 0
+            ? `${safeClips.length} ses kaydı bölümü dinlenerek metin güncellendi.`
+            : 'Metin talimatınız doğrultusunda güncellendi.';
+      }
+
+      // Optional Step B: sync structured 9-section report with the newly revised transcript
+      let updatedReport: AiMeetingReport | undefined;
+      if (update_report && current_report && typeof current_report === 'object' && updatedTranscript.length >= 15) {
+        const normalizedCurrent = normalizeAiReport(current_report);
+        const { formatted_summary_text: _omit, ...editableCurrent } = normalizedCurrent;
+        const reportPrompt = [
+          `Toplantı Başlığı: ${meeting?.title || 'Yüksek Konsey Toplantısı'}`,
+          ...(participants ? [`Katılımcılar: ${participants}`] : []),
+          '',
+          'KULLANICININ DÜZENLEME TALİMATI:',
+          cleanInstruction.slice(0, 3000),
+          '',
+          'SES KAYDI İNCELEME NOTU:',
+          aiNote.slice(0, 2000),
+          '',
+          'GÜNCELLENEN KONUŞMA METNİ:',
+          updatedTranscript.slice(0, 55000),
+          '',
+          'MEVCUT RAPOR (JSON):',
+          JSON.stringify(editableCurrent, null, 2).slice(0, 30000),
+        ].join('\n');
+
+        const reportSys = [
+          'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey resmi toplantı raportörüsün.',
+          'Güncellenen konuşma metnini ve kullanıcının talimatını dikkate alarak toplantı raporunu aynı JSON şemasıyla güncelle.',
+          '- En ufak hedefi, sayısal kotayı (ör. "20 çalışma satacağız"), "ben/sen yapacağım" görevlerini ve tarihleri eksiksiz koru/ekle.',
+          '- Talimatla ilgisi olmayan doğru mevcut maddeleri silme.',
+          '- Tüm çıktı resmi, açık ve düzenli Türkçe olsun.',
+        ].join('\n');
+
+        for (const model of ['gemini-helium', 'gemini-3.5-flash-lite']) {
+          try {
+            const interaction = await textAi.interactions.create({
+              model,
+              input: reportPrompt,
+              system_instruction: reportSys,
+              generation_config: model === 'gemini-helium' ? { thinking_level: 'low' } : undefined,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: MEETING_REPORT_SCHEMA,
+              },
+              store: false,
+            });
+            const jsonStr = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+            const parsed = parseJsonObjectSafe(jsonStr);
+            if (parsed) {
+              updatedReport = normalizeAiReport(parsed);
+              break;
+            }
+          } catch (err) {
+            console.warn(
+              `revise-transcript-with-audio (report sync ${model}) failed:`,
+              err instanceof Error ? err.message.slice(0, 200) : err
+            );
+          }
+        }
+      }
+
+      res.json({
+        updated_transcript: updatedTranscript,
+        ai_note: aiNote,
+        listened_audio_count: safeClips.length,
+        ...(updatedReport ? { updated_report: updatedReport } : {}),
+      });
+    } catch (err) {
+      console.error('revise-transcript-with-audio error:', err);
+      res.status(500).json({ error: 'Ses kaydı ve metin düzenlenirken beklenmeyen hata oluştu.' });
+    }
+  });
+
   // 2d) Export structured AI High Council Meeting Report as institutional A4 PDF
   app.post('/api/export/high-council-report-pdf', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
     try {

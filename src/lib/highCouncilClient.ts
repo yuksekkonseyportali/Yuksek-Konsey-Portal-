@@ -848,6 +848,150 @@ export async function reviseHcMeetingAiReport(
   return data.report;
 }
 
+export interface AiAudioClip {
+  audio_b64: string;
+  mime_type: string;
+  label: string;
+}
+
+export interface ReviseTranscriptWithAudioResult {
+  updated_transcript: string;
+  ai_note: string;
+  listened_audio_count: number;
+  updated_report?: MeetingAiReport;
+}
+
+/**
+ * Decodes an audio recording Blob into compact 12 kHz mono WAV clip(s)
+ * so Gemini can actually listen to the meeting audio alongside the transcript
+ * without hitting HTTP payload limits.
+ */
+export async function encodeBlobToAudioClipsForAi(
+  blob: Blob,
+  fileLabel: string,
+  mimeType?: string,
+  maxClips = 6
+): Promise<AiAudioClip[]> {
+  const TARGET_RATE = 12000;
+  const CLIP_SECONDS = 150; // 2.5 min per clip (~4.8 MB base64 each)
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const arrayBuf = await blob.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+    await ctx.close().catch(() => {});
+
+    const totalLen = audioBuf.length;
+    const mono = new Float32Array(totalLen);
+    const chCount = audioBuf.numberOfChannels;
+    for (let c = 0; c < chCount; c++) {
+      const data = audioBuf.getChannelData(c);
+      for (let i = 0; i < totalLen; i++) {
+        mono[i] += data[i] / chCount;
+      }
+    }
+
+    const sr = audioBuf.sampleRate;
+    const clipLen = Math.floor(sr * CLIP_SECONDS);
+    const totalClips = Math.min(maxClips, Math.max(1, Math.ceil(totalLen / clipLen)));
+    const clips: AiAudioClip[] = [];
+    for (let i = 0; i < totalClips; i++) {
+      const start = i * clipLen;
+      const end = Math.min(totalLen, start + clipLen);
+      const b64 = encodeFloat32SegmentToWavBase64(mono, sr, start, end, TARGET_RATE);
+      if (b64) {
+        const startMin = Math.floor(start / sr / 60);
+        const startSec = Math.floor((start / sr) % 60);
+        const endMin = Math.floor(end / sr / 60);
+        const endSec = Math.floor((end / sr) % 60);
+        const rangeLabel = `${String(startMin).padStart(2, '0')}:${String(startSec).padStart(2, '0')}-${String(endMin).padStart(2, '0')}:${String(endSec).padStart(2, '0')}`;
+        clips.push({
+          audio_b64: b64,
+          mime_type: 'audio/wav',
+          label: totalClips > 1 ? `${fileLabel} (${rangeLabel})` : `${fileLabel} (${rangeLabel})`,
+        });
+      }
+    }
+    return clips;
+  } catch {
+    const rawMime = (mimeType || blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const b64 = await blobToRawBase64(blob);
+    if (!b64) return [];
+    return [{ audio_b64: b64, mime_type: rawMime, label: fileLabel }];
+  }
+}
+
+export async function encodeVoiceInstructionBlobToWav(
+  blob: Blob
+): Promise<{ audio_b64: string; mime_type: string }> {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const arrayBuf = await blob.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+    await ctx.close().catch(() => {});
+
+    const totalLen = audioBuf.length;
+    const mono = new Float32Array(totalLen);
+    const chCount = audioBuf.numberOfChannels;
+    for (let c = 0; c < chCount; c++) {
+      const data = audioBuf.getChannelData(c);
+      for (let i = 0; i < totalLen; i++) {
+        mono[i] += data[i] / chCount;
+      }
+    }
+    const b64 = encodeFloat32SegmentToWavBase64(mono, audioBuf.sampleRate, 0, totalLen, 16000);
+    return { audio_b64: b64, mime_type: 'audio/wav' };
+  } catch {
+    const rawMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const b64 = await blobToRawBase64(blob);
+    return { audio_b64: b64, mime_type: rawMime };
+  }
+}
+
+export async function reviseHcTranscriptWithAudio(params: {
+  meeting: HighCouncilMeeting;
+  transcriptText: string;
+  instruction: string;
+  audioClips?: AiAudioClip[];
+  currentReport?: MeetingAiReport;
+  updateReport?: boolean;
+}): Promise<ReviseTranscriptWithAudioResult> {
+  const token = await getFreshIdToken();
+  const { meeting, transcriptText, instruction, audioClips, currentReport, updateReport } = params;
+  const res = await fetch('/api/high-council/revise-transcript-with-audio', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      meeting: {
+        title: meeting.title,
+        period_month: formatTurkishMonthLabel(meeting.period_month),
+        started_by_name: meeting.started_by_name,
+        started_at: meeting.started_at ? meeting.started_at.replace('T', ' ').slice(0, 16) : '-',
+        ended_at: meeting.ended_at ? meeting.ended_at.replace('T', ' ').slice(0, 16) : 'Arşivlendi',
+        duration_sec: meeting.duration_sec,
+        participant_names: meeting.participant_names,
+        audio_file_names: (meeting.audio_attachments || []).map((a) => a.original_name),
+      },
+      transcript_text: transcriptText,
+      instruction,
+      audio_clips: audioClips || [],
+      current_report: currentReport,
+      update_report: Boolean(updateReport && currentReport),
+    }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Ses kaydı ve metin düzenlenemedi.');
+  }
+  return (await res.json()) as ReviseTranscriptWithAudioResult;
+}
+
 export async function exportHcAiReportPdf(
   meeting: HighCouncilMeeting,
   report: MeetingAiReport,
