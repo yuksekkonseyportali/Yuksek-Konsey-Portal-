@@ -860,13 +860,19 @@ export async function fetchFileBase64(fileId: string): Promise<{ meta: FileAttac
     }
     const meta = mapFileAttachment(fileSnap.data() as Record<string, unknown>);
     const count = Math.max(1, meta.chunk_count || 1);
-    const chunkSnaps = await Promise.all(
-      Array.from({ length: count }, (_, idx) => getDoc(doc(db, 'file_chunks', `${fileId}_c${idx}`)))
-    );
     const parts: string[] = [];
-    for (const cs of chunkSnaps) {
-      if (!cs.exists()) throw new Error('Dosya parçası eksik.');
-      parts.push(String(cs.data().data_b64 || ''));
+    const BATCH_SIZE = 10;
+    for (let start = 0; start < count; start += BATCH_SIZE) {
+      const batchLen = Math.min(BATCH_SIZE, count - start);
+      const chunkSnaps = await Promise.all(
+        Array.from({ length: batchLen }, (_, offset) =>
+          getDoc(doc(db, 'file_chunks', `${fileId}_c${start + offset}`))
+        )
+      );
+      for (const cs of chunkSnaps) {
+        if (!cs.exists()) throw new Error('Dosya parçası eksik.');
+        parts.push(String(cs.data().data_b64 || ''));
+      }
     }
     return { meta, base64: parts.join('') };
   } catch (err) {

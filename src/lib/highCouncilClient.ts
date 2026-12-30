@@ -24,6 +24,7 @@ import type {
 } from '../types/portal';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  fetchFileBlob,
   generateDocId,
   getFreshIdToken,
   hydrateAttachments,
@@ -765,11 +766,7 @@ export async function transcribeAudioBlobToText(
       }
       const b64 = encodeFloat32SegmentToWavBase64(mono, sr, start, end, 16000);
       if (b64) {
-        const startMin = Math.floor((baseStart / sr) / 60);
-        const startSec = Math.floor((baseStart / sr) % 60);
-        const endMin = Math.floor((end / sr) / 60);
-        const endSec = Math.floor((end / sr) % 60);
-        const rangeLabel = `${String(startMin).padStart(2, '0')}:${String(startSec).padStart(2, '0')} - ${String(endMin).padStart(2, '0')}:${String(endSec).padStart(2, '0')}`;
+        const rangeLabel = `${formatTimeHMS(baseStart / sr)} - ${formatTimeHMS(end / sr)}`;
         chunksToSend.push({
           b64,
           mime: 'audio/wav',
@@ -1099,4 +1096,385 @@ export async function exportHcAiReportPdf(
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
+// =========================================================================
+// FULL-DURATION MULTI-SEGMENT AUDIO SESSION (NO 15-20 MINUTE TRUNCATION)
+// =========================================================================
+
+export function formatTimeHMS(totalSec: number): string {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+export interface FullAudioSessionInfo {
+  sessionId: string;
+  totalDurationSec: number;
+  mergedSizeBytes: number;
+  segmentDurations: Array<{ index: number; duration_sec: number; size_bytes: number }>;
+}
+
+function guessExtFromAttachment(att: FileAttachment, mimeType?: string): string {
+  const nameExt = (att.original_name || '').split('.').pop()?.toLowerCase() || '';
+  if (['webm', 'm4a', 'mp4', 'ogg', 'wav', 'mp3', 'aac'].includes(nameExt)) return nameExt;
+  const m = (mimeType || att.mime_type || '').toLowerCase();
+  if (m.includes('mp4') || m.includes('m4a')) return 'm4a';
+  if (m.includes('ogg')) return 'ogg';
+  if (m.includes('wav')) return 'wav';
+  if (m.includes('mp3') || m.includes('mpeg')) return 'mp3';
+  return 'webm';
+}
+
+export async function checkServerFfmpegAvailable(): Promise<boolean> {
+  try {
+    const token = await getFreshIdToken();
+    const res = await fetch('/api/high-council/audio-session/status', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ffmpeg?: boolean };
+    return Boolean(data.ffmpeg);
+  } catch {
+    return false;
+  }
+}
+
+export async function prepareFullMeetingAudioSession(
+  attachments: FileAttachment[],
+  onProgress?: (msg: string) => void
+): Promise<FullAudioSessionInfo> {
+  if (!attachments.length) {
+    throw new Error('İşlenecek ses kaydı bulunamadı.');
+  }
+  const token = await getFreshIdToken();
+
+  const createRes = await fetch('/api/high-council/audio-session/create', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!createRes.ok) {
+    const errBody = (await createRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Ses işleme oturumu başlatılamadı.');
+  }
+  const { session_id: sessionId } = (await createRes.json()) as { session_id: string };
+
+  for (let i = 0; i < attachments.length; i++) {
+    const att = attachments[i];
+    if (onProgress) {
+      onProgress(
+        attachments.length > 1
+          ? `Ses kaydı indiriliyor (${i + 1}/${attachments.length}): ${att.original_name}...`
+          : `Ses kaydı hazırlanıyor: ${att.original_name}...`
+      );
+    }
+    const { meta, blob } = await fetchFileBlob(att.id);
+    const ext = guessExtFromAttachment(att, meta.mime_type);
+
+    if (onProgress) {
+      onProgress(
+        attachments.length > 1
+          ? `Ses bölümü sunucuya aktarılıyor (${i + 1}/${attachments.length})...`
+          : 'Ses kaydı tam süre analizi için sunucuya aktarılıyor...'
+      );
+    }
+    const freshToken = await getFreshIdToken();
+    const upRes = await fetch(
+      `/api/high-council/audio-session/upload?sessionId=${encodeURIComponent(sessionId)}&index=${i}&ext=${encodeURIComponent(ext)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          Authorization: `Bearer ${freshToken}`,
+        },
+        body: blob,
+      }
+    );
+    if (!upRes.ok) {
+      const errBody = (await upRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || `Ses bölümü yüklenemedi (${i + 1}/${attachments.length}).`);
+    }
+  }
+
+  if (onProgress) {
+    onProgress(
+      attachments.length > 1
+        ? `Tüm ses bölümleri (${attachments.length} parça) tek bir kayıtta birleştiriliyor...`
+        : 'Ses kaydı tam süresi doğrulanıp seekable MP3 olarak hazırlanıyor...'
+    );
+  }
+  const freshToken = await getFreshIdToken();
+  const finRes = await fetch('/api/high-council/audio-session/finalize', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${freshToken}`,
+    },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  if (!finRes.ok) {
+    const errBody = (await finRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Ses kayıtları birleştirilemedi.');
+  }
+  const finData = (await finRes.json()) as {
+    session_id: string;
+    total_duration_sec: number;
+    merged_size_bytes: number;
+    segment_durations: Array<{ index: number; duration_sec: number; size_bytes: number }>;
+  };
+
+  return {
+    sessionId: finData.session_id,
+    totalDurationSec: finData.total_duration_sec,
+    mergedSizeBytes: finData.merged_size_bytes,
+    segmentDurations: finData.segment_durations || [],
+  };
+}
+
+export async function fetchMergedSessionAudioBlob(
+  sessionId: string,
+  filename?: string
+): Promise<{ blob: Blob; durationSec: number }> {
+  const token = await getFreshIdToken();
+  const qs = filename ? `?download=1&filename=${encodeURIComponent(filename)}` : '';
+  const res = await fetch(
+    `/api/high-council/audio-session/${encodeURIComponent(sessionId)}/merged${qs}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Birleştirilmiş ses dosyası alınamadı.');
+  }
+  const durHeader = Number.parseFloat(res.headers.get('X-Audio-Duration-Sec') || '0');
+  const blob = await res.blob();
+  return { blob, durationSec: Number.isFinite(durHeader) ? durHeader : 0 };
+}
+
+export async function transcribeFullSessionToText(
+  session: FullAudioSessionInfo,
+  meta: { title: string; participant_names?: string[] },
+  onProgress?: (msg: string) => void
+): Promise<string> {
+  const SLICE_SECONDS = 60;
+  const OVERLAP_SECONDS = 2;
+  const totalSec = Math.max(1, session.totalDurationSec);
+
+  const slices: Array<{ index: number; startSec: number; durationSec: number; label: string }> = [];
+  let cursor = 0;
+  let idx = 0;
+  while (cursor < totalSec - 0.3) {
+    const actualStart = idx > 0 ? Math.max(0, cursor - OVERLAP_SECONDS) : 0;
+    const end = Math.min(totalSec, cursor + SLICE_SECONDS);
+    const dur = Math.max(0.5, end - actualStart);
+    slices.push({
+      index: idx,
+      startSec: actualStart,
+      durationSec: dur,
+      label: `${formatTimeHMS(cursor)} - ${formatTimeHMS(end)}`,
+    });
+    cursor += SLICE_SECONDS;
+    idx++;
+  }
+
+  const results: string[] = new Array(slices.length).fill('');
+  let completed = 0;
+  let nextIdx = 0;
+  const CONCURRENCY = Math.min(3, Math.max(1, slices.length));
+
+  const runWorker = async () => {
+    while (true) {
+      const current = nextIdx++;
+      if (current >= slices.length) break;
+      const slice = slices[current];
+      let text = '';
+      let lastErr: unknown = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const token = await getFreshIdToken();
+          const res = await fetch('/api/high-council/audio-session/transcribe-slice', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              session_id: session.sessionId,
+              start_sec: slice.startSec,
+              duration_sec: slice.durationSec,
+              title: meta.title,
+              participant_names: meta.participant_names || [],
+              chunk_label: `Bölüm ${slice.index + 1}/${slices.length} (${slice.label})`,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { text?: string };
+            text = (data.text || '').trim();
+            lastErr = null;
+            break;
+          }
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          lastErr = new Error(errBody.error || `Bölüm ${slice.index + 1} dönüştürülemedi.`);
+          const waitMs = res.status === 429 ? 3500 * (attempt + 1) : 1500 * (attempt + 1);
+          await new Promise((r) => setTimeout(r, waitMs));
+        } catch (err) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      }
+
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      if (text) {
+        results[slice.index] =
+          slices.length > 1 ? `[${slice.label}]\n${text}` : text;
+      }
+
+      completed++;
+      if (onProgress) {
+        const pct = Math.min(100, Math.round((completed / slices.length) * 100));
+        onProgress(
+          `Tam ses kaydı metne çevriliyor: ${completed}/${slices.length} bölüm (%${pct} · Toplam ${formatTimeHMS(totalSec)})...`
+        );
+      }
+    }
+  };
+
+  if (onProgress) {
+    onProgress(
+      `Tam ses kaydı metne çevriliyor: 0/${slices.length} bölüm (Toplam ${formatTimeHMS(totalSec)})...`
+    );
+  }
+
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => runWorker()));
+  return results.filter(Boolean).join('\n\n').trim();
+}
+
+export async function exportSessionAiClips(
+  sessionId: string,
+  opts?: { startSec?: number; endSec?: number; clipSeconds?: number }
+): Promise<AiAudioClip[]> {
+  const token = await getFreshIdToken();
+  const res = await fetch('/api/high-council/audio-session/export-ai-clips', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      session_id: sessionId,
+      start_sec: opts?.startSec,
+      end_sec: opts?.endSec,
+      clip_seconds: opts?.clipSeconds,
+    }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Yapay zeka için tam ses klipleri hazırlanamadı.');
+  }
+  const data = (await res.json()) as { clips?: AiAudioClip[] };
+  return Array.isArray(data.clips) ? data.clips : [];
+}
+
+export async function cleanupAudioSession(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  try {
+    const token = await getFreshIdToken();
+    await fetch('/api/high-council/audio-session/cleanup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+  } catch {
+    // ignore cleanup failure
+  }
+}
+
+/**
+ * Pure browser fallback: merges multiple audio blobs into a single playable RIFF/WAVE blob
+ * using chunked Int16Arrays (never concatenates incompatible WebM headers).
+ */
+export async function mergeAudioAttachmentsToWavFallback(
+  attachments: FileAttachment[],
+  onProgress?: (msg: string) => void
+): Promise<{ blob: Blob; durationSec: number }> {
+  const TARGET_RATE = 16000;
+  const pcmParts: ArrayBuffer[] = [];
+  let totalSamples = 0;
+
+  for (let i = 0; i < attachments.length; i++) {
+    const att = attachments[i];
+    if (onProgress) {
+      onProgress(`Ses birleştiriliyor (${i + 1}/${attachments.length}): ${att.original_name}...`);
+    }
+    const { blob } = await fetchFileBlob(att.id);
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const arrBuf = await blob.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+    await ctx.close().catch(() => {});
+
+    const inLen = decoded.length;
+    const chCount = decoded.numberOfChannels;
+    const mono = new Float32Array(inLen);
+    for (let c = 0; c < chCount; c++) {
+      const ch = decoded.getChannelData(c);
+      for (let s = 0; s < inLen; s++) {
+        mono[s] += ch[s] / chCount;
+      }
+    }
+
+    const ratio = decoded.sampleRate / TARGET_RATE;
+    const outLen = Math.max(1, Math.floor(inLen / ratio));
+    const int16 = new Int16Array(outLen);
+    for (let s = 0; s < outLen; s++) {
+      const startIdx = Math.floor(s * ratio);
+      const endIdx = Math.min(inLen, Math.max(startIdx + 1, Math.floor((s + 1) * ratio)));
+      let sum = 0;
+      for (let k = startIdx; k < endIdx; k++) sum += mono[k] || 0;
+      const sample = Math.max(-1, Math.min(1, sum / (endIdx - startIdx)));
+      int16[s] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    }
+    pcmParts.push(int16.buffer);
+    totalSamples += outLen;
+  }
+
+  const dataByteLen = totalSamples * 2;
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const writeStr = (off: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, TARGET_RATE, true);
+  view.setUint32(28, TARGET_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLen, true);
+
+  return {
+    blob: new Blob([header, ...pcmParts], { type: 'audio/wav' }),
+    durationSec: totalSamples / TARGET_RATE,
+  };
+}
+
 

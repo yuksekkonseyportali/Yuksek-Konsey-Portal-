@@ -6,6 +6,7 @@ import fs from 'fs';
 import type http from 'http';
 import PDFDocument from 'pdfkit';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { registerHighCouncilAudioSessionRoutes } from './highCouncilAudioSession.ts';
 
 const GEMINI_HEADERS = { 'User-Agent': 'aistudio-build' };
 
@@ -1294,6 +1295,12 @@ export function registerHighCouncilRoutes(
   verifyFirebaseBearer: (req: VerifiedRequest, res: Response, next: NextFunction) => Promise<void> | void,
   adminApp: AdminApp
 ) {
+  registerHighCouncilAudioSessionRoutes(app, verifyFirebaseBearer, {
+    transcribeAudioWithFallback,
+    isNoiseTranscript,
+    isRateLimitOrQuotaError,
+  });
+
   // 1) Transcribe a single speaker's voice turn into strict verbatim Turkish text
   app.post('/api/high-council/transcribe-turn', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
     try {
@@ -1459,7 +1466,7 @@ export function registerHighCouncilRoutes(
         'Aşağıdaki konuşma dökümünü başından sonuna satır satır oku. YALNIZCA dökümde gerçekten geçen bilgileri kullanarak kapsamlı, düzenli ve sadık bir Türkçe toplantı raporu çıkar.',
         '',
         'KONUŞMA DÖKÜMÜ:',
-        cleanTranscript.slice(0, 90000),
+        cleanTranscript.slice(0, 250000),
       ].join('\n');
 
       const systemInstruction = [
@@ -1573,9 +1580,9 @@ export function registerHighCouncilRoutes(
         cleanInstruction.slice(0, 3000),
         '',
         'MEVCUT RAPOR (JSON):',
-        JSON.stringify(editableCurrent, null, 2).slice(0, 35000),
+        JSON.stringify(editableCurrent, null, 2).slice(0, 80000),
         ...(transcript_text && transcript_text.trim()
-          ? ['', 'REFERANS KONUŞMA DÖKÜMÜ:', transcript_text.trim().slice(0, 40000)]
+          ? ['', 'REFERANS KONUŞMA DÖKÜMÜ:', transcript_text.trim().slice(0, 220000)]
           : []),
       ].join('\n');
 
@@ -1664,7 +1671,7 @@ export function registerHighCouncilRoutes(
       let totalB64Len = 0;
 
       if (Array.isArray(audio_clips)) {
-        for (const clip of audio_clips.slice(0, 8)) {
+        for (const clip of audio_clips.slice(0, 24)) {
           const b64 = typeof clip?.audio_b64 === 'string' ? clip.audio_b64.trim() : '';
           if (b64.length < 300) continue;
           if (totalB64Len + b64.length > 36_000_000) break;
@@ -1723,7 +1730,7 @@ export function registerHighCouncilRoutes(
         cleanInstruction.slice(0, 3500),
         '',
         'MEVCUT KONUŞMA METNİ:',
-        cleanTranscript ? cleanTranscript.slice(0, 65000) : '(Henüz döküm yok; doğrudan ses kaydından birebir yazıya dök.)',
+        cleanTranscript ? cleanTranscript.slice(0, 220000) : '(Henüz döküm yok; doğrudan ses kaydından birebir yazıya dök.)',
       ].join('\n');
 
       let rawReply = '';
@@ -1858,10 +1865,10 @@ export function registerHighCouncilRoutes(
           aiNote.slice(0, 2000),
           '',
           'GÜNCELLENEN KONUŞMA METNİ:',
-          updatedTranscript.slice(0, 55000),
+          updatedTranscript.slice(0, 220000),
           '',
           'MEVCUT RAPOR (JSON):',
-          JSON.stringify(editableCurrent, null, 2).slice(0, 30000),
+          JSON.stringify(editableCurrent, null, 2).slice(0, 80000),
         ].join('\n');
 
         const reportSys = [

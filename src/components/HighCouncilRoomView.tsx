@@ -35,17 +35,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addMeetingTranscriptEntry,
   buildDefaultMeetingTitle,
+  checkServerFfmpegAvailable,
+  cleanupAudioSession,
   createHcMeeting,
   encodeBlobToAudioClipsForAi,
   encodeVoiceInstructionBlobToWav,
   exportHcAiReportPdf,
   exportHcMeetingPdf,
+  exportSessionAiClips,
+  fetchMergedSessionAudioBlob,
   formatClockLabel,
   formatDurationClock,
+  formatTimeHMS,
   formatTurkishMonthLabel,
   generateHcMeetingAiReport,
   listHcMembers,
   listMeetingTranscripts,
+  mergeAudioAttachmentsToWavFallback,
+  prepareFullMeetingAudioSession,
   reviseHcMeetingAiReport,
   reviseHcTranscriptWithAudio,
   sendHcMessage,
@@ -53,8 +60,10 @@ import {
   subscribeHcMessages,
   subscribeMeetingTranscripts,
   transcribeAudioBlobToText,
+  transcribeFullSessionToText,
   transcribeHcAudioTurn,
   type AiAudioClip,
+  type FullAudioSessionInfo,
   updateHcMeeting,
   uploadHcBlob,
   uploadHcFiles,
@@ -113,7 +122,7 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-const MAX_AUDIO_SEGMENT_BYTES = 16 * 1024 * 1024;
+const MAX_AUDIO_SEGMENT_BYTES = 10 * 1024 * 1024;
 const AUDIO_BITRATE = 48_000;
 const RELAY_SAMPLE_RATE = 16_000;
 const VAD_THRESHOLD = 0.016;
@@ -254,11 +263,17 @@ function triggerDownload(blob: Blob, filename: string) {
 
 function HcAudioPlayer({
   attachment,
+  segmentIndex,
+  segmentTotal,
+  probedDurationSec,
   onTranscribeAndReport,
   aiBusy = false,
   aiDisabled = false,
 }: {
   attachment: FileAttachment;
+  segmentIndex?: number;
+  segmentTotal?: number;
+  probedDurationSec?: number;
   onTranscribeAndReport?: () => void;
   aiBusy?: boolean;
   aiDisabled?: boolean;
@@ -267,6 +282,7 @@ function HcAudioPlayer({
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [err, setErr] = useState('');
+  const isMulti = (segmentTotal || 1) > 1;
 
   const handleLoad = async () => {
     if (url || loading) return;
@@ -301,9 +317,15 @@ function HcAudioPlayer({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-[#EAECEF]">
           <FileAudio className="h-3.5 w-3.5 shrink-0 text-[#C4C9D4]" />
+          {isMulti && segmentIndex !== undefined && (
+            <span className="shrink-0 rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-1.5 py-0.5 font-mono text-[10px] text-[#C4C9D4]">
+              Bölüm {segmentIndex + 1}/{segmentTotal}
+            </span>
+          )}
           <span className="truncate font-medium">{attachment.original_name}</span>
           <span className="shrink-0 font-mono text-[11px] text-[#9A9FA8] tabular-nums">
             · {formatBytesShort(attachment.size_bytes)}
+            {probedDurationSec && probedDurationSec > 0 ? ` · ${formatTimeHMS(probedDurationSec)}` : ''}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -314,7 +336,7 @@ function HcAudioPlayer({
               disabled={loading}
               className="rounded border border-[#C4C9D4]/25 px-2.5 py-1 text-[11px] font-medium text-[#EAECEF] transition hover:bg-[#46034D]/60 disabled:opacity-50"
             >
-              {loading ? 'Yükleniyor...' : 'Dinle'}
+              {loading ? 'Yükleniyor...' : isMulti ? 'Bölümü Dinle' : 'Dinle'}
             </button>
           )}
           <button
@@ -324,7 +346,7 @@ function HcAudioPlayer({
             className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
           >
             <Download className="h-3 w-3" />
-            {downloading ? 'İniyor...' : 'Ses İndir'}
+            {downloading ? 'İniyor...' : isMulti ? 'Bölümü İndir' : 'Ham Dosya'}
           </button>
           {onTranscribeAndReport && (
             <button
@@ -338,7 +360,7 @@ function HcAudioPlayer({
               ) : (
                 <Sparkles className="h-3 w-3" />
               )}
-              {aiBusy ? 'İşleniyor...' : 'Metne Çevir ve Rapor Oluştur'}
+              {aiBusy ? 'İşleniyor...' : isMulti ? 'Sadece Bu Bölümü Çevir' : 'Metne Çevir ve Rapor Oluştur'}
             </button>
           )}
         </div>
@@ -447,6 +469,7 @@ export default function HighCouncilRoomView({
   const segmentBytesRef = useRef(0);
   const segmentIndexRef = useRef(1);
   const uploadedAudioIdsRef = useRef<string[]>([]);
+  const uploadChainRef = useRef<Promise<string[]>>(Promise.resolve([]));
   const rollingOverRef = useRef(false);
   const callStartedAtMsRef = useRef(0);
   const seenParticipantNamesRef = useRef<Set<string>>(new Set());
@@ -502,12 +525,27 @@ export default function HighCouncilRoomView({
   const [aiDictatingMeetingId, setAiDictatingMeetingId] = useState('');
   const [aiDictateTranscribingId, setAiDictateTranscribingId] = useState('');
   const audioClipCacheRef = useRef<Map<string, AiAudioClip[]>>(new Map());
+  const fullAudioSessionRef = useRef<Map<string, FullAudioSessionInfo>>(new Map());
+  const [mergedAudioUrlMap, setMergedAudioUrlMap] = useState<Record<string, string>>({});
+  const [mergedAudioInfoMap, setMergedAudioInfoMap] = useState<
+    Record<string, { totalDurationSec: number; mergedSizeBytes: number; segmentDurations: Record<string, number> }>
+  >({});
+  const [mergedAudioBusyMap, setMergedAudioBusyMap] = useState<Record<string, 'play' | 'download' | ''>>({});
+  const [mergedAudioProgressMap, setMergedAudioProgressMap] = useState<Record<string, string>>({});
   const dictateRecorderRef = useRef<MediaRecorder | null>(null);
   const dictateStreamRef = useRef<MediaStream | null>(null);
   const dictateChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
+    const onBeforeUnload = (ev: BeforeUnloadEvent) => {
+      if (inCallRef.current && mixedChunksRef.current.length > 0) {
+        ev.preventDefault();
+        ev.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
       if (dictateRecorderRef.current && dictateRecorderRef.current.state !== 'inactive') {
         try {
           dictateRecorderRef.current.stop();
@@ -517,6 +555,10 @@ export default function HighCouncilRoomView({
       }
       dictateStreamRef.current?.getTracks().forEach((t) => t.stop());
       dictateStreamRef.current = null;
+      fullAudioSessionRef.current.forEach((sess) => {
+        void cleanupAudioSession(sess.sessionId);
+      });
+      fullAudioSessionRef.current.clear();
     };
   }, []);
 
@@ -844,7 +886,7 @@ export default function HighCouncilRoomView({
     [attachRemoteAudio, detachPeer, sendWs]
   );
 
-  // Upload current mixed audio buffer segment
+  // Upload current mixed audio buffer segment with ZERO-GAP rollover & immediate Firestore persistence
   const flushAndUploadMixedAudio = useCallback(
     async (meeting: HighCouncilMeeting | null, restartRecorder: boolean): Promise<string[]> => {
       const recorder = mixedRecorderRef.current;
@@ -864,30 +906,12 @@ export default function HighCouncilRoomView({
       }
 
       const chunks = mixedChunksRef.current.slice();
+      const mimeSnapshot = mixedMimeRef.current.mimeType;
       mixedChunksRef.current = [];
       segmentBytesRef.current = 0;
 
-      if (chunks.length > 0 && meeting) {
-        const { mimeType, ext } = normalizeAudioMime(mixedMimeRef.current.mimeType);
-        const blob = new Blob(chunks, { type: mimeType });
-        if (blob.size > 1500) {
-          const segNo = segmentIndexRef.current++;
-          const safeTitle = (meeting.title || 'konsey-toplanti')
-            .toLowerCase()
-            .replace(/[^a-z0-9ğüşıöç]+/gi, '-')
-            .replace(/^-|-$/g, '')
-            .slice(0, 48);
-          const filename = `${safeTitle}-ses-bolum-${segNo}.${ext}`;
-          try {
-            const uploaded = await uploadHcBlob(currentUser, blob, filename, mimeType, 'yuksek_konsey_ses');
-            uploadedAudioIdsRef.current = Array.from(new Set([...uploadedAudioIdsRef.current, uploaded.id]));
-            setRecordingSegmentsSaved(uploadedAudioIdsRef.current.length);
-          } catch (err) {
-            console.warn('High council audio segment upload failed:', err);
-          }
-        }
-      }
-
+      // CRITICAL: Restart the next MediaRecorder IMMEDIATELY BEFORE uploading the previous segment
+      // so zero seconds of speech are lost during Firestore chunk uploads!
       if (restartRecorder && mixDestRef.current && inCallRef.current) {
         const picked = pickAudioMimeType();
         mixedMimeRef.current = picked;
@@ -920,9 +944,66 @@ export default function HighCouncilRoomView({
         mixedRecorderRef.current = null;
       }
 
+      // Queue upload & immediate Firestore link update strictly in order
+      const enqueueTask = async (): Promise<string[]> => {
+        if (chunks.length > 0 && meeting) {
+          const { mimeType, ext } = normalizeAudioMime(mimeSnapshot);
+          const blob = new Blob(chunks, { type: mimeType });
+          if (blob.size > 1500) {
+            const segNo = segmentIndexRef.current++;
+            const safeTitle = (meeting.title || 'konsey-toplanti')
+              .toLowerCase()
+              .replace(/[^a-z0-9ğüşıöç]+/gi, '-')
+              .replace(/^-|-$/g, '')
+              .slice(0, 48);
+            const filename = `${safeTitle}-ses-bolum-${String(segNo).padStart(2, '0')}.${ext}`;
+
+            let uploadedId = '';
+            let lastErr: unknown = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                const uploaded = await uploadHcBlob(currentUser, blob, filename, mimeType, 'yuksek_konsey_ses');
+                uploadedId = uploaded.id;
+                lastErr = null;
+                break;
+              } catch (err) {
+                lastErr = err;
+                console.warn(`High council audio segment upload attempt ${attempt + 1} failed:`, err);
+                await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+              }
+            }
+
+            if (uploadedId) {
+              uploadedAudioIdsRef.current = Array.from(new Set([...uploadedAudioIdsRef.current, uploadedId]));
+              setRecordingSegmentsSaved(uploadedAudioIdsRef.current.length);
+              // Persist segment link to Firestore immediately so long meetings never lose earlier segments!
+              const elapsedNow = callStartedAtMsRef.current
+                ? Math.floor((Date.now() - callStartedAtMsRef.current) / 1000)
+                : 0;
+              await updateHcMeeting(meeting.id, {
+                audio_attachment_ids: [...uploadedAudioIdsRef.current],
+                ...(elapsedNow > 0 ? { duration_sec: Math.max(meeting.duration_sec || 0, elapsedNow) } : {}),
+              }).catch((err) => {
+                console.warn('Immediate audio_attachment_ids update failed:', err);
+              });
+            } else if (lastErr) {
+              flash('err', `Ses bölümü ${segNo} kaydedilemedi: ${lastErr instanceof Error ? lastErr.message : 'Bağlantı hatası'}`);
+            }
+          }
+        }
+        return [...uploadedAudioIdsRef.current];
+      };
+
+      const nextPromise = uploadChainRef.current.catch(() => [...uploadedAudioIdsRef.current]).then(enqueueTask);
+      uploadChainRef.current = nextPromise;
+
+      // On background rollover, return immediately; on leave/end, wait for ALL queued segments to finish saving!
+      if (!restartRecorder) {
+        return nextPromise;
+      }
       return [...uploadedAudioIdsRef.current];
     },
-    [currentUser]
+    [currentUser, flash]
   );
 
   // Stop VAD & PCM relay cleanly
@@ -1754,6 +1835,119 @@ export default function HighCouncilRoomView({
     }
   };
 
+  const getOrCreateFullAudioSession = async (
+    meeting: HighCouncilMeeting,
+    onProgress?: (msg: string) => void
+  ): Promise<FullAudioSessionInfo | null> => {
+    const audioAtts = meeting.audio_attachments || [];
+    if (audioAtts.length === 0) return null;
+    const cacheKey = `${meeting.id}:${audioAtts.map((a) => a.id).join(',')}`;
+    const existing = fullAudioSessionRef.current.get(cacheKey);
+    if (existing) return existing;
+
+    const ffmpegOk = await checkServerFfmpegAvailable();
+    if (!ffmpegOk) return null;
+
+    const info = await prepareFullMeetingAudioSession(audioAtts, onProgress);
+    fullAudioSessionRef.current.set(cacheKey, info);
+
+    const segDurMap: Record<string, number> = {};
+    info.segmentDurations.forEach((s) => {
+      const att = audioAtts[s.index];
+      if (att && s.duration_sec > 0) segDurMap[att.id] = s.duration_sec;
+    });
+    setMergedAudioInfoMap((prev) => ({
+      ...prev,
+      [meeting.id]: {
+        totalDurationSec: info.totalDurationSec,
+        mergedSizeBytes: info.mergedSizeBytes,
+        segmentDurations: segDurMap,
+      },
+    }));
+    return info;
+  };
+
+  const handleLoadFullMergedAudio = async (meeting: HighCouncilMeeting) => {
+    const audioAtts = meeting.audio_attachments || [];
+    if (audioAtts.length === 0 || mergedAudioBusyMap[meeting.id]) return;
+    if (mergedAudioUrlMap[meeting.id]) return;
+
+    setMergedAudioBusyMap((prev) => ({ ...prev, [meeting.id]: 'play' }));
+    setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: 'Tam ses kaydı hazırlanıyor...' }));
+    try {
+      const session = await getOrCreateFullAudioSession(meeting, (msg) =>
+        setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: msg }))
+      );
+      if (session) {
+        setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: 'Tam MP3 akışı yükleniyor...' }));
+        const { blob } = await fetchMergedSessionAudioBlob(session.sessionId);
+        const objUrl = URL.createObjectURL(blob);
+        setMergedAudioUrlMap((prev) => ({ ...prev, [meeting.id]: objUrl }));
+      } else {
+        const merged = await mergeAudioAttachmentsToWavFallback(audioAtts, (msg) =>
+          setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: msg }))
+        );
+        const objUrl = URL.createObjectURL(merged.blob);
+        setMergedAudioUrlMap((prev) => ({ ...prev, [meeting.id]: objUrl }));
+        setMergedAudioInfoMap((prev) => ({
+          ...prev,
+          [meeting.id]: {
+            totalDurationSec: merged.durationSec,
+            mergedSizeBytes: merged.blob.size,
+            segmentDurations: prev[meeting.id]?.segmentDurations || {},
+          },
+        }));
+      }
+    } catch (err) {
+      // Clear stale cache if session expired
+      const cacheKey = `${meeting.id}:${audioAtts.map((a) => a.id).join(',')}`;
+      fullAudioSessionRef.current.delete(cacheKey);
+      flash('err', err instanceof Error ? err.message : 'Tam ses kaydı hazırlanamadı.');
+    } finally {
+      setMergedAudioBusyMap((prev) => ({ ...prev, [meeting.id]: '' }));
+      setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: '' }));
+    }
+  };
+
+  const handleDownloadFullMergedAudio = async (meeting: HighCouncilMeeting) => {
+    const audioAtts = meeting.audio_attachments || [];
+    if (audioAtts.length === 0 || mergedAudioBusyMap[meeting.id]) return;
+
+    const safeSlug = (meeting.title || 'yuksek-konsey-tam-kayit')
+      .toLowerCase()
+      .replace(/[^a-z0-9ğüşıöç]+/gi, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 64);
+
+    setMergedAudioBusyMap((prev) => ({ ...prev, [meeting.id]: 'download' }));
+    setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: 'Tüm ses kayıtları tek dosyada birleştiriliyor...' }));
+    try {
+      const session = await getOrCreateFullAudioSession(meeting, (msg) =>
+        setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: msg }))
+      );
+      if (session) {
+        const filename = `${safeSlug || 'yuksek-konsey'}-tam-kayit.mp3`;
+        setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: 'MP3 indiriliyor...' }));
+        const { blob } = await fetchMergedSessionAudioBlob(session.sessionId, filename);
+        triggerDownload(blob, filename);
+        flash('ok', `Tam ses kaydı indirildi (${formatTimeHMS(session.totalDurationSec)}).`);
+      } else {
+        const merged = await mergeAudioAttachmentsToWavFallback(audioAtts, (msg) =>
+          setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: msg }))
+        );
+        triggerDownload(merged.blob, `${safeSlug || 'yuksek-konsey'}-tam-kayit.wav`);
+        flash('ok', `Tam ses kaydı indirildi (${formatTimeHMS(merged.durationSec)}).`);
+      }
+    } catch (err) {
+      const cacheKey = `${meeting.id}:${audioAtts.map((a) => a.id).join(',')}`;
+      fullAudioSessionRef.current.delete(cacheKey);
+      flash('err', err instanceof Error ? err.message : 'Tam ses kaydı indirilemedi.');
+    } finally {
+      setMergedAudioBusyMap((prev) => ({ ...prev, [meeting.id]: '' }));
+      setMergedAudioProgressMap((prev) => ({ ...prev, [meeting.id]: '' }));
+    }
+  };
+
   const handleTranscribeAndBuildReport = async (
     meeting: HighCouncilMeeting,
     singleAttachment?: FileAttachment
@@ -1767,54 +1961,67 @@ export default function HighCouncilRoomView({
 
     setExpandedMeetingId(meeting.id);
     setAiBusyMeetingId(meeting.id);
-    setAiProgressText('Ses kaydı indiriliyor...');
+    setAiProgressText('Tam ses kaydı analiz için hazırlanıyor...');
 
     try {
-      // Load live speaker-attributed transcript samples so audio transcription labels speakers accurately
-      let liveTranscriptRows = historyTranscripts[meeting.id] || [];
-      if (liveTranscriptRows.length === 0 && (meeting.transcript_count || 0) > 0) {
+      let combinedText = '';
+      let usedSession = false;
+
+      // Preferred path: server-side ffmpeg full-duration merge & speech-normalized slicing (zero 20-min cap, zero browser RAM crash!)
+      if (!singleAttachment) {
         try {
-          liveTranscriptRows = await listMeetingTranscripts(meeting.id);
-          setHistoryTranscripts((prev) => ({ ...prev, [meeting.id]: liveTranscriptRows }));
-        } catch {
-          // Proceed without hints if live transcript fetch fails
+          const session = await getOrCreateFullAudioSession(meeting, (msg) => setAiProgressText(msg));
+          if (session) {
+            usedSession = true;
+            combinedText = await transcribeFullSessionToText(
+              session,
+              {
+                title: meeting.title,
+                participant_names: meeting.participant_names,
+              },
+              (msg) => setAiProgressText(msg)
+            );
+          }
+        } catch (err) {
+          const cacheKey = `${meeting.id}:${targets.map((a) => a.id).join(',')}`;
+          fullAudioSessionRef.current.delete(cacheKey);
+          console.warn('Full audio session failed, checking fallback:', err);
+          if (err instanceof Error && (err.message.includes('kota') || err.message.includes('429'))) {
+            throw err;
+          }
         }
       }
-      const liveSpeakerHints = liveTranscriptRows
-        .filter((r) => r.spoken_text && r.speaker_name)
-        .slice(0, 35)
-        .map((r) => `[${r.timestamp_label}] ${r.speaker_name}: ${r.spoken_text}`)
-        .join('\n')
-        .slice(0, 3800);
 
-      const fullParts: string[] = [];
-      for (let i = 0; i < targets.length; i++) {
-        const att = targets[i];
-        setAiProgressText(
-          targets.length > 1
-            ? `Ses kaydı indiriliyor (${i + 1}/${targets.length}): ${att.original_name}...`
-            : `Ses kaydı indiriliyor: ${att.original_name}...`
-        );
-        const { meta, blob } = await fetchFileBlob(att.id);
-        const partText = await transcribeAudioBlobToText(
-          blob,
-          {
-            title: meeting.title,
-            participant_names: meeting.participant_names,
-            fileLabel: targets.length > 1 ? `Kayıt ${i + 1} (${att.original_name})` : att.original_name,
-            mimeType: meta.mime_type,
-            liveSpeakerHints,
-          },
-          (msg) => setAiProgressText(msg)
-        );
-        if (partText.trim()) {
-          fullParts.push(
-            targets.length > 1 ? `--- Kayıt ${i + 1}: ${att.original_name} ---\n${partText.trim()}` : partText.trim()
+      // Single-segment OR browser fallback path
+      if (!usedSession) {
+        const fullParts: string[] = [];
+        for (let i = 0; i < targets.length; i++) {
+          const att = targets[i];
+          setAiProgressText(
+            targets.length > 1
+              ? `Ses kaydı indiriliyor (${i + 1}/${targets.length}): ${att.original_name}...`
+              : `Ses kaydı indiriliyor: ${att.original_name}...`
           );
+          const { meta, blob } = await fetchFileBlob(att.id);
+          const partText = await transcribeAudioBlobToText(
+            blob,
+            {
+              title: meeting.title,
+              participant_names: meeting.participant_names,
+              fileLabel: targets.length > 1 ? `Bölüm ${i + 1} (${att.original_name})` : att.original_name,
+              mimeType: meta.mime_type,
+            },
+            (msg) => setAiProgressText(msg)
+          );
+          if (partText.trim()) {
+            fullParts.push(
+              targets.length > 1 ? `--- Bölüm ${i + 1}: ${att.original_name} ---\n${partText.trim()}` : partText.trim()
+            );
+          }
         }
+        combinedText = fullParts.join('\n\n').trim();
       }
 
-      const combinedText = fullParts.join('\n\n').trim();
       if (!combinedText) {
         flash('err', 'Ses kaydında anlaşılır konuşma metni algılanamadı.');
         return;
@@ -1837,7 +2044,13 @@ export default function HighCouncilRoomView({
         ...prev,
         [meeting.id]: prev[meeting.id] ?? true,
       }));
-      flash('ok', 'Ses kaydı konuşmacı isimleriyle metne çevrildi ve detaylı rapor hazır.');
+      const realDur = mergedAudioInfoMap[meeting.id]?.totalDurationSec;
+      flash(
+        'ok',
+        realDur && !singleAttachment
+          ? `Ses kaydının tamamı (${formatTimeHMS(realDur)}) metne çevrildi ve detaylı rapor hazır.`
+          : 'Ses kaydı konuşmacı isimleriyle metne çevrildi ve detaylı rapor hazır.'
+      );
     } catch (err) {
       flash(
         'err',
@@ -2165,32 +2378,61 @@ export default function HighCouncilRoomView({
     try {
       const clipsToSend: AiAudioClip[] = [];
       if (useAudio) {
-        const targets =
-          selectedAttId === 'all'
-            ? audioAtts
-            : audioAtts.filter((a) => a.id === selectedAttId);
-        const maxPerFile = targets.length > 1 ? Math.max(1, Math.floor(6 / targets.length)) : 6;
-        for (let i = 0; i < targets.length; i++) {
-          const att = targets[i];
-          const cacheKey = `${att.id}:${maxPerFile}`;
-          let cached = audioClipCacheRef.current.get(cacheKey);
-          if (!cached) {
-            setAiTranscriptProgress(
-              targets.length > 1
-                ? `Ses kaydı indiriliyor (${i + 1}/${targets.length}): ${att.original_name}...`
-                : `Ses kaydı indiriliyor: ${att.original_name}...`
-            );
-            const { meta, blob } = await fetchFileBlob(att.id);
-            cached = await encodeBlobToAudioClipsForAi(
-              blob,
-              targets.length > 1 ? `Kayıt ${i + 1} (${att.original_name})` : att.original_name,
-              meta.mime_type,
-              maxPerFile
-            );
-            audioClipCacheRef.current.set(cacheKey, cached);
+        // When editing across ALL recordings, use compact full-duration MP3 clips from the ffmpeg session
+        // so Gemini listens to the ENTIRE 1h 20m+ meeting instead of only the first 15 minutes!
+        if (selectedAttId === 'all') {
+          const fullCacheKey = `full-session:${meeting.id}:${audioAtts.map((a) => a.id).join(',')}`;
+          let cachedFull = audioClipCacheRef.current.get(fullCacheKey);
+          if (!cachedFull) {
+            try {
+              const session = await getOrCreateFullAudioSession(meeting, (msg) => setAiTranscriptProgress(msg));
+              if (session) {
+                setAiTranscriptProgress(
+                  `Tüm ses kaydı (${formatTimeHMS(session.totalDurationSec)}) yapay zeka için sıkıştırılıyor...`
+                );
+                cachedFull = await exportSessionAiClips(session.sessionId);
+                if (cachedFull.length > 0) {
+                  audioClipCacheRef.current.set(fullCacheKey, cachedFull);
+                }
+              }
+            } catch (err) {
+              console.warn('Full session AI clip export failed, falling back to browser clips:', err);
+            }
           }
-          clipsToSend.push(...cached);
-          if (clipsToSend.length >= 6) break;
+          if (cachedFull && cachedFull.length > 0) {
+            clipsToSend.push(...cachedFull);
+          }
+        }
+
+        // Single-file or pure-browser fallback
+        if (clipsToSend.length === 0) {
+          const targets =
+            selectedAttId === 'all'
+              ? audioAtts
+              : audioAtts.filter((a) => a.id === selectedAttId);
+          const maxPerFile = targets.length > 1 ? Math.max(2, Math.floor(12 / targets.length)) : 12;
+          for (let i = 0; i < targets.length; i++) {
+            const att = targets[i];
+            const cacheKey = `${att.id}:${maxPerFile}`;
+            let cached = audioClipCacheRef.current.get(cacheKey);
+            if (!cached) {
+              setAiTranscriptProgress(
+                targets.length > 1
+                  ? `Ses kaydı indiriliyor (${i + 1}/${targets.length}): ${att.original_name}...`
+                  : `Ses kaydı indiriliyor: ${att.original_name}...`
+              );
+              const { meta, blob } = await fetchFileBlob(att.id);
+              cached = await encodeBlobToAudioClipsForAi(
+                blob,
+                targets.length > 1 ? `Bölüm ${i + 1} (${att.original_name})` : att.original_name,
+                meta.mime_type,
+                maxPerFile
+              );
+              audioClipCacheRef.current.set(cacheKey, cached);
+            }
+            clipsToSend.push(...cached);
+            if (clipsToSend.length >= 16) break;
+          }
         }
       }
 
@@ -3212,11 +3454,110 @@ export default function HighCouncilRoomView({
                                   Bu toplantıya ait kaydedilmiş ses dosyası bulunmuyor.
                                 </p>
                               ) : (
-                                <div className="space-y-2">
-                                  {audioAtts.map((att) => (
+                                <div className="space-y-2.5">
+                                  {/* Unified Full-Duration Meeting Audio Card (fixes multi-segment & WebM Infinity duration issues!) */}
+                                  {(() => {
+                                    const totalSize = audioAtts.reduce((s, a) => s + (a.size_bytes || 0), 0);
+                                    const mInfo = mergedAudioInfoMap[mt.id];
+                                    const mUrl = mergedAudioUrlMap[mt.id];
+                                    const mBusy = mergedAudioBusyMap[mt.id] || '';
+                                    const mProg = mergedAudioProgressMap[mt.id] || '';
+                                    const hasRealGap =
+                                      mInfo &&
+                                      mt.duration_sec > 180 &&
+                                      mInfo.totalDurationSec > 0 &&
+                                      mInfo.totalDurationSec + 120 < mt.duration_sec;
+
+                                    return (
+                                      <div className="rounded-lg border border-[#C4C9D4]/30 bg-[#46034D]/20 px-3.5 py-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                          <div className="min-w-0">
+                                            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EAECEF]">
+                                              <Headphones className="h-3.5 w-3.5 text-[#C4C9D4]" />
+                                              Tam Toplantı Ses Kaydı
+                                              {audioAtts.length > 1 ? ` (${audioAtts.length} bölüm birleşik)` : ''}
+                                            </p>
+                                            <p className="mt-0.5 font-mono text-[11px] text-[#C4C9D4]/90 tabular-nums">
+                                              Toplantı süresi: {formatDurationClock(mt.duration_sec)}
+                                              {mInfo
+                                                ? ` · Gerçek ses: ${formatTimeHMS(mInfo.totalDurationSec)}`
+                                                : ''}
+                                              {` · Toplam: ${formatBytesShort(totalSize)}`}
+                                            </p>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {!mUrl && (
+                                              <button
+                                                type="button"
+                                                disabled={Boolean(mBusy)}
+                                                onClick={() => void handleLoadFullMergedAudio(mt)}
+                                                className="inline-flex items-center gap-1.5 rounded border border-[#C4C9D4]/35 bg-[#0E0C12] px-2.5 py-1.5 text-[11px] font-semibold text-[#EAECEF] transition hover:bg-[#46034D]/70 disabled:opacity-50"
+                                              >
+                                                {mBusy === 'play' ? (
+                                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                                ) : (
+                                                  <Volume2 className="h-3 w-3" />
+                                                )}
+                                                {mBusy === 'play' ? 'Hazırlanıyor...' : 'Tamamını Dinle'}
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              disabled={Boolean(mBusy)}
+                                              onClick={() => void handleDownloadFullMergedAudio(mt)}
+                                              className="inline-flex items-center gap-1.5 rounded bg-[#EAECEF] px-2.5 py-1.5 text-[11px] font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                                            >
+                                              {mBusy === 'download' ? (
+                                                <Loader2 className="h-3 w-3 animate-spin" />
+                                              ) : (
+                                                <Download className="h-3 w-3" />
+                                              )}
+                                              {mBusy === 'download' ? 'Birleştiriliyor...' : 'Tüm Kaydı İndir (MP3)'}
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        {mProg && (
+                                          <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[#C4C9D4]">
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                            {mProg}
+                                          </p>
+                                        )}
+
+                                        {hasRealGap && (
+                                          <div className="mt-2 rounded border border-amber-400/40 bg-amber-950/35 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100">
+                                            Arşivde kayıtlı ses dosyalarının toplam gerçek süresi{' '}
+                                            <span className="font-mono font-semibold">{formatTimeHMS(mInfo.totalDurationSec)}</span>
+                                            {' '}olarak görünüyor (toplantı süresi:{' '}
+                                            <span className="font-mono font-semibold">{formatDurationClock(mt.duration_sec)}</span>
+                                            ). Önceki kayıtta eksik bölüm kaydedilmemiş olabilir; bundan sonraki toplantılarda kesintisiz bölüm kaydı ve anlık arşivleme aktiftir.
+                                          </div>
+                                        )}
+
+                                        {mUrl && (
+                                          <audio
+                                            controls
+                                            preload="metadata"
+                                            src={mUrl}
+                                            className="mt-2.5 h-9 w-full accent-[#680571]"
+                                          />
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
+
+                                  {audioAtts.length > 1 && (
+                                    <p className="pt-1 text-[11px] font-medium text-[#9A9FA8]">
+                                      Ayrı ses bölümleri (tek tek incelemek için):
+                                    </p>
+                                  )}
+                                  {audioAtts.map((att, idx) => (
                                     <HcAudioPlayer
                                       key={att.id}
                                       attachment={att}
+                                      segmentIndex={idx}
+                                      segmentTotal={audioAtts.length}
+                                      probedDurationSec={mergedAudioInfoMap[mt.id]?.segmentDurations?.[att.id]}
                                       onTranscribeAndReport={() =>
                                         void handleTranscribeAndBuildReport(mt, att)
                                       }
