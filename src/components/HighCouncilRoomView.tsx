@@ -485,7 +485,8 @@ export default function HighCouncilRoomView({
   const [aiExportingReportId, setAiExportingReportId] = useState('');
   const [aiSavingReportSummaryId, setAiSavingReportSummaryId] = useState('');
 
-  // Multimodal transcript + audio re-listening edit state (at end of transcript text)
+  // Multimodal transcript + audio re-listening edit state (standalone + end of transcript text)
+  const [aiEditorOpenMap, setAiEditorOpenMap] = useState<Record<string, boolean>>({});
   const [aiTranscriptEditDrafts, setAiTranscriptEditDrafts] = useState<Record<string, string>>({});
   const [aiTranscriptHistory, setAiTranscriptHistory] = useState<
     Record<string, Array<{ text: string; report?: MeetingAiReport }>>
@@ -2068,6 +2069,68 @@ export default function HighCouncilRoomView({
     }
   };
 
+  const handleOpenAiTranscriptEditor = async (meeting: HighCouncilMeeting) => {
+    setExpandedMeetingId(meeting.id);
+    const hasReport = Boolean(aiReports[meeting.id]);
+    const nextOpen = hasReport ? true : !aiEditorOpenMap[meeting.id];
+    setAiEditorOpenMap((prev) => ({ ...prev, [meeting.id]: nextOpen }));
+    if (!nextOpen) return;
+
+    // Auto-seed existing live transcript into the AI editor if no full transcript has been loaded yet
+    if (!aiTranscriptTexts[meeting.id]) {
+      let rows = historyTranscripts[meeting.id] || [];
+      if (rows.length === 0 && (meeting.transcript_count || 0) > 0) {
+        try {
+          rows = await listMeetingTranscripts(meeting.id);
+          setHistoryTranscripts((prev) => ({ ...prev, [meeting.id]: rows }));
+        } catch {
+          // continue cleanly so audio-only editing still works
+        }
+      }
+      if (rows.length > 0) {
+        const seeded = rows
+          .map((row) => `[${row.timestamp_label}] ${row.speaker_name}: ${row.spoken_text}`)
+          .join('\n');
+        setAiTranscriptTexts((prev) => ({ ...prev, [meeting.id]: seeded }));
+      }
+    }
+    setAiShowTranscriptId(meeting.id);
+    setTimeout(() => {
+      document
+        .getElementById(`hc-ai-audio-editor-${meeting.id}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const handleBuildReportFromCurrentAiText = async (meeting: HighCouncilMeeting) => {
+    if (aiBusyMeetingId || aiTranscriptBusyId) return;
+    const text = (aiTranscriptTexts[meeting.id] || '').trim();
+    if (text.length < 15) {
+      flash('err', 'Rapor oluşturmak için önce metin dökümü veya ses kaydı düzenlemesi gerekli.');
+      return;
+    }
+    setAiBusyMeetingId(meeting.id);
+    setAiProgressText('Düzenlenmiş metinden detaylı yapay zeka raporu hazırlanıyor...');
+    try {
+      const report = await generateHcMeetingAiReport(meeting, text);
+      setAiReports((prev) => ({ ...prev, [meeting.id]: report }));
+      setAiReportHistory((prev) => ({ ...prev, [meeting.id]: [] }));
+      setAiIncludeTranscriptPdf((prev) => ({
+        ...prev,
+        [meeting.id]: prev[meeting.id] ?? true,
+      }));
+      flash('ok', 'Düzenlenmiş metinden detaylı yapay zeka raporu hazır.');
+    } catch (err) {
+      flash(
+        'err',
+        err instanceof Error ? err.message : 'Yapay zeka raporu oluşturulamadı.'
+      );
+    } finally {
+      setAiBusyMeetingId('');
+      setAiProgressText('');
+    }
+  };
+
   const handleReviseTranscriptWithAudio = async (
     meeting: HighCouncilMeeting,
     customInstruction?: string
@@ -2079,13 +2142,22 @@ export default function HighCouncilRoomView({
       return;
     }
 
-    const currentText = aiTranscriptTexts[meeting.id] || '';
+    let currentText = aiTranscriptTexts[meeting.id] || '';
+    if (!currentText) {
+      const rows = historyTranscripts[meeting.id] || [];
+      if (rows.length > 0) {
+        currentText = rows
+          .map((row) => `[${row.timestamp_label}] ${row.speaker_name}: ${row.spoken_text}`)
+          .join('\n');
+      }
+    }
     const currentReport = aiReports[meeting.id];
     const audioAtts = meeting.audio_attachments || [];
     const useAudio = (aiTranscriptUseAudio[meeting.id] ?? true) && audioAtts.length > 0;
     const syncReport = (aiTranscriptSyncReport[meeting.id] ?? true) && Boolean(currentReport);
     const selectedAttId = aiTranscriptAudioTarget[meeting.id] || 'all';
 
+    setAiEditorOpenMap((prev) => ({ ...prev, [meeting.id]: true }));
     setAiShowTranscriptId(meeting.id);
     setAiTranscriptBusyId(meeting.id);
     setAiTranscriptProgress(useAudio ? 'Ses kaydı yapay zeka için hazırlanıyor...' : 'Metin düzenleniyor...');
@@ -2205,6 +2277,235 @@ export default function HighCouncilRoomView({
       [meetingId]: hist.slice(0, -1),
     }));
     flash('ok', 'Metin ve rapor önceki hâline döndürüldü.');
+  };
+
+  const renderFormattedTranscriptLines = (rawText: string) =>
+    rawText.split(/\r?\n/).map((rawLine, idx) => {
+      const line = rawLine.trim();
+      if (!line) return <div key={idx} className="h-1.5" />;
+      if (/^(--+|\[Kayıt |\[Bölüm )/i.test(line)) {
+        return (
+          <div
+            key={idx}
+            className="my-1.5 rounded bg-[#46034D]/35 px-2.5 py-1 text-[11px] font-semibold text-[#C4C9D4]"
+          >
+            {line}
+          </div>
+        );
+      }
+      const withTime = line.match(/^\[([^\]]{1,24})\]\s*([^:]{1,60}):\s*(.+)$/);
+      const withSpeaker = !withTime ? line.match(/^([^:]{2,55}):\s*(.+)$/) : null;
+      if (withTime) {
+        return (
+          <p key={idx}>
+            <span className="font-semibold text-[#C4C9D4]">
+              [{withTime[1]}] {withTime[2].trim()}:{' '}
+            </span>
+            <span>{withTime[3]}</span>
+          </p>
+        );
+      }
+      if (withSpeaker) {
+        return (
+          <p key={idx}>
+            <span className="font-semibold text-[#C4C9D4]">
+              {withSpeaker[1].trim()}:{' '}
+            </span>
+            <span>{withSpeaker[2]}</span>
+          </p>
+        );
+      }
+      return <p key={idx}>{line}</p>;
+    });
+
+  const renderAiAudioEditorBox = (mt: HighCouncilMeeting, audioAtts: FileAttachment[], hasReport: boolean) => {
+    const trBusy = aiTranscriptBusyId === mt.id;
+    const trDraft = aiTranscriptEditDrafts[mt.id] || '';
+    const trUndoCount = (aiTranscriptHistory[mt.id] || []).length;
+    const trNote = aiTranscriptEditNotes[mt.id];
+    const trUseAudio = (aiTranscriptUseAudio[mt.id] ?? true) && audioAtts.length > 0;
+    const trSyncReport = aiTranscriptSyncReport[mt.id] ?? true;
+    const trAudioTarget = aiTranscriptAudioTarget[mt.id] || 'all';
+    const isDictating = aiDictatingMeetingId === mt.id;
+    const isDictateTrans = aiDictateTranscribingId === mt.id;
+
+    return (
+      <div
+        id={`hc-ai-audio-editor-${mt.id}`}
+        className="space-y-2.5 rounded-lg border border-[#C4C9D4]/30 bg-[#46034D]/25 p-3.5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EAECEF]">
+              <Headphones className="h-3.5 w-3.5 text-[#C4C9D4]" />
+              Yapay Zeka ile Düzenle (Ses Kaydı + Metin)
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#9A9FA8]">
+              {audioAtts.length > 0
+                ? 'Yapay zekaya neyin düzeltileceğini yazın veya sesle söyleyin; ses kaydını ve mevcut metni birlikte dinleyip inceleyerek düzenlesin.'
+                : 'Bu toplantıda ses kaydı bulunmuyor; yazdığınız veya söylediğiniz talimat mevcut metin üzerinden uygulanır.'}
+            </p>
+          </div>
+          {trUndoCount > 0 && (
+            <button
+              type="button"
+              disabled={trBusy}
+              onClick={() => handleUndoAiTranscript(mt.id)}
+              className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
+            >
+              <Undo2 className="h-3 w-3" />
+              Metni Geri Al ({trUndoCount})
+            </button>
+          )}
+        </div>
+
+        {trNote && (
+          <div className="rounded-md border border-[#C4C9D4]/20 bg-[#070609]/85 px-3 py-2 text-[11px] leading-relaxed text-[#EAECEF]">
+            <span className="font-semibold text-[#C4C9D4]">
+              Yapay Zeka Notu
+              {trNote.listenedCount > 0 ? ` (${trNote.listenedCount} ses bölümü dinlendi)` : ''}:{' '}
+            </span>
+            {trNote.note}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#C4C9D4]">
+          {audioAtts.length > 0 && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={trUseAudio}
+                onChange={(e) =>
+                  setAiTranscriptUseAudio((prev) => ({
+                    ...prev,
+                    [mt.id]: e.target.checked,
+                  }))
+                }
+                className="h-3.5 w-3.5 rounded border-[#C4C9D4]/40 accent-[#680571]"
+              />
+              Ses kaydını da dinlesin
+            </label>
+          )}
+          {hasReport && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={trSyncReport}
+                onChange={(e) =>
+                  setAiTranscriptSyncReport((prev) => ({
+                    ...prev,
+                    [mt.id]: e.target.checked,
+                  }))
+                }
+                className="h-3.5 w-3.5 rounded border-[#C4C9D4]/40 accent-[#680571]"
+              />
+              Raporu da güncelle
+            </label>
+          )}
+          {audioAtts.length > 1 && trUseAudio && (
+            <select
+              value={trAudioTarget}
+              onChange={(e) =>
+                setAiTranscriptAudioTarget((prev) => ({
+                  ...prev,
+                  [mt.id]: e.target.value,
+                }))
+              }
+              className="rounded border border-[#C4C9D4]/25 bg-[#070609] px-2 py-1 text-[11px] text-[#EAECEF] focus:border-[#C4C9D4] focus:outline-none"
+            >
+              <option value="all">Tüm ses kayıtları ({audioAtts.length})</option>
+              {audioAtts.map((att, idx) => (
+                <option key={att.id} value={att.id}>
+                  Kayıt {idx + 1}: {att.original_name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <textarea
+          rows={2}
+          value={trDraft}
+          onChange={(e) =>
+            setAiTranscriptEditDrafts((prev) => ({
+              ...prev,
+              [mt.id]: e.target.value,
+            }))
+          }
+          placeholder="Örn: '02:15 civarındaki satış sayısını ses kaydından tekrar dinleyip düzelt', 'Ahmet diye yazılan kişi aslında Mehmet', 'Eksik kalan görev dağılımını sesten ekle'..."
+          className="w-full resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/65 focus:border-[#C4C9D4] focus:outline-none"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              'Sesi tekrar dinleyip eksikleri ekle',
+              'Yanlış kelimeleri ve sayıları düzelt',
+              'Konuşmacı isimlerini sesten kontrol et',
+            ].map((cmd) => (
+              <button
+                key={cmd}
+                type="button"
+                disabled={trBusy || Boolean(aiBusyMeetingId)}
+                onClick={() => void handleReviseTranscriptWithAudio(mt, cmd)}
+                className="rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] text-[#C4C9D4] transition hover:border-[#C4C9D4]/50 hover:bg-[#191522] hover:text-white disabled:opacity-50"
+              >
+                {cmd}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={trBusy || isDictateTrans}
+              onClick={() => void toggleAiDictation(mt.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                isDictating
+                  ? 'border-rose-400/60 bg-rose-950/60 text-rose-100'
+                  : 'border-[#C4C9D4]/30 bg-[#0E0C12] text-[#EAECEF] hover:bg-[#191522]'
+              }`}
+            >
+              {isDictateTrans ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isDictating ? (
+                <MicOff className="h-3.5 w-3.5" />
+              ) : (
+                <Mic className="h-3.5 w-3.5" />
+              )}
+              {isDictateTrans
+                ? 'Yazıya dökülüyor...'
+                : isDictating
+                  ? 'Kaydı Bitir'
+                  : 'Sesle Söyle'}
+            </button>
+            <button
+              type="button"
+              disabled={trBusy || Boolean(aiBusyMeetingId) || trDraft.trim().length < 2}
+              onClick={() => void handleReviseTranscriptWithAudio(mt)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3 py-1.5 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-45"
+            >
+              {trBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {trBusy
+                ? 'Düzenleniyor...'
+                : trUseAudio
+                  ? 'Sesi Dinle & Düzenle'
+                  : 'Metni Düzenle'}
+            </button>
+          </div>
+        </div>
+
+        {trBusy && (
+          <div className="flex items-center gap-2 rounded-md border border-[#C4C9D4]/20 bg-[#070609]/80 px-3 py-2 text-xs text-[#EAECEF]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C4C9D4]" />
+            <span>{aiTranscriptProgress || 'Yapay zeka düzenleme yapıyor...'}</span>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const activeInvitedMap = useMemo(() => {
@@ -2957,6 +3258,21 @@ export default function HighCouncilRoomView({
                                         : 'Ses Kaydını Metne Çevir & Rapor Oluştur'}
                                     </button>
                                   )}
+                                  {(audioAtts.length > 0 || transcripts.length > 0 || mt.transcript_count > 0 || Boolean(aiTranscriptTexts[mt.id])) && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(aiBusyMeetingId)}
+                                      onClick={() => void handleOpenAiTranscriptEditor(mt)}
+                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                        aiEditorOpenMap[mt.id]
+                                          ? 'border-[#C4C9D4]/60 bg-[#680571] text-white'
+                                          : 'border-[#C4C9D4]/35 bg-[#46034D]/70 text-[#EAECEF] hover:bg-[#680571]'
+                                      }`}
+                                    >
+                                      <Headphones className="h-3.5 w-3.5" />
+                                      Yapay Zeka ile Düzenle (Ses + Metin)
+                                    </button>
+                                  )}
                                   {(transcripts.length > 0 || mt.transcript_count > 0) && (
                                     <button
                                       type="button"
@@ -2978,6 +3294,65 @@ export default function HighCouncilRoomView({
                                 </div>
                               )}
                             </div>
+
+                            {/* Standalone Audio + Text AI Editor (works even before generating a report!) */}
+                            {!aiReports[mt.id] && aiEditorOpenMap[mt.id] && (
+                              <div className="space-y-3 rounded-xl border border-[#C4C9D4]/30 bg-[#070609]/95 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-xs font-semibold text-[#EAECEF]">
+                                    Düzenlenen Konuşma Metni
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {aiTranscriptTexts[mt.id] && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleCopyAiTranscript(aiTranscriptTexts[mt.id])
+                                          }
+                                          className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white"
+                                        >
+                                          <Copy className="h-3 w-3" />
+                                          Metni Kopyala
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={Boolean(aiBusyMeetingId) || aiTranscriptBusyId === mt.id}
+                                          onClick={() => void handleBuildReportFromCurrentAiText(mt)}
+                                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-2.5 py-1 text-[11px] font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-50"
+                                        >
+                                          <FileText className="h-3 w-3" />
+                                          Bu Metinden Detaylı PDF Rapor Oluştur
+                                        </button>
+                                      </>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setAiEditorOpenMap((prev) => ({
+                                          ...prev,
+                                          [mt.id]: false,
+                                        }))
+                                      }
+                                      className="rounded border border-[#C4C9D4]/20 p-1 text-[#9A9FA8] hover:text-white"
+                                      title="Paneli kapat"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                {aiTranscriptTexts[mt.id] ? (
+                                  <div className="max-h-72 overflow-y-auto space-y-1 rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 text-xs leading-relaxed text-[#EAECEF]">
+                                    {renderFormattedTranscriptLines(aiTranscriptTexts[mt.id])}
+                                  </div>
+                                ) : (
+                                  <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] px-3 py-2.5 text-xs text-[#9A9FA8]">
+                                    Henüz metin dökümü yüklenmedi. Aşağıya bir talimat yazıp veya sesle söyleyip <strong className="text-[#EAECEF]">Sesi Dinle & Düzenle</strong> butonuna bastığınızda yapay zeka ses kaydını dinleyerek metni doğrudan oluşturup düzenler.
+                                  </p>
+                                )}
+                                {renderAiAudioEditorBox(mt, audioAtts, false)}
+                              </div>
+                            )}
 
                             {/* Structured AI Meeting Report Panel */}
                             {aiReports[mt.id] && (() => {
@@ -3420,19 +3795,9 @@ export default function HighCouncilRoomView({
                                   )}
 
                                   {/* Collapsible Speaker-Attributed Verbatim Transcript + Multimodal Audio/Text AI Edit */}
-                                  {fullText && (() => {
-                                    const trBusy = aiTranscriptBusyId === mt.id;
-                                    const trDraft = aiTranscriptEditDrafts[mt.id] || '';
-                                    const trUndoCount = (aiTranscriptHistory[mt.id] || []).length;
-                                    const trNote = aiTranscriptEditNotes[mt.id];
-                                    const trUseAudio =
-                                      (aiTranscriptUseAudio[mt.id] ?? true) && audioAtts.length > 0;
-                                    const trSyncReport = aiTranscriptSyncReport[mt.id] ?? true;
-                                    const trAudioTarget = aiTranscriptAudioTarget[mt.id] || 'all';
-                                    const isDictating = aiDictatingMeetingId === mt.id;
-                                    const isDictateTrans = aiDictateTranscribingId === mt.id;
-                                    return (
-                                      <div className="space-y-3 border-t border-[#C4C9D4]/15 pt-3">
+                                  <div className="space-y-3 border-t border-[#C4C9D4]/15 pt-3">
+                                    {fullText && (
+                                      <>
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                           <button
                                             type="button"
@@ -3456,235 +3821,13 @@ export default function HighCouncilRoomView({
                                         </div>
                                         {showFullText && (
                                           <div className="max-h-96 overflow-y-auto space-y-1 rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 text-xs leading-relaxed text-[#EAECEF]">
-                                            {fullText.split(/\r?\n/).map((rawLine, idx) => {
-                                              const line = rawLine.trim();
-                                              if (!line) return <div key={idx} className="h-1.5" />;
-                                              if (/^(--+|\[Kayıt |\[Bölüm )/i.test(line)) {
-                                                return (
-                                                  <div
-                                                    key={idx}
-                                                    className="my-1.5 rounded bg-[#46034D]/35 px-2.5 py-1 text-[11px] font-semibold text-[#C4C9D4]"
-                                                  >
-                                                    {line}
-                                                  </div>
-                                                );
-                                              }
-                                              const withTime = line.match(/^\[([^\]]{1,24})\]\s*([^:]{1,60}):\s*(.+)$/);
-                                              const withSpeaker = !withTime ? line.match(/^([^:]{2,55}):\s*(.+)$/) : null;
-                                              if (withTime) {
-                                                return (
-                                                  <p key={idx}>
-                                                    <span className="font-semibold text-[#C4C9D4]">
-                                                      [{withTime[1]}] {withTime[2].trim()}:{' '}
-                                                    </span>
-                                                    <span>{withTime[3]}</span>
-                                                  </p>
-                                                );
-                                              }
-                                              if (withSpeaker) {
-                                                return (
-                                                  <p key={idx}>
-                                                    <span className="font-semibold text-[#C4C9D4]">
-                                                      {withSpeaker[1].trim()}:{' '}
-                                                    </span>
-                                                    <span>{withSpeaker[2]}</span>
-                                                  </p>
-                                                );
-                                              }
-                                              return <p key={idx}>{line}</p>;
-                                            })}
+                                            {renderFormattedTranscriptLines(fullText)}
                                           </div>
                                         )}
-
-                                        {/* End-of-Transcript Multimodal AI Editor (Audio + Text Access) */}
-                                        <div className="space-y-2.5 rounded-lg border border-[#C4C9D4]/25 bg-[#46034D]/20 p-3">
-                                          <div className="flex flex-wrap items-start justify-between gap-2">
-                                            <div>
-                                              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EAECEF]">
-                                                <Headphones className="h-3.5 w-3.5 text-[#C4C9D4]" />
-                                                Ses Kaydını Dinleyerek Metni & Raporu Düzenle
-                                              </p>
-                                              <p className="mt-0.5 text-[11px] text-[#9A9FA8]">
-                                                {audioAtts.length > 0
-                                                  ? 'Yapay zekaya neyin düzeltileceğini yazın veya sesle söyleyin; ses kaydını ve bu metni birlikte dinleyip inceleyerek güncellesin.'
-                                                  : 'Bu toplantıda ses kaydı bulunmuyor; yazdığınız veya söylediğiniz talimat mevcut metin üzerinden uygulanır.'}
-                                              </p>
-                                            </div>
-                                            {trUndoCount > 0 && (
-                                              <button
-                                                type="button"
-                                                disabled={trBusy}
-                                                onClick={() => handleUndoAiTranscript(mt.id)}
-                                                className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
-                                              >
-                                                <Undo2 className="h-3 w-3" />
-                                                Metni Geri Al ({trUndoCount})
-                                              </button>
-                                            )}
-                                          </div>
-
-                                          {trNote && (
-                                            <div className="rounded-md border border-[#C4C9D4]/20 bg-[#070609]/85 px-3 py-2 text-[11px] leading-relaxed text-[#EAECEF]">
-                                              <span className="font-semibold text-[#C4C9D4]">
-                                                Yapay Zeka Notu
-                                                {trNote.listenedCount > 0
-                                                  ? ` (${trNote.listenedCount} ses bölümü dinlendi)`
-                                                  : ''}
-                                                :{' '}
-                                              </span>
-                                              {trNote.note}
-                                            </div>
-                                          )}
-
-                                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#C4C9D4]">
-                                            {audioAtts.length > 0 && (
-                                              <label className="inline-flex cursor-pointer items-center gap-1.5">
-                                                <input
-                                                  type="checkbox"
-                                                  checked={trUseAudio}
-                                                  onChange={(e) =>
-                                                    setAiTranscriptUseAudio((prev) => ({
-                                                      ...prev,
-                                                      [mt.id]: e.target.checked,
-                                                    }))
-                                                  }
-                                                  className="h-3.5 w-3.5 rounded border-[#C4C9D4]/40 accent-[#680571]"
-                                                />
-                                                Ses kaydını da tekrar dinlesin
-                                              </label>
-                                            )}
-                                            <label className="inline-flex cursor-pointer items-center gap-1.5">
-                                              <input
-                                                type="checkbox"
-                                                checked={trSyncReport}
-                                                onChange={(e) =>
-                                                  setAiTranscriptSyncReport((prev) => ({
-                                                    ...prev,
-                                                    [mt.id]: e.target.checked,
-                                                  }))
-                                                }
-                                                className="h-3.5 w-3.5 rounded border-[#C4C9D4]/40 accent-[#680571]"
-                                              />
-                                              Raporu da güncelle
-                                            </label>
-                                            {audioAtts.length > 1 && trUseAudio && (
-                                              <select
-                                                value={trAudioTarget}
-                                                onChange={(e) =>
-                                                  setAiTranscriptAudioTarget((prev) => ({
-                                                    ...prev,
-                                                    [mt.id]: e.target.value,
-                                                  }))
-                                                }
-                                                className="rounded border border-[#C4C9D4]/25 bg-[#070609] px-2 py-1 text-[11px] text-[#EAECEF] focus:border-[#C4C9D4] focus:outline-none"
-                                              >
-                                                <option value="all">
-                                                  Tüm ses kayıtları ({audioAtts.length})
-                                                </option>
-                                                {audioAtts.map((att, idx) => (
-                                                  <option key={att.id} value={att.id}>
-                                                    Kayıt {idx + 1}: {att.original_name}
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            )}
-                                          </div>
-
-                                          <textarea
-                                            rows={2}
-                                            value={trDraft}
-                                            onChange={(e) =>
-                                              setAiTranscriptEditDrafts((prev) => ({
-                                                ...prev,
-                                                [mt.id]: e.target.value,
-                                              }))
-                                            }
-                                            placeholder="Örn: '02:15 civarındaki satış sayısını ses kaydından tekrar dinleyip düzelt', 'Konuşmacı isimlerini ses tonuna göre eşleştir', 'Son kısımdaki görev dağılımını ekle'..."
-                                            className="w-full resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/65 focus:border-[#C4C9D4] focus:outline-none"
-                                          />
-
-                                          <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                              {[
-                                                'Sesi tekrar dinleyip eksikleri ekle',
-                                                'Yanlış kelimeleri ve sayıları düzelt',
-                                                'Konuşmacı isimlerini sesten kontrol et',
-                                              ].map((cmd) => (
-                                                <button
-                                                  key={cmd}
-                                                  type="button"
-                                                  disabled={trBusy || Boolean(aiBusyMeetingId)}
-                                                  onClick={() =>
-                                                    void handleReviseTranscriptWithAudio(mt, cmd)
-                                                  }
-                                                  className="rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] text-[#C4C9D4] transition hover:border-[#C4C9D4]/50 hover:bg-[#191522] hover:text-white disabled:opacity-50"
-                                                >
-                                                  {cmd}
-                                                </button>
-                                              ))}
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-2">
-                                              <button
-                                                type="button"
-                                                disabled={trBusy || isDictateTrans}
-                                                onClick={() => void toggleAiDictation(mt.id)}
-                                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                                                  isDictating
-                                                    ? 'border-rose-400/60 bg-rose-950/60 text-rose-100'
-                                                    : 'border-[#C4C9D4]/30 bg-[#0E0C12] text-[#EAECEF] hover:bg-[#191522]'
-                                                }`}
-                                              >
-                                                {isDictateTrans ? (
-                                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                ) : isDictating ? (
-                                                  <MicOff className="h-3.5 w-3.5" />
-                                                ) : (
-                                                  <Mic className="h-3.5 w-3.5" />
-                                                )}
-                                                {isDictateTrans
-                                                  ? 'Yazıya dökülüyor...'
-                                                  : isDictating
-                                                    ? 'Kaydı Bitir'
-                                                    : 'Sesle Söyle'}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                disabled={
-                                                  trBusy ||
-                                                  Boolean(aiBusyMeetingId) ||
-                                                  trDraft.trim().length < 2
-                                                }
-                                                onClick={() =>
-                                                  void handleReviseTranscriptWithAudio(mt)
-                                                }
-                                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3 py-1.5 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-45"
-                                              >
-                                                {trBusy ? (
-                                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                ) : (
-                                                  <Sparkles className="h-3.5 w-3.5" />
-                                                )}
-                                                {trBusy
-                                                  ? 'Düzenleniyor...'
-                                                  : trUseAudio
-                                                    ? 'Sesi Dinle & Düzenle'
-                                                    : 'Metni Düzenle'}
-                                              </button>
-                                            </div>
-                                          </div>
-
-                                          {trBusy && (
-                                            <div className="flex items-center gap-2 rounded-md border border-[#C4C9D4]/20 bg-[#070609]/80 px-3 py-2 text-xs text-[#EAECEF]">
-                                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C4C9D4]" />
-                                              <span>
-                                                {aiTranscriptProgress || 'Yapay zeka düzenleme yapıyor...'}
-                                              </span>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })()}
+                                      </>
+                                    )}
+                                    {renderAiAudioEditorBox(mt, audioAtts, true)}
+                                  </div>
                                 </div>
                               );
                             })()}
@@ -3745,9 +3888,21 @@ export default function HighCouncilRoomView({
 
                             {/* Speaker-Attributed Transcript */}
                             <div className="space-y-2">
-                              <p className="text-xs font-semibold uppercase tracking-wider text-[#9A9FA8]">
-                                Konuşma Dökümü (Kim Ne Dedi)
-                              </p>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-semibold uppercase tracking-wider text-[#9A9FA8]">
+                                  Konuşma Dökümü (Kim Ne Dedi)
+                                </p>
+                                {(audioAtts.length > 0 || transcripts.length > 0 || mt.transcript_count > 0) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenAiTranscriptEditor(mt)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/30 bg-[#46034D]/60 px-2.5 py-1 text-[11px] font-semibold text-[#EAECEF] transition hover:bg-[#680571]"
+                                  >
+                                    <Headphones className="h-3 w-3" />
+                                    Yapay Zeka ile Düzenle (Ses + Metin)
+                                  </button>
+                                )}
+                              </div>
                               {loadingTranscriptId === mt.id ? (
                                 <p className="text-xs text-[#9A9FA8]">Döküm yükleniyor...</p>
                               ) : transcripts.length === 0 ? (
