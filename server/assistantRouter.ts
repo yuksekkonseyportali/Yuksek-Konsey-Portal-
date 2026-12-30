@@ -21,6 +21,7 @@ const audioAi = new GoogleGenAI({
   apiVersion: 'v1beta',
   httpOptions: { headers: GEMINI_HEADERS },
 });
+let assistantTranscribeDisabledUntil = 0;
 
 // Dedicated v1beta client for Live API (gemini-4-live)
 const liveAi = new GoogleGenAI({
@@ -1404,11 +1405,17 @@ export function registerAssistantRoutes(
         return;
       }
       const cleanMime = String(mime_type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+      const attempts: Array<{ client: GoogleGenAI; model: string; primary: boolean }> = [];
+      if (Date.now() >= assistantTranscribeDisabledUntil) {
+        attempts.push({ client: audioAi, model: 'gemini-3.5-transcribe', primary: true });
+      }
+      attempts.push({ client: ai, model: 'gemini-3.5-flash-lite', primary: false });
+
       let lastErr: unknown = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (const attempt of attempts) {
         try {
-          const interaction = await audioAi.interactions.create({
-            model: 'gemini-3.5-transcribe',
+          const interaction = await attempt.client.interactions.create({
+            model: attempt.model,
             input: [
               {
                 type: 'audio',
@@ -1426,8 +1433,11 @@ export function registerAssistantRoutes(
           return;
         } catch (err) {
           lastErr = err;
-          if (isAuthOrMissingKeyError(err) || attempt === 1) break;
-          await sleep(400);
+          if (isAuthOrMissingKeyError(err)) break;
+          if (attempt.primary && isQuotaOrToolError(err)) {
+            assistantTranscribeDisabledUntil = Date.now() + 30 * 60 * 1000;
+            console.warn('Assistant gemini-3.5-transcribe rate limited; switching to gemini-3.5-flash-lite for 30m.');
+          }
         }
       }
       throw lastErr;

@@ -675,15 +675,16 @@ export async function transcribeAudioBlobToText(
     participant_names?: string[];
     fileLabel?: string;
     mimeType?: string;
+    liveSpeakerHints?: string;
   },
   onProgress?: (msg: string) => void
 ): Promise<string> {
   const token = await getFreshIdToken();
-  const CHUNK_SECONDS = 90;
+  const CHUNK_SECONDS = 120;
 
   let chunksToSend: Array<{ b64: string; mime: string; label: string }> = [];
 
-  // Try decoding and slicing into crisp 90-second 16kHz mono WAV chunks for maximum verbatim accuracy
+  // Try decoding and slicing into crisp 120-second 16kHz mono WAV chunks for maximum verbatim accuracy
   try {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -758,6 +759,7 @@ export async function transcribeAudioBlobToText(
         title: meta.title,
         participant_names: meta.participant_names || [],
         chunk_label: ch.label,
+        live_speaker_hints: meta.liveSpeakerHints || '',
       }),
     });
     if (!res.ok) {
@@ -804,6 +806,43 @@ export async function generateHcMeetingAiReport(
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errBody.error || 'Yapay zeka toplantı raporu oluşturulamadı.');
+  }
+  const data = (await res.json()) as { report: MeetingAiReport };
+  return data.report;
+}
+
+export async function reviseHcMeetingAiReport(
+  meeting: HighCouncilMeeting,
+  currentReport: MeetingAiReport,
+  transcriptText: string,
+  instruction: string
+): Promise<MeetingAiReport> {
+  const token = await getFreshIdToken();
+  const res = await fetch('/api/high-council/revise-meeting-report', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      meeting: {
+        title: meeting.title,
+        period_month: formatTurkishMonthLabel(meeting.period_month),
+        started_by_name: meeting.started_by_name,
+        started_at: meeting.started_at ? meeting.started_at.replace('T', ' ').slice(0, 16) : '-',
+        ended_at: meeting.ended_at ? meeting.ended_at.replace('T', ' ').slice(0, 16) : 'Arşivlendi',
+        duration_sec: meeting.duration_sec,
+        participant_names: meeting.participant_names,
+        audio_file_names: (meeting.audio_attachments || []).map((a) => a.original_name),
+      },
+      current_report: currentReport,
+      transcript_text: transcriptText,
+      instruction,
+    }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Yapay zeka raporu güncellenemedi.');
   }
   const data = (await res.json()) as { report: MeetingAiReport };
   return data.report;

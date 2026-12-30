@@ -886,16 +886,38 @@ export interface HighCouncilTranscriptEntry {
   created_at: string;
 }
 
+export interface MeetingReportNumericTarget {
+  metric: string;
+  target_value: string;
+  owner: string;
+  timeframe: string;
+  context: string;
+}
+
+export interface MeetingReportTopic {
+  heading: string;
+  summary: string;
+  key_points: string[];
+}
+
+export interface MeetingReportDeadline {
+  date_or_period: string;
+  event: string;
+  responsible: string;
+}
+
 export interface MeetingReportGoal {
   title: string;
   detail: string;
   target_date: string;
+  owner: string;
 }
 
 export interface MeetingReportTodo {
   item: string;
   priority: 'Yüksek' | 'Orta' | 'Düşük';
   due_date: string;
+  owner: string;
 }
 
 export interface MeetingReportTask {
@@ -907,12 +929,14 @@ export interface MeetingReportTask {
 
 export interface MeetingAiReport {
   executive_summary: string;
+  topic_summaries: MeetingReportTopic[];
   key_decisions: string[];
+  numeric_targets: MeetingReportNumericTarget[];
   goals: MeetingReportGoal[];
   todos: MeetingReportTodo[];
   assigned_tasks: MeetingReportTask[];
+  deadlines_and_followups: MeetingReportDeadline[];
   open_questions: string[];
   formatted_summary_text: string;
 }
-
 

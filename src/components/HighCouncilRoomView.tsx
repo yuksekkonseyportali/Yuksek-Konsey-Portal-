@@ -1,5 +1,7 @@
 import {
   Archive,
+  BarChart3,
+  Calendar,
   Check,
   CheckSquare,
   ClipboardList,
@@ -11,9 +13,11 @@ import {
   Headphones,
   ListChecks,
   Loader2,
+  MessageSquareText,
   Mic,
   MicOff,
   Paperclip,
+  Pencil,
   PhoneCall,
   PhoneOff,
   Plus,
@@ -22,6 +26,7 @@ import {
   Shield,
   Sparkles,
   Target,
+  Undo2,
   Users,
   Volume2,
   X,
@@ -39,6 +44,7 @@ import {
   generateHcMeetingAiReport,
   listHcMembers,
   listMeetingTranscripts,
+  reviseHcMeetingAiReport,
   sendHcMessage,
   subscribeHcMeetings,
   subscribeHcMessages,
@@ -464,6 +470,9 @@ export default function HighCouncilRoomView({
 
   // One-click AI recording transcription & meeting report state
   const [aiReports, setAiReports] = useState<Record<string, MeetingAiReport>>({});
+  const [aiReportHistory, setAiReportHistory] = useState<Record<string, MeetingAiReport[]>>({});
+  const [aiEditDrafts, setAiEditDrafts] = useState<Record<string, string>>({});
+  const [aiRevisingMeetingId, setAiRevisingMeetingId] = useState('');
   const [aiTranscriptTexts, setAiTranscriptTexts] = useState<Record<string, string>>({});
   const [aiBusyMeetingId, setAiBusyMeetingId] = useState('');
   const [aiProgressText, setAiProgressText] = useState('');
@@ -1722,6 +1731,23 @@ export default function HighCouncilRoomView({
     setAiProgressText('Ses kaydı indiriliyor...');
 
     try {
+      // Load live speaker-attributed transcript samples so audio transcription labels speakers accurately
+      let liveTranscriptRows = historyTranscripts[meeting.id] || [];
+      if (liveTranscriptRows.length === 0 && (meeting.transcript_count || 0) > 0) {
+        try {
+          liveTranscriptRows = await listMeetingTranscripts(meeting.id);
+          setHistoryTranscripts((prev) => ({ ...prev, [meeting.id]: liveTranscriptRows }));
+        } catch {
+          // Proceed without hints if live transcript fetch fails
+        }
+      }
+      const liveSpeakerHints = liveTranscriptRows
+        .filter((r) => r.spoken_text && r.speaker_name)
+        .slice(0, 35)
+        .map((r) => `[${r.timestamp_label}] ${r.speaker_name}: ${r.spoken_text}`)
+        .join('\n')
+        .slice(0, 3800);
+
       const fullParts: string[] = [];
       for (let i = 0; i < targets.length; i++) {
         const att = targets[i];
@@ -1738,6 +1764,7 @@ export default function HighCouncilRoomView({
             participant_names: meeting.participant_names,
             fileLabel: targets.length > 1 ? `Kayıt ${i + 1} (${att.original_name})` : att.original_name,
             mimeType: meta.mime_type,
+            liveSpeakerHints,
           },
           (msg) => setAiProgressText(msg)
         );
@@ -1755,15 +1782,16 @@ export default function HighCouncilRoomView({
       }
 
       setAiTranscriptTexts((prev) => ({ ...prev, [meeting.id]: combinedText }));
-      setAiProgressText('Yapay zeka raporu hazırlanıyor (hedefler, yapılacaklar, görevler)...');
+      setAiProgressText('Detaylı yapay zeka raporu hazırlanıyor (konular, sayılar, hedefler, görevler)...');
 
       const report = await generateHcMeetingAiReport(meeting, combinedText);
       setAiReports((prev) => ({ ...prev, [meeting.id]: report }));
+      setAiReportHistory((prev) => ({ ...prev, [meeting.id]: [] }));
       setAiIncludeTranscriptPdf((prev) => ({
         ...prev,
         [meeting.id]: prev[meeting.id] ?? true,
       }));
-      flash('ok', 'Ses kaydı metne çevrildi ve yapay zeka raporu hazır.');
+      flash('ok', 'Ses kaydı konuşmacı isimleriyle metne çevrildi ve detaylı rapor hazır.');
     } catch (err) {
       flash(
         'err',
@@ -1795,15 +1823,16 @@ export default function HighCouncilRoomView({
         .join('\n');
 
       setAiTranscriptTexts((prev) => ({ ...prev, [meeting.id]: text }));
-      setAiProgressText('Yapay zeka raporu hazırlanıyor (hedefler, yapılacaklar, görevler)...');
+      setAiProgressText('Detaylı yapay zeka raporu hazırlanıyor (konular, sayılar, hedefler, görevler)...');
 
       const report = await generateHcMeetingAiReport(meeting, text);
       setAiReports((prev) => ({ ...prev, [meeting.id]: report }));
+      setAiReportHistory((prev) => ({ ...prev, [meeting.id]: [] }));
       setAiIncludeTranscriptPdf((prev) => ({
         ...prev,
         [meeting.id]: prev[meeting.id] ?? true,
       }));
-      flash('ok', 'Mevcut dökümden yapay zeka raporu oluşturuldu.');
+      flash('ok', 'Mevcut dökümden detaylı yapay zeka raporu oluşturuldu.');
     } catch (err) {
       flash(
         'err',
@@ -1855,6 +1884,54 @@ export default function HighCouncilRoomView({
     } catch {
       flash('err', 'Metin kopyalanamadı.');
     }
+  };
+
+  const handleReviseAiReport = async (meeting: HighCouncilMeeting, customInstruction?: string) => {
+    const current = aiReports[meeting.id];
+    if (!current || aiRevisingMeetingId || aiBusyMeetingId) return;
+    const instruction = (customInstruction ?? aiEditDrafts[meeting.id] ?? '').trim();
+    if (instruction.length < 3) {
+      flash('err', 'Lütfen yapay zekaya neyin düzenleneceğini veya ekleneceğini yazın.');
+      return;
+    }
+
+    setAiRevisingMeetingId(meeting.id);
+    try {
+      const updated = await reviseHcMeetingAiReport(
+        meeting,
+        current,
+        aiTranscriptTexts[meeting.id] || '',
+        instruction
+      );
+      setAiReportHistory((prev) => ({
+        ...prev,
+        [meeting.id]: [...(prev[meeting.id] || []), current].slice(-8),
+      }));
+      setAiReports((prev) => ({ ...prev, [meeting.id]: updated }));
+      if (!customInstruction) {
+        setAiEditDrafts((prev) => ({ ...prev, [meeting.id]: '' }));
+      }
+      flash('ok', 'Rapor yapay zeka ile güncellendi.');
+    } catch (err) {
+      flash(
+        'err',
+        err instanceof Error ? err.message : 'Rapor düzenlenirken bir hata oluştu.'
+      );
+    } finally {
+      setAiRevisingMeetingId('');
+    }
+  };
+
+  const handleUndoAiReport = (meetingId: string) => {
+    const hist = aiReportHistory[meetingId] || [];
+    if (hist.length === 0) return;
+    const previous = hist[hist.length - 1];
+    setAiReports((prev) => ({ ...prev, [meetingId]: previous }));
+    setAiReportHistory((prev) => ({
+      ...prev,
+      [meetingId]: hist.slice(0, -1),
+    }));
+    flash('ok', 'Rapor önceki hâline döndürüldü.');
   };
 
   const activeInvitedMap = useMemo(() => {
@@ -2635,6 +2712,12 @@ export default function HighCouncilRoomView({
                               const fullText = aiTranscriptTexts[mt.id] || '';
                               const includeTr = aiIncludeTranscriptPdf[mt.id] ?? true;
                               const showFullText = aiShowTranscriptId === mt.id;
+                              const isRevising = aiRevisingMeetingId === mt.id;
+                              const editDraft = aiEditDrafts[mt.id] || '';
+                              const undoCount = (aiReportHistory[mt.id] || []).length;
+                              const topics = report.topic_summaries || [];
+                              const numericTargets = report.numeric_targets || [];
+                              const deadlines = report.deadlines_and_followups || [];
                               return (
                                 <div className="space-y-4 rounded-xl border border-[#C4C9D4]/30 bg-[#070609]/95 p-4">
                                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C4C9D4]/15 pb-3">
@@ -2642,8 +2725,8 @@ export default function HighCouncilRoomView({
                                       <h4 className="font-serif text-base font-semibold text-[#EAECEF]">
                                         Yapay Zeka Toplantı Raporu
                                       </h4>
-                                      <p className="mt-0.5 text-[11px] text-[#9A9FA8]">
-                                        {(report.goals || []).length} hedef · {(report.todos || []).length} yapılacak · {(report.assigned_tasks || []).length} kişi görevi · {(report.key_decisions || []).length} karar
+                                      <p className="mt-0.5 text-[11px] text-[#9A9FA8] font-mono tabular-nums">
+                                        {topics.length} konu · {(report.key_decisions || []).length} karar · {numericTargets.length} sayısal hedef · {(report.goals || []).length} hedef · {(report.todos || []).length} yapılacak · {(report.assigned_tasks || []).length} kişi görevi · {deadlines.length} termin
                                       </p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -2659,7 +2742,7 @@ export default function HighCouncilRoomView({
                                           }
                                           className="h-3.5 w-3.5 rounded border-[#C4C9D4]/40 accent-[#680571]"
                                         />
-                                        Konuşma dökümünü de PDF'e ekle
+                                        Konuşmacı isimli dökümü PDF sonuna ekle
                                       </label>
                                       <button
                                         type="button"
@@ -2674,7 +2757,7 @@ export default function HighCouncilRoomView({
                                         )}
                                         {aiExportingReportId === mt.id
                                           ? 'PDF Hazırlanıyor...'
-                                          : 'Raporu PDF İndir'}
+                                          : 'Detaylı PDF İndir'}
                                       </button>
                                       {canManageMembers && (
                                         <button
@@ -2692,21 +2775,124 @@ export default function HighCouncilRoomView({
                                     </div>
                                   </div>
 
-                                  {/* Executive Summary */}
+                                  {/* AI Edit / Enrichment Box ("Yapay Zeka ile Düzenle") */}
+                                  <div className="space-y-2.5 rounded-lg border border-[#C4C9D4]/25 bg-[#46034D]/20 p-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EAECEF]">
+                                        <Pencil className="h-3.5 w-3.5 text-[#C4C9D4]" />
+                                        Yapay Zeka ile Düzenle
+                                      </p>
+                                      {undoCount > 0 && (
+                                        <button
+                                          type="button"
+                                          disabled={isRevising}
+                                          onClick={() => handleUndoAiReport(mt.id)}
+                                          className="inline-flex items-center gap-1 rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] font-medium text-[#C4C9D4] transition hover:bg-[#191522] hover:text-white disabled:opacity-50"
+                                        >
+                                          <Undo2 className="h-3 w-3" />
+                                          Önceki Hâle Dön ({undoCount})
+                                        </button>
+                                      )}
+                                    </div>
+                                    <textarea
+                                      rows={2}
+                                      value={editDraft}
+                                      onChange={(e) =>
+                                        setAiEditDrafts((prev) => ({
+                                          ...prev,
+                                          [mt.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Eksik bir hedef, görev, sayı veya düzeltme varsa yazın (ör: '20 çalışma satış hedefini ekle', 'Ayşe ve Mehmet'in görevlerini ayır')..."
+                                      className="w-full resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/65 focus:border-[#C4C9D4] focus:outline-none"
+                                    />
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {[
+                                          'Eksik görevleri tekrar tara',
+                                          'Sayısal hedefleri detaylandır',
+                                          'Kişi dağılımını netleştir',
+                                        ].map((quickCmd) => (
+                                          <button
+                                            key={quickCmd}
+                                            type="button"
+                                            disabled={isRevising || Boolean(aiBusyMeetingId)}
+                                            onClick={() => void handleReviseAiReport(mt, quickCmd)}
+                                            className="rounded border border-[#C4C9D4]/25 bg-[#0E0C12] px-2.5 py-1 text-[11px] text-[#C4C9D4] transition hover:border-[#C4C9D4]/50 hover:bg-[#191522] hover:text-white disabled:opacity-50"
+                                          >
+                                            {quickCmd}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          isRevising ||
+                                          Boolean(aiBusyMeetingId) ||
+                                          editDraft.trim().length < 3
+                                        }
+                                        onClick={() => void handleReviseAiReport(mt)}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAECEF] px-3 py-1.5 text-xs font-semibold text-[#09080C] transition hover:bg-white disabled:opacity-45"
+                                      >
+                                        {isRevising ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <Sparkles className="h-3.5 w-3.5" />
+                                        )}
+                                        {isRevising ? 'Güncelleniyor...' : 'Yapay Zeka ile Güncelle'}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* 1. Executive Summary */}
                                   <div className="space-y-1.5">
                                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
-                                      Genel Özet
+                                      1. Genel Özet
                                     </p>
                                     <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] px-3 py-2.5 text-xs leading-relaxed text-[#EAECEF] whitespace-pre-wrap">
                                       {report.executive_summary || 'Özet metni üretilmedi.'}
                                     </p>
                                   </div>
 
-                                  {/* Key Decisions */}
+                                  {/* 2. Topic Summaries */}
+                                  {topics.length > 0 && (
+                                    <div className="space-y-1.5">
+                                      <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
+                                        <MessageSquareText className="h-3.5 w-3.5" />
+                                        2. Konu Başlıklarına Göre Toplantı Özeti ({topics.length})
+                                      </p>
+                                      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                                        {topics.map((tp, idx) => (
+                                          <div
+                                            key={idx}
+                                            className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 space-y-1.5"
+                                          >
+                                            <p className="text-xs font-semibold text-[#EAECEF]">
+                                              {tp.heading}
+                                            </p>
+                                            {tp.summary && (
+                                              <p className="text-xs leading-relaxed text-[#C4C9D4]">
+                                                {tp.summary}
+                                              </p>
+                                            )}
+                                            {(tp.key_points || []).length > 0 && (
+                                              <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-[#9A9FA8]">
+                                                {tp.key_points.map((pt, pIdx) => (
+                                                  <li key={pIdx}>{pt}</li>
+                                                ))}
+                                              </ul>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* 3. Key Decisions */}
                                   {(report.key_decisions || []).length > 0 && (
                                     <div className="space-y-1.5">
                                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
-                                        Alınan Kararlar
+                                        3. Alınan Kararlar ({report.key_decisions.length})
                                       </p>
                                       <ol className="space-y-1.5 rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 text-xs text-[#EAECEF]">
                                         {report.key_decisions.map((dec, idx) => (
@@ -2721,11 +2907,55 @@ export default function HighCouncilRoomView({
                                     </div>
                                   )}
 
-                                  {/* Goals */}
+                                  {/* 4. Numeric Targets & Quotas */}
+                                  {numericTargets.length > 0 && (
+                                    <div className="space-y-1.5">
+                                      <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
+                                        <BarChart3 className="h-3.5 w-3.5" />
+                                        4. Sayısal Hedefler ve Kotalar ({numericTargets.length})
+                                      </p>
+                                      <div className="overflow-x-auto rounded-lg border border-[#C4C9D4]/20 bg-[#0E0C12]">
+                                        <table className="w-full text-left text-xs">
+                                          <thead className="border-b border-[#C4C9D4]/15 bg-[#46034D]/45 text-[11px] text-[#EAECEF]">
+                                            <tr>
+                                              <th className="px-3 py-2 font-medium">Metrik / Konu</th>
+                                              <th className="px-3 py-2 font-medium">Sayı / Hedef</th>
+                                              <th className="px-3 py-2 font-medium">Sorumlu</th>
+                                              <th className="px-3 py-2 font-medium">Süre</th>
+                                              <th className="px-3 py-2 font-medium">Bağlam</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-[#C4C9D4]/10 text-[#EAECEF]">
+                                            {numericTargets.map((nt, idx) => (
+                                              <tr key={idx}>
+                                                <td className="px-3 py-2 font-medium text-[#EAECEF]">
+                                                  {nt.metric}
+                                                </td>
+                                                <td className="px-3 py-2 font-mono font-semibold text-[#C4C9D4] tabular-nums whitespace-nowrap">
+                                                  {nt.target_value}
+                                                </td>
+                                                <td className="px-3 py-2 text-[#C4C9D4] whitespace-nowrap">
+                                                  {nt.owner || '-'}
+                                                </td>
+                                                <td className="px-3 py-2 font-mono text-[11px] text-[#9A9FA8] whitespace-nowrap">
+                                                  {nt.timeframe || '-'}
+                                                </td>
+                                                <td className="px-3 py-2 text-[#9A9FA8]">
+                                                  {nt.context || '-'}
+                                                </td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* 5. Goals */}
                                   <div className="space-y-1.5">
                                     <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
                                       <Target className="h-3.5 w-3.5" />
-                                      Hedef Listesi
+                                      5. Hedef Listesi ({(report.goals || []).length})
                                     </p>
                                     {(report.goals || []).length === 0 ? (
                                       <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] px-3 py-2 text-xs text-[#9A9FA8]">
@@ -2748,8 +2978,13 @@ export default function HighCouncilRoomView({
                                                 </span>
                                               )}
                                             </div>
+                                            {g.owner && (
+                                              <p className="mt-1 text-[11px] font-medium text-[#C4C9D4]">
+                                                Sorumlu: {g.owner}
+                                              </p>
+                                            )}
                                             {g.detail && (
-                                              <p className="mt-1 text-xs leading-relaxed text-[#C4C9D4]">
+                                              <p className="mt-1 text-xs leading-relaxed text-[#9A9FA8]">
                                                 {g.detail}
                                               </p>
                                             )}
@@ -2759,11 +2994,11 @@ export default function HighCouncilRoomView({
                                     )}
                                   </div>
 
-                                  {/* Todos */}
+                                  {/* 6. Todos */}
                                   <div className="space-y-1.5">
                                     <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
                                       <ListChecks className="h-3.5 w-3.5" />
-                                      Yapılacaklar Listesi
+                                      6. Yapılacaklar Listesi ({(report.todos || []).length})
                                     </p>
                                     {(report.todos || []).length === 0 ? (
                                       <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] px-3 py-2 text-xs text-[#9A9FA8]">
@@ -2785,9 +3020,16 @@ export default function HighCouncilRoomView({
                                             >
                                               <div className="flex min-w-0 flex-1 items-start gap-2">
                                                 <CheckSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9A9FA8]" />
-                                                <span className="leading-relaxed text-[#EAECEF]">
-                                                  {td.item}
-                                                </span>
+                                                <div className="min-w-0">
+                                                  <span className="leading-relaxed text-[#EAECEF]">
+                                                    {td.item}
+                                                  </span>
+                                                  {td.owner && (
+                                                    <span className="ml-2 text-[11px] font-medium text-[#C4C9D4]">
+                                                      ({td.owner})
+                                                    </span>
+                                                  )}
+                                                </div>
                                               </div>
                                               <div className="flex shrink-0 items-center gap-2">
                                                 {td.due_date && (
@@ -2808,11 +3050,11 @@ export default function HighCouncilRoomView({
                                     )}
                                   </div>
 
-                                  {/* Assigned Tasks */}
+                                  {/* 7. Assigned Tasks */}
                                   <div className="space-y-1.5">
                                     <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
                                       <Users className="h-3.5 w-3.5" />
-                                      Kişilere Verilen Görevler
+                                      7. Kişilere Verilen Görevler ve Görev Dağılımı ({(report.assigned_tasks || []).length})
                                     </p>
                                     {(report.assigned_tasks || []).length === 0 ? (
                                       <p className="rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] px-3 py-2 text-xs text-[#9A9FA8]">
@@ -2852,11 +3094,47 @@ export default function HighCouncilRoomView({
                                     )}
                                   </div>
 
-                                  {/* Open Questions */}
+                                  {/* 8. Deadlines & Follow-ups */}
+                                  {deadlines.length > 0 && (
+                                    <div className="space-y-1.5">
+                                      <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
+                                        <Calendar className="h-3.5 w-3.5" />
+                                        8. Tarihler, Terminler ve Takip Planı ({deadlines.length})
+                                      </p>
+                                      <div className="overflow-x-auto rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12]">
+                                        <table className="w-full text-left text-xs">
+                                          <thead className="border-b border-[#C4C9D4]/15 bg-[#191522]/70 text-[11px] text-[#9A9FA8]">
+                                            <tr>
+                                              <th className="px-3 py-2 font-medium">Tarih / Dönem</th>
+                                              <th className="px-3 py-2 font-medium">İş / Kontrol / Teslimat</th>
+                                              <th className="px-3 py-2 font-medium">Sorumlu</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-[#C4C9D4]/10 text-[#EAECEF]">
+                                            {deadlines.map((dl, idx) => (
+                                              <tr key={idx}>
+                                                <td className="px-3 py-2 font-mono font-semibold text-[#C4C9D4] whitespace-nowrap">
+                                                  {dl.date_or_period || '-'}
+                                                </td>
+                                                <td className="px-3 py-2 leading-relaxed">
+                                                  {dl.event || '-'}
+                                                </td>
+                                                <td className="px-3 py-2 text-[#9A9FA8] whitespace-nowrap">
+                                                  {dl.responsible || '-'}
+                                                </td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* 9. Open Questions */}
                                   {(report.open_questions || []).length > 0 && (
                                     <div className="space-y-1.5">
                                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4C9D4]">
-                                        Açık Kalan Konular
+                                        9. Açık Kalan Konular ve Bekleyen Maddeler
                                       </p>
                                       <ul className="list-disc space-y-1 rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] py-2.5 pl-7 pr-3 text-xs text-[#EAECEF]">
                                         {report.open_questions.map((q, idx) => (
@@ -2868,7 +3146,7 @@ export default function HighCouncilRoomView({
                                     </div>
                                   )}
 
-                                  {/* Collapsible Full Verbatim Transcript */}
+                                  {/* Collapsible Speaker-Attributed Verbatim Transcript */}
                                   {fullText && (
                                     <div className="space-y-2 border-t border-[#C4C9D4]/15 pt-3">
                                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2881,7 +3159,7 @@ export default function HighCouncilRoomView({
                                         >
                                           {showFullText
                                             ? 'Tam Konuşma Metnini Gizle'
-                                            : 'Tam Konuşma Metnini Göster (Ses Kaydından)'}
+                                            : 'Tam Konuşma Metnini Göster (Konuşmacı İsimli)'}
                                         </button>
                                         <button
                                           type="button"
@@ -2893,9 +3171,45 @@ export default function HighCouncilRoomView({
                                         </button>
                                       </div>
                                       {showFullText && (
-                                        <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 font-sans text-xs leading-relaxed text-[#EAECEF]">
-                                          {fullText}
-                                        </pre>
+                                        <div className="max-h-96 overflow-y-auto space-y-1 rounded-lg border border-[#C4C9D4]/15 bg-[#0E0C12] p-3 text-xs leading-relaxed text-[#EAECEF]">
+                                          {fullText.split(/\r?\n/).map((rawLine, idx) => {
+                                            const line = rawLine.trim();
+                                            if (!line) return <div key={idx} className="h-1.5" />;
+                                            if (/^(--+|\[Kayıt |\[Bölüm )/i.test(line)) {
+                                              return (
+                                                <div
+                                                  key={idx}
+                                                  className="my-1.5 rounded bg-[#46034D]/35 px-2.5 py-1 text-[11px] font-semibold text-[#C4C9D4]"
+                                                >
+                                                  {line}
+                                                </div>
+                                              );
+                                            }
+                                            const withTime = line.match(/^\[([^\]]{1,24})\]\s*([^:]{1,60}):\s*(.+)$/);
+                                            const withSpeaker = !withTime ? line.match(/^([^:]{2,55}):\s*(.+)$/) : null;
+                                            if (withTime) {
+                                              return (
+                                                <p key={idx}>
+                                                  <span className="font-semibold text-[#C4C9D4]">
+                                                    [{withTime[1]}] {withTime[2].trim()}:{' '}
+                                                  </span>
+                                                  <span>{withTime[3]}</span>
+                                                </p>
+                                              );
+                                            }
+                                            if (withSpeaker) {
+                                              return (
+                                                <p key={idx}>
+                                                  <span className="font-semibold text-[#C4C9D4]">
+                                                    {withSpeaker[1].trim()}:{' '}
+                                                  </span>
+                                                  <span>{withSpeaker[2]}</span>
+                                                </p>
+                                              );
+                                            }
+                                            return <p key={idx}>{line}</p>;
+                                          })}
+                                        </div>
                                       )}
                                     </div>
                                   )}
