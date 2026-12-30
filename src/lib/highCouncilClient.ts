@@ -215,28 +215,50 @@ export function subscribeHcMessages(
   onData: (messages: HighCouncilRoomMessage[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  let cancelled = false;
   const q = query(collection(db, 'hc_messages'), limit(300));
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snap) => {
       void (async () => {
-        const rows = snap.docs.map((d) => d.data() as Record<string, unknown>);
-        rows.sort((a, b) => tsToIso(a.created_at).localeCompare(tsToIso(b.created_at)));
-        const sliced = rows.slice(-250);
-        const mapped = await Promise.all(
-          sliced.map(async (raw) => {
-            const ids = Array.isArray(raw.attachment_ids) ? raw.attachment_ids : [];
-            const attachments = ids.length > 0 ? await hydrateAttachments(ids) : [];
-            return mapHcMessage(raw, attachments);
-          })
-        );
-        onData(mapped);
+        try {
+          const rows = snap.docs.map((d) => d.data() as Record<string, unknown>);
+          rows.sort((a, b) => tsToIso(a.created_at).localeCompare(tsToIso(b.created_at)));
+          const sliced = rows.slice(-250);
+          // Emit immediately so chat never blocks on attachment metadata fetches
+          if (!cancelled) {
+            onData(sliced.map((raw) => mapHcMessage(raw, [])));
+          }
+          const needsHydrate = sliced.some((r) => Array.isArray(r.attachment_ids) && r.attachment_ids.length > 0);
+          if (needsHydrate) {
+            const hydrated = await Promise.all(
+              sliced.map(async (raw) => {
+                try {
+                  const ids = Array.isArray(raw.attachment_ids) ? raw.attachment_ids : [];
+                  const attachments = ids.length > 0 ? await hydrateAttachments(ids) : [];
+                  return mapHcMessage(raw, attachments);
+                } catch {
+                  return mapHcMessage(raw, []);
+                }
+              })
+            );
+            if (!cancelled) onData(hydrated);
+          }
+        } catch (err) {
+          console.error('subscribeHcMessages processing failed:', err);
+          if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+        }
       })();
     },
     (err) => {
+      console.error('subscribeHcMessages snapshot error:', err);
       if (onError) onError(err);
     }
   );
+  return () => {
+    cancelled = true;
+    unsub();
+  };
 }
 
 export async function sendHcMessage(
@@ -316,31 +338,85 @@ export async function uploadHcFiles(
   );
 }
 
+export async function listHcMeetings(): Promise<HighCouncilMeeting[]> {
+  try {
+    const q = query(collection(db, 'hc_meetings'), limit(200));
+    const snap = await getDocs(q);
+    const rawList = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return data.id ? data : { ...data, id: d.id };
+    });
+    rawList.sort((a, b) => tsToIso(b.started_at).localeCompare(tsToIso(a.started_at)));
+    return Promise.all(
+      rawList.map(async (raw) => {
+        try {
+          const audioIds = Array.isArray(raw.audio_attachment_ids) ? raw.audio_attachment_ids : [];
+          const audioAtts = audioIds.length > 0 ? await hydrateAttachments(audioIds) : [];
+          return mapHcMeeting(raw, audioAtts);
+        } catch {
+          return mapHcMeeting(raw, []);
+        }
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'hc_meetings');
+    return [];
+  }
+}
+
 export function subscribeHcMeetings(
   onData: (meetings: HighCouncilMeeting[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  let active = true;
   const q = query(collection(db, 'hc_meetings'), limit(200));
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snap) => {
       void (async () => {
-        const rawList = snap.docs.map((d) => d.data() as Record<string, unknown>);
-        rawList.sort((a, b) => tsToIso(b.started_at).localeCompare(tsToIso(a.started_at)));
-        const mapped = await Promise.all(
-          rawList.map(async (raw) => {
-            const audioIds = Array.isArray(raw.audio_attachment_ids) ? raw.audio_attachment_ids : [];
-            const audioAtts = audioIds.length > 0 ? await hydrateAttachments(audioIds) : [];
-            return mapHcMeeting(raw, audioAtts);
-          })
-        );
-        onData(mapped);
+        try {
+          const rawList = snap.docs.map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return data.id ? data : { ...data, id: d.id };
+          });
+          rawList.sort((a, b) => tsToIso(b.started_at).localeCompare(tsToIso(a.started_at)));
+          // 1) Emit meetings IMMEDIATELY so history never sits empty while file metadata hydrates
+          if (active) {
+            onData(rawList.map((raw) => mapHcMeeting(raw, [])));
+          }
+          // 2) Hydrate audio attachment metadata safely per meeting (never blocks or drops meetings!)
+          const needsHydrate = rawList.some(
+            (r) => Array.isArray(r.audio_attachment_ids) && r.audio_attachment_ids.length > 0
+          );
+          if (needsHydrate) {
+            const hydrated = await Promise.all(
+              rawList.map(async (raw) => {
+                try {
+                  const audioIds = Array.isArray(raw.audio_attachment_ids) ? raw.audio_attachment_ids : [];
+                  const audioAtts = audioIds.length > 0 ? await hydrateAttachments(audioIds) : [];
+                  return mapHcMeeting(raw, audioAtts);
+                } catch {
+                  return mapHcMeeting(raw, []);
+                }
+              })
+            );
+            if (active) onData(hydrated);
+          }
+        } catch (err) {
+          console.error('subscribeHcMeetings processing failed:', err);
+          if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+        }
       })();
     },
     (err) => {
+      console.error('subscribeHcMeetings snapshot error:', err);
       if (onError) onError(err);
     }
   );
+  return () => {
+    active = false;
+    unsub();
+  };
 }
 
 export async function createHcMeeting(

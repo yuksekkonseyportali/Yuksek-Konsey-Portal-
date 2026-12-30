@@ -49,6 +49,7 @@ import {
   formatTimeHMS,
   formatTurkishMonthLabel,
   generateHcMeetingAiReport,
+  listHcMeetings,
   listHcMembers,
   listMeetingTranscripts,
   mergeAudioAttachmentsToWavFallback,
@@ -394,6 +395,8 @@ export default function HighCouncilRoomView({
   // Data state
   const [messages, setMessages] = useState<HighCouncilRoomMessage[]>([]);
   const [meetings, setMeetings] = useState<HighCouncilMeeting[]>([]);
+  const [meetingsLoading, setMeetingsLoading] = useState(true);
+  const [meetingsError, setMeetingsError] = useState('');
   const [members, setMembers] = useState<HighCouncilRoomMember[]>([]);
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
@@ -604,15 +607,60 @@ export default function HighCouncilRoomView({
     void refreshMembers();
   }, [refreshMembers]);
 
+  const refreshMeetingsFallback = useCallback(async (showToast = false) => {
+    setMeetingsLoading(true);
+    setMeetingsError('');
+    try {
+      const list = await listHcMeetings();
+      setMeetings(list);
+      if (showToast) {
+        flash('ok', `${list.length} toplantı kaydı yenilendi.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Toplantı geçmişi alınamadı.';
+      setMeetingsError(msg);
+      if (showToast) flash('err', msg);
+    } finally {
+      setMeetingsLoading(false);
+    }
+  }, [flash]);
+
   // Subscribe to messages & meetings
   useEffect(() => {
+    setMeetingsLoading(true);
+    setMeetingsError('');
     const unsubMsg = subscribeHcMessages(
       (rows) => setMessages(rows),
-      () => flash('err', 'Yüksek Konsey mesajları alınamadı.')
+      (err) => flash('err', `Yüksek Konsey mesajları alınamadı: ${err.message || 'Bağlantı hatası'}`)
     );
     const unsubMeet = subscribeHcMeetings(
-      (rows) => setMeetings(rows),
-      () => flash('err', 'Toplantı geçmişi alınamadı.')
+      (rows) => {
+        setMeetings(rows);
+        setMeetingsLoading(false);
+        setMeetingsError('');
+      },
+      (err) => {
+        console.error('HighCouncilRoomView meetings snapshot error:', err);
+        // Automatic one-shot fallback fetch in case real-time listener hit a transient issue
+        void listHcMeetings()
+          .then((list) => {
+            setMeetings(list);
+            setMeetingsError('');
+          })
+          .catch((fallbackErr) => {
+            const msg =
+              fallbackErr instanceof Error
+                ? fallbackErr.message
+                : err instanceof Error
+                  ? err.message
+                  : 'Toplantı geçmişi alınamadı.';
+            setMeetingsError(msg);
+            flash('err', `Toplantı geçmişi alınamadı: ${msg}`);
+          })
+          .finally(() => {
+            setMeetingsLoading(false);
+          });
+      }
     );
     return () => {
       unsubMsg();
@@ -3366,11 +3414,44 @@ export default function HighCouncilRoomView({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              disabled={meetingsLoading}
+              onClick={() => void refreshMeetingsFallback(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs font-medium text-[#EAECEF] transition hover:bg-[#191522] disabled:opacity-50"
+            >
+              {meetingsLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Clock className="h-3.5 w-3.5" />
+              )}
+              {meetingsLoading ? 'Yükleniyor...' : 'Yenile'}
+            </button>
           </div>
 
-          {groupedMeetings.length === 0 ? (
+          {meetingsError && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-400/40 bg-rose-950/45 px-4 py-3 text-xs text-rose-100">
+              <span>Toplantı kayıtları yüklenirken hata oluştu: {meetingsError}</span>
+              <button
+                type="button"
+                onClick={() => void refreshMeetingsFallback(true)}
+                className="rounded-lg border border-rose-300/40 bg-rose-900/50 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800/60"
+              >
+                Tekrar Dene
+              </button>
+            </div>
+          )}
+
+          {meetingsLoading && meetings.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-10 text-sm text-[#C4C9D4]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Toplantı kayıtları yükleniyor...
+            </div>
+          ) : groupedMeetings.length === 0 ? (
             <div className="rounded-xl border border-[#C4C9D4]/20 bg-[#0E0C12] p-10 text-center text-sm text-[#9A9FA8]">
-              Arşivlenmiş Yüksek Konsey toplantısı bulunamadı.
+              {meetingsError
+                ? 'Kayıtlara şu anda ulaşılamadı. Lütfen yukarıdaki "Tekrar Dene" düğmesine basın.'
+                : 'Arşivlenmiş Yüksek Konsey toplantısı bulunamadı.'}
             </div>
           ) : (
             groupedMeetings.map((group) => (
