@@ -603,6 +603,24 @@ export async function exportHcMeetingPdf(
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+function computeAudioSegmentStats(
+  channelData: Float32Array,
+  startSample: number,
+  endSample: number
+): { rms: number; peak: number } {
+  const len = Math.max(0, endSample - startSample);
+  if (len === 0) return { rms: 0, peak: 0 };
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = startSample; i < endSample; i++) {
+    const s = channelData[i] || 0;
+    sumSq += s * s;
+    const a = Math.abs(s);
+    if (a > peak) peak = a;
+  }
+  return { rms: Math.sqrt(sumSq / len), peak };
+}
+
 function encodeFloat32SegmentToWavBase64(
   channelData: Float32Array,
   inputSampleRate: number,
@@ -612,6 +630,14 @@ function encodeFloat32SegmentToWavBase64(
 ): string {
   const len = Math.max(0, endSample - startSample);
   if (len === 0) return '';
+
+  // Gentle auto-gain for quiet WebRTC mixed recordings without amplifying pure hiss or clipping loud peaks
+  const { rms, peak } = computeAudioSegmentStats(channelData, startSample, endSample);
+  let gain = 1;
+  if (rms >= 0.002 && peak > 0.005 && peak < 0.72) {
+    gain = Math.min(8, 0.78 / peak);
+  }
+
   const ratio = inputSampleRate / targetRate;
   const outLen = Math.max(1, Math.floor(len / ratio));
   const dataByteLen = outLen * 2;
@@ -637,15 +663,29 @@ function encodeFloat32SegmentToWavBase64(
   view.setUint32(40, dataByteLen, true);
 
   let offset = 44;
-  for (let i = 0; i < outLen; i++) {
-    const srcPos = startSample + i * ratio;
-    const idx = Math.min(endSample - 1, Math.floor(srcPos));
-    const frac = srcPos - idx;
-    const s0 = channelData[idx] || 0;
-    const s1 = channelData[Math.min(endSample - 1, idx + 1)] || s0;
-    const val = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
-    view.setInt16(offset, val < 0 ? val * 0x8000 : val * 0x7fff, true);
-    offset += 2;
+  if (ratio > 1.05) {
+    // Box-filter anti-aliased downsampling for crisp Turkish consonants (s, ş, ç, f, t, k)
+    for (let i = 0; i < outLen; i++) {
+      const sStart = startSample + Math.floor(i * ratio);
+      const sEnd = Math.min(endSample, Math.max(sStart + 1, startSample + Math.floor((i + 1) * ratio)));
+      let acc = 0;
+      for (let j = sStart; j < sEnd; j++) acc += channelData[j] || 0;
+      const sample = (acc / (sEnd - sStart)) * gain;
+      const val = Math.max(-1, Math.min(1, sample));
+      view.setInt16(offset, val < 0 ? val * 0x8000 : val * 0x7fff, true);
+      offset += 2;
+    }
+  } else {
+    for (let i = 0; i < outLen; i++) {
+      const srcPos = startSample + i * ratio;
+      const idx = Math.min(endSample - 1, Math.floor(srcPos));
+      const frac = srcPos - idx;
+      const s0 = channelData[idx] || 0;
+      const s1 = channelData[Math.min(endSample - 1, idx + 1)] || s0;
+      const val = Math.max(-1, Math.min(1, (s0 + (s1 - s0) * frac) * gain));
+      view.setInt16(offset, val < 0 ? val * 0x8000 : val * 0x7fff, true);
+      offset += 2;
+    }
   }
 
   const bytes = new Uint8Array(buffer);
@@ -680,11 +720,15 @@ export async function transcribeAudioBlobToText(
   onProgress?: (msg: string) => void
 ): Promise<string> {
   const token = await getFreshIdToken();
-  const CHUNK_SECONDS = 120;
+  const CHUNK_SECONDS = 60;
+  const OVERLAP_SECONDS = 2;
+  const SILENCE_RMS_THRESHOLD = 0.0018;
 
-  let chunksToSend: Array<{ b64: string; mime: string; label: string }> = [];
+  let chunksToSend: Array<{ b64: string; mime: string; label: string; hasSpeech: boolean }> = [];
+  let decodedOk = false;
+  let skippedSilentChunks = 0;
 
-  // Try decoding and slicing into crisp 120-second 16kHz mono WAV chunks for maximum verbatim accuracy
+  // Decode and slice into crisp anti-aliased 60-second 16kHz mono WAV chunks with 2s overlap
   try {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -692,6 +736,7 @@ export async function transcribeAudioBlobToText(
     const arrayBuf = await blob.arrayBuffer();
     const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
     await ctx.close().catch(() => {});
+    decodedOk = true;
 
     // Downmix to mono Float32Array
     const totalLen = audioBuf.length;
@@ -706,14 +751,22 @@ export async function transcribeAudioBlobToText(
 
     const sr = audioBuf.sampleRate;
     const chunkLen = Math.floor(sr * CHUNK_SECONDS);
+    const overlapLen = Math.floor(sr * OVERLAP_SECONDS);
     const totalChunks = Math.max(1, Math.ceil(totalLen / chunkLen));
+
     for (let i = 0; i < totalChunks; i++) {
-      const start = i * chunkLen;
-      const end = Math.min(totalLen, start + chunkLen);
+      const baseStart = i * chunkLen;
+      const start = Math.max(0, baseStart - (i > 0 ? overlapLen : 0));
+      const end = Math.min(totalLen, baseStart + chunkLen);
+      const { rms, peak } = computeAudioSegmentStats(mono, start, end);
+      if (rms < SILENCE_RMS_THRESHOLD && peak < 0.01) {
+        skippedSilentChunks++;
+        continue;
+      }
       const b64 = encodeFloat32SegmentToWavBase64(mono, sr, start, end, 16000);
       if (b64) {
-        const startMin = Math.floor((start / sr) / 60);
-        const startSec = Math.floor((start / sr) % 60);
+        const startMin = Math.floor((baseStart / sr) / 60);
+        const startSec = Math.floor((baseStart / sr) % 60);
         const endMin = Math.floor((end / sr) / 60);
         const endSec = Math.floor((end / sr) % 60);
         const rangeLabel = `${String(startMin).padStart(2, '0')}:${String(startSec).padStart(2, '0')} - ${String(endMin).padStart(2, '0')}:${String(endSec).padStart(2, '0')}`;
@@ -721,6 +774,7 @@ export async function transcribeAudioBlobToText(
           b64,
           mime: 'audio/wav',
           label: `${meta.fileLabel ? `${meta.fileLabel} · ` : ''}Bölüm ${i + 1}/${totalChunks} (${rangeLabel})`,
+          hasSpeech: rms >= 0.004 || peak >= 0.04,
         });
       }
     }
@@ -733,8 +787,13 @@ export async function transcribeAudioBlobToText(
         b64,
         mime: rawMime,
         label: meta.fileLabel || 'Tam Kayıt',
+        hasSpeech: true,
       },
     ];
+  }
+
+  if (decodedOk && chunksToSend.length === 0 && skippedSilentChunks > 0) {
+    throw new Error('Bu ses kaydı tamamen sessiz veya mikrofon sesi kaydedilmemiş görünüyor.');
   }
 
   const transcriptParts: string[] = [];
@@ -759,7 +818,7 @@ export async function transcribeAudioBlobToText(
         title: meta.title,
         participant_names: meta.participant_names || [],
         chunk_label: ch.label,
-        live_speaker_hints: meta.liveSpeakerHints || '',
+        has_speech: ch.hasSpeech,
       }),
     });
     if (!res.ok) {

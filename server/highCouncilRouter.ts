@@ -21,9 +21,10 @@ const audioAi = new GoogleGenAI({
 });
 
 // Circuit breaker: gemini-3.5-transcribe has a tight Free Tier daily cap (25 req/day).
-// When it returns 429/quota, seamlessly fall back to gemini-3.5-flash-lite multimodal audio.
+// When it returns 429/quota, seamlessly fall back to gemini-3.5-flash-lite / gemini-helium audio.
 let transcribePrimaryDisabledUntil = 0;
 const TRANSCRIBE_COOLDOWN_MS = 30 * 60 * 1000;
+const TRANSCRIBE_DAILY_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 
 function extractInteractionText(interaction: { output_text?: string; steps?: unknown[] }): string {
   if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
@@ -55,6 +56,11 @@ function isRateLimitOrQuotaError(err: unknown): boolean {
   return msg.includes('429') || msg.includes('rate limit') || msg.includes('quota') || msg.includes('resource_exhausted');
 }
 
+function isDailyQuotaError(err: unknown): boolean {
+  const msg = String(err instanceof Error ? err.message : err || '').toLowerCase();
+  return isRateLimitOrQuotaError(err) && (msg.includes('per day') || msg.includes('daily'));
+}
+
 function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return null;
@@ -83,13 +89,23 @@ function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
 async function transcribeAudioWithFallback(
   audio_b64: string,
   mime_type: string,
-  instruction: string
+  instruction: string,
+  options?: { allowHeliumRetry?: boolean; hasSpeech?: boolean }
 ): Promise<string> {
-  const attempts: Array<{ client: GoogleGenAI; model: string; primary: boolean }> = [];
+  const attempts: Array<{
+    client: GoogleGenAI;
+    model: string;
+    primary: boolean;
+    thinkingLow?: boolean;
+  }> = [];
+
   if (Date.now() >= transcribePrimaryDisabledUntil) {
     attempts.push({ client: audioAi, model: 'gemini-3.5-transcribe', primary: true });
   }
   attempts.push({ client: textAi, model: 'gemini-3.5-flash-lite', primary: false });
+  if (options?.allowHeliumRetry) {
+    attempts.push({ client: textAi, model: 'gemini-helium', primary: false, thinkingLow: true });
+  }
 
   let lastErr: unknown = null;
   for (const attempt of attempts) {
@@ -107,14 +123,30 @@ async function transcribeAudioWithFallback(
             text: instruction,
           },
         ],
+        generation_config: attempt.thinkingLow ? { thinking_level: 'low' } : undefined,
         store: false,
       });
-      return extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+      const text = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+      // If flash-lite returned empty/SESSIZ on a chunk that client RMS verified has real speech,
+      // retry once with gemini-helium so no spoken content is ever dropped.
+      if (
+        !attempt.thinkingLow &&
+        options?.allowHeliumRetry &&
+        options?.hasSpeech &&
+        (!text || isNoiseTranscript(text))
+      ) {
+        console.warn(`Audio transcription (${attempt.model}) returned empty on speech chunk; retrying with gemini-helium.`);
+        continue;
+      }
+      return text;
     } catch (err) {
       lastErr = err;
       if (attempt.primary && isRateLimitOrQuotaError(err)) {
-        transcribePrimaryDisabledUntil = Date.now() + TRANSCRIBE_COOLDOWN_MS;
-        console.warn('gemini-3.5-transcribe rate limit hit; switching to gemini-3.5-flash-lite audio fallback for 30m.');
+        const cooldown = isDailyQuotaError(err) ? TRANSCRIBE_DAILY_COOLDOWN_MS : TRANSCRIBE_COOLDOWN_MS;
+        transcribePrimaryDisabledUntil = Date.now() + cooldown;
+        console.warn(
+          `gemini-3.5-transcribe quota hit; disabling primary for ${Math.round(cooldown / 60000)}m and using fallback.`
+        );
         continue;
       }
       console.warn(
@@ -250,47 +282,47 @@ const MEETING_REPORT_SCHEMA = {
     numeric_targets: {
       type: 'array',
       description:
-        'Konuşmada geçen TÜM sayısal hedefler, kotalar, satış/üretim/üye sayıları (ör. "20 çalışma satacağız", "50 yeni üye", bütçe/gelir hedefleri).',
+        'Konuşmada GERÇEKTEN geçen tüm sayısal hedefler, adetler, yüzdeler, bütçe veya süre değerleri. Metinde yoksa boş dizi döndür.',
       items: {
         type: 'object',
         properties: {
-          metric: { type: 'string', description: 'Neyi ölçüyor (ör. Çalışma satışı, yeni üye, video, etkinlik).' },
-          target_value: { type: 'string', description: 'Tam sayı/hedef değer (ör. 20 adet, 15.000 TL, %30).' },
-          owner: { type: 'string', description: 'Varsa sorumlu kişi veya birim; yoksa "Genel / Ekip".' },
+          metric: { type: 'string', description: 'Konuşmada geçen ölçüt veya konu adı.' },
+          target_value: { type: 'string', description: 'Konuşmada geçen tam sayısal değer ve birimi.' },
+          owner: { type: 'string', description: 'Varsa sorumlu kişi veya birim; yoksa boş bırak.' },
           timeframe: { type: 'string', description: 'Varsa süre/dönem; yoksa boş bırak.' },
-          context: { type: 'string', description: 'Konuşmadaki kısa bağlam veya açıklama.' },
+          context: { type: 'string', description: 'Konuşmada bu sayının geçtiği gerçek bağlam.' },
         },
         required: ['metric', 'target_value', 'owner', 'timeframe', 'context'],
       },
     },
     goals: {
       type: 'array',
-      description: 'Toplantıda geçen en ufak dahil TÜM hedefler (büyük-küçük, kısa/uzun vadeli).',
+      description: 'Konuşmada GERÇEKTEN dile getirilen tüm büyük veya küçük hedefler. Metinde yoksa boş dizi döndür.',
       items: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Hedef başlığı.' },
-          detail: { type: 'string', description: 'Hedef açıklaması, sayısal/nitel kapsamı.' },
-          target_date: { type: 'string', description: 'Varsa hedef tarih veya dönem; yoksa boş bırak.' },
-          owner: { type: 'string', description: 'Varsa sorumlu kişi veya birim; yoksa boş bırak.' },
+          title: { type: 'string', description: 'Kısa ve net hedef başlığı.' },
+          detail: { type: 'string', description: 'Konuşmada geçen hedef açıklaması.' },
+          target_date: { type: 'string', description: 'Varsa konuşmada geçen hedef tarih/dönem; yoksa boş bırak.' },
+          owner: { type: 'string', description: 'Varsa konuşmada adı geçen sorumlu; yoksa boş bırak.' },
         },
         required: ['title', 'detail', 'target_date', 'owner'],
       },
     },
     todos: {
       type: 'array',
-      description: 'Yapılacaklar listesi ("yapalım", "hazırlayalım", "bakılacak", "ayarlayacağız" dahil en ufak aksiyonlar).',
+      description: 'Konuşmada GERÇEKTEN geçen tüm yapılacak işler ve aksiyon maddeleri. Metinde yoksa boş dizi döndür.',
       items: {
         type: 'object',
         properties: {
-          item: { type: 'string', description: 'Yapılacak iş.' },
+          item: { type: 'string', description: 'Yapılacak somut iş.' },
           priority: {
             type: 'string',
             enum: ['Yüksek', 'Orta', 'Düşük'],
             description: 'Öncelik düzeyi.',
           },
-          due_date: { type: 'string', description: 'Varsa tarih; yoksa boş bırak.' },
-          owner: { type: 'string', description: 'Varsa ilgili kişi veya birim; yoksa boş bırak.' },
+          due_date: { type: 'string', description: 'Varsa konuşmada geçen tarih; yoksa boş bırak.' },
+          owner: { type: 'string', description: 'Varsa konuşmada geçen ilgili kişi/birim; yoksa boş bırak.' },
         },
         required: ['item', 'priority', 'due_date', 'owner'],
       },
@@ -298,25 +330,25 @@ const MEETING_REPORT_SCHEMA = {
     assigned_tasks: {
       type: 'array',
       description:
-        'Belirli kişilere veya birimlere verilen/üstlenilen TÜM görevler ("sen şunu yap", "ben bunu yapacağım", "X bunu halletsin" dahil).',
+        'Konuşmada belirli kişilere veya birimlere gerçekten verilen ya da kişilerin kendilerinin üstlendiği tüm görevler. Metinde yoksa boş dizi döndür.',
       items: {
         type: 'object',
         properties: {
-          assignee: { type: 'string', description: 'Görevin verildiği veya üstlenen kişi/birim adı.' },
-          task: { type: 'string', description: 'Verilen/üstlenilen görev (sayısal detay varsa dahil et).' },
-          due_date: { type: 'string', description: 'Varsa son tarih; yoksa boş bırak.' },
-          note: { type: 'string', description: 'Varsa ek açıklama veya konuşmadaki bağlam; yoksa boş bırak.' },
+          assignee: { type: 'string', description: 'Görevi alan veya üstlenen gerçek kişi/birim adı.' },
+          task: { type: 'string', description: 'Konuşmada verilen veya üstlenilen görev detayı.' },
+          due_date: { type: 'string', description: 'Varsa konuşmada geçen son tarih; yoksa boş bırak.' },
+          note: { type: 'string', description: 'Varsa konuşmadaki ek not veya koşul; yoksa boş bırak.' },
         },
         required: ['assignee', 'task', 'due_date', 'note'],
       },
     },
     deadlines_and_followups: {
       type: 'array',
-      description: 'Konuşmada geçen tarihler, terminler, toplantı/kontrol günleri ve takip planı.',
+      description: 'Konuşmada GERÇEKTEN geçen tarihler, günler, terminler veya takip buluşmaları. Metinde yoksa boş dizi döndür.',
       items: {
         type: 'object',
         properties: {
-          date_or_period: { type: 'string', description: 'Tarih, gün veya dönem (ör. Haftaya Cuma, Ocak sonu).' },
+          date_or_period: { type: 'string', description: 'Konuşmada geçen tarih, gün veya zaman ifadesi.' },
           event: { type: 'string', description: 'O tarihte yapılacak iş/teslim/kontrol.' },
           responsible: { type: 'string', description: 'Varsa sorumlu kişi veya birim; yoksa boş bırak.' },
         },
@@ -326,7 +358,7 @@ const MEETING_REPORT_SCHEMA = {
     open_questions: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Sonraki toplantıya bırakılan, kararsız kalan veya netleştirilmesi gereken açık konular.',
+      description: 'Konuşmada kararsız kalan, sonraki görüşmeye bırakılan veya netleştirilecek gerçek konular. Metinde yoksa boş dizi döndür.',
     },
   },
   required: [
@@ -1245,9 +1277,10 @@ function isNoiseTranscript(raw: string): boolean {
   const clean = raw.trim().toLowerCase();
   if (!clean || clean.length < 2) return true;
   if (/^[\s.,!?…\-_[\]()]+$/.test(clean)) return true;
+  const stripped = clean.replace(/[\[\]().,!?:"'“”]/g, '').trim();
   if (
-    /^(sessizlik|gürültü|arka plan gürültüsü|nefes|öksürük|müzik|blank audio|silence|noise|inaudible|bos|boş)$/i.test(
-      clean.replace(/[\[\]().,!?]/g, '').trim()
+    /^(sessizlik|sessiz|konuşma yok|konusma yok|gürültü|arka plan gürültüsü|nefes|öksürük|müzik|blank audio|silence|noise|inaudible|bos|boş|yok)$/i.test(
+      stripped
     )
   ) {
     return true;
@@ -1328,16 +1361,16 @@ export function registerHighCouncilRoutes(
     }
   });
 
-  // 2b) Full recording audio chunk -> strict verbatim Turkish transcription
+  // 2b) Full recording audio chunk -> clean, zero-hallucination verbatim Turkish transcription
   app.post('/api/high-council/transcribe-recording', verifyFirebaseBearer, async (req: VerifiedRequest, res: Response) => {
     try {
-      const { audio_b64, mime_type, title, participant_names, chunk_label, live_speaker_hints } = req.body as {
+      const { audio_b64, mime_type, title, participant_names, chunk_label, has_speech } = req.body as {
         audio_b64?: string;
         mime_type?: string;
         title?: string;
         participant_names?: string[];
         chunk_label?: string;
-        live_speaker_hints?: string;
+        has_speech?: boolean;
       };
       if (!audio_b64 || typeof audio_b64 !== 'string' || audio_b64.length < 300) {
         res.status(400).json({ error: 'Geçerli ses kaydı verisi gönderilmedi.' });
@@ -1349,32 +1382,31 @@ export function registerHighCouncilRoutes(
       }
       const cleanMime = String(mime_type || 'audio/wav').split(';')[0].trim() || 'audio/wav';
       const participants = Array.isArray(participant_names) ? participant_names.filter(Boolean).slice(0, 30) : [];
-      const safeSpeakerHints = String(live_speaker_hints || '').trim().slice(0, 4000);
+
+      // Deliberately NO fake example phrases and NO noisy live STT hints in the audio prompt,
+      // because weak/fast models echo prompt examples instead of transcribing the real audio.
       const instruction = [
-        'Bu ses kaydı bir Yüksek Konsey toplantısının kaydıdır.',
+        'Bu ses kaydındaki TÜM Türkçe konuşmaları başından sonuna kadar, DUYDUĞUN ŞEKLİYLE kelimesi kelimesine yazıya dök.',
+        ...(title ? [`Toplantı başlığı (yalnızca bağlam): ${title}`] : []),
         ...(chunk_label ? [`Bölüm: ${chunk_label}`] : []),
-        ...(title ? [`Toplantı: ${title}`] : []),
-        ...(participants.length > 0 ? [`Katılımcı isimleri (konuşmacı eşleştirme ve doğru yazım için): ${participants.join(', ')}`] : []),
-        ...(safeSpeakerHints
-          ? [
-              '',
-              'Canlı toplantı sırasında kaydedilen konuşmacı örnekleri (sesin sahibini eşleştirmek için yardımcı ipucu; eksik yerleri uydurma, sesten duyduğunu birebir yaz):',
-              safeSpeakerHints,
-            ]
+        ...(participants.length > 0
+          ? [`Katılımcı isimleri (yalnızca isimlerin doğru yazımı için): ${participants.join(', ')}`]
           : []),
         '',
-        'Bu ses kaydındaki TÜM Türkçe konuşmaları KELİMESİ KELİMESİNE, söylendiği şekliyle AYNEN yazıya dök:',
-        '- Hiçbir cümleyi özetleme, kısaltma, atlama veya yeniden ifade etme.',
-        '- Her konuşmacı değiştiğinde mutlaka yeni satıra geç ve satır başına konuşan kişinin adını "Ad Soyad: ..." formatında yaz.',
-        '- İsim ses kaydından veya ipuçlarından belli oluyorsa tam katılımcı adını yaz; hiç ayırt edilemiyorsa "Konuşmacı 1:", "Konuşmacı 2:" şeklinde tutarlı etiket kullan.',
-        '- Sayıları, adetleri (ör. "20 çalışma satacağız"), tarihleri, bütçeleri, kişi/kurul/birim adlarını ve verilen en küçük görevleri eksiksiz ve birebir yaz.',
-        '- Duyulmayan veya olmayan hiçbir kelimeyi uydurma.',
-        '- Sadece sessizlik veya gürültü varsa boş döndür.',
+        'KESİN KURALLAR:',
+        '- Yalnızca bu ses kaydında GERÇEKTEN duyduğun kelimeleri yaz. Hiçbir cümleyi özetleme, atlama veya uydurma.',
+        '- Konuşmacı değiştiğinde yeni satıra geç. İsim ses kaydından gerçekten anlaşılıyorsa "Ad Soyad: ..." yaz; ayırt edilemiyorsa "Konuşmacı 1:", "Konuşmacı 2:" etiketlerini tutarlı kullan. Listede olmayan veya seste geçmeyen isim uydurma.',
+        '- Sayıları, tarihleri, tutarları, süreleri, konu başlıklarını ve kişi/birim adlarını duyduğun hâliyle eksiksiz yaz.',
+        '- Bu kayıtta hiç konuşma yoksa yalnızca SESSIZ yaz.',
+        '- Giriş cümlesi, yorum veya açıklama ekleme; doğrudan konuşma metnini döndür.',
       ].join('\n');
 
       let rawText = '';
       try {
-        rawText = await transcribeAudioWithFallback(audio_b64, cleanMime, instruction);
+        rawText = await transcribeAudioWithFallback(audio_b64, cleanMime, instruction, {
+          allowHeliumRetry: true,
+          hasSpeech: has_speech !== false,
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Ses kaydı metne çevrilemedi.';
         console.error('transcribe-recording failed:', msg);
@@ -1424,25 +1456,31 @@ export function registerHighCouncilRoutes(
         `Tarih: ${meeting?.started_at || '-'}`,
         ...(participants ? [`Katılımcılar: ${participants}`] : []),
         '',
-        'Aşağıdaki toplantı konuşma dökümünü dikkatlice incele ve eksiksiz, resmi, düzenli bir Türkçe toplantı raporu çıkar.',
+        'Aşağıdaki konuşma dökümünü başından sonuna satır satır oku. YALNIZCA dökümde gerçekten geçen bilgileri kullanarak kapsamlı, düzenli ve sadık bir Türkçe toplantı raporu çıkar.',
         '',
         'KONUŞMA DÖKÜMÜ:',
-        cleanTranscript.slice(0, 60000),
+        cleanTranscript.slice(0, 90000),
       ].join('\n');
 
       const systemInstruction = [
-        'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey resmi toplantı raportörüsün.',
-        'Amacın konuşma dökümündeki HİÇBİR detayı kaçırmadan son derece kapsamlı, başlık başlık düzenlenmiş, kurumsal bir Türkçe toplantı raporu çıkarmaktır.',
+        'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey toplantı raportörüsün.',
+        'Görevin aşağıdaki konuşma dökümünü İLK SATIRDAN SON SATIRA kadar okuyup toplantıda GERÇEKTEN konuşulan her konuyu, kararı, hedefi, sayıyı, yapılacak işi ve görev dağılımını eksiksiz aktarmaktır.',
         '',
-        'DİKKATLİ TARAMA KURALLARI:',
-        '- En ufak hedefi bile yakala (ör. "20 tane çalışma satacağız", "20 tane şey satacağız", "bir video çekelim", "hesapları büyütelim").',
-        '- Tüm sayısal hedefleri, adetleri, yüzdeleri, bütçe/fiyat/satış kotalarını mutlaka numeric_targets listesine ayrı ayrı ekle.',
-        '- Tüm kişisel taahhüt ve görev dağılımlarını mutlaka assigned_tasks listesine ekle: "ben şunu yapacağım", "sen şunu yapacaksın", "ona verelim", "Ayşe ilgilenecek", "Mehmet halletsin" gibi gündelik ifadelerin tamamını görev olarak yakala.',
-        '- Tüm yapılacak işleri (büyük-küçük) todos listesine ekle.',
-        '- Konuşmada geçen farklı gündem konularını topic_summaries altında ayrı ayrı konu başlıklarına böl ve önemli noktalarını yaz.',
-        '- Geçen her tarih/gün/dönem ifadesini (ör. "haftaya", "ay sonu", "Cuma") deadlines_and_followups bölümüne ekle.',
-        '- Kararları key_decisions, netleşmeyen konuları open_questions bölümüne yaz.',
-        'KESİN KURAL: Metinde hiç geçmeyen bir isim, sayı veya tarih uydurma. Konuşmada hiç geçmeyen bölüm olursa boş dizi döndür.',
+        'SADAKAT VE DOĞRULUK KURALLARI:',
+        '- YALNIZCA dökümde açıkça yer alan konular, kararlar, sayılar, hedefler, tarihler ve görevleri yaz.',
+        '- Dökümde GEÇMEYEN hiçbir isim, sayı, hedef, görev veya tarih uydurma. İlgili bölümde bilgi yoksa boş dizi döndür.',
+        '- Bölümler arası tekrar eden kesik/çakışan cümleler varsa tekil ve doğru hâliyle birleştir.',
+        '',
+        'BÖLÜM KURALLARI:',
+        '- executive_summary: Toplantıda gerçekten ne konuşulduğu ve hangi sonuca varıldığına dair net, somut Türkçe özet.',
+        '- topic_summaries: Toplantıda geçen HER farklı gündem konusunu kronolojik sırayla ayrı bir başlık altına böl. Her konu için summary ve o konuda geçen gerçek ayrıntıları/fikirleri/soruları içeren key_points maddelerini yaz. Konuları tek başlıkta eritme.',
+        '- key_decisions: Alınan veya üzerinde anlaşılan tüm somut kararları madde madde yaz.',
+        '- numeric_targets: Metinde geçen tüm sayısal hedefleri, adetleri, yüzdeleri, tutarları veya ölçülebilir kotaları bağlamıyla birlikte ayrı ayrı ekle.',
+        '- goals: Toplantıda dile getirilen büyük-küçük tüm hedefleri, amaçları ve beklentileri ekle.',
+        '- todos: Metinde geçen tüm yapılacak işleri, hazırlık ve takip adımlarını öncelik sırasıyla ekle.',
+        '- assigned_tasks: Bir kişinin kendisinin üstlendiği veya başka birine verilen tüm görevleri sorumlu kişi adıyla birlikte ekle.',
+        '- deadlines_and_followups: Metinde geçen tüm tarih, gün, hafta, ay veya sonraki kontrol/toplantı ifadelerini ekle.',
+        '- open_questions: Kararsız kalan, cevap bekleyen veya sonraki toplantıya bırakılan gerçek konuları yaz.',
       ].join('\n');
 
       let parsedRaw: Record<string, unknown> | null = null;
@@ -1665,8 +1703,8 @@ export function registerHighCouncilRoutes(
         '',
         'KURALLAR:',
         '- Kullanıcının talimatı dışındaki doğru cümleleri ASLA silme veya özetleme; tam konuşma dökümünü koru.',
-        '- Ses kaydında duyulan yanlış yazılmış kelimeleri, sayıları, tarihleri, adetleri (ör. "20 çalışma satacağız"), kişi/birim adlarını ve eksik cümleleri düzelt/ekle.',
-        '- Konuşmacı değiştiğinde satır başına "Ad Soyad: ..." formatını koru; kullanıcı isim düzeltmesi isterse veya sesten doğru kişi anlaşılıyorsa konuşmacı etiketini düzelt.',
+        '- Ses kaydında duyulan yanlış yazılmış kelimeleri, sayıları, tarihleri, kişi/birim adlarını ve eksik cümleleri düzelt/ekle.',
+        '- Konuşmacı değiştiğinde satır başına "Ad Soyad: ..." formatını koru; isim ayırt edilemiyorsa "Konuşmacı 1:", "Konuşmacı 2:" kullan. Seste geçmeyen veya listede olmayan isim uydurma.',
         '- Sesten veya metinden doğrulanamayan hiçbir bilgi uydurma (yalnızca kullanıcının açıkça eklemeni istediği notları ekle).',
         '',
         'YANIT FORMATI (Bu iki etiketi AYNEN kullan, başka giriş/kapanış yazma):',
@@ -1701,19 +1739,35 @@ export function registerHighCouncilRoutes(
         }
         multimodalInput.push({ type: 'text', text: textPrompt });
 
-        try {
-          const interaction = await textAi.interactions.create({
-            model: 'gemini-3.5-flash-lite',
-            input: multimodalInput as never,
-            system_instruction: systemInstruction,
-            store: false,
-          });
-          rawReply = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Ses kaydı dinlenirken hata oluştu.';
-          console.error('revise-transcript-with-audio (audio step) failed:', msg);
-          res.status(isRateLimitOrQuotaError(err) ? 429 : 502).json({
-            error: isRateLimitOrQuotaError(err)
+        let lastAudioErr: unknown = null;
+        for (const model of ['gemini-3.5-flash-lite', 'gemini-helium']) {
+          try {
+            const interaction = await textAi.interactions.create({
+              model,
+              input: multimodalInput as never,
+              system_instruction: systemInstruction,
+              generation_config: model === 'gemini-helium' ? { thinking_level: 'low' } : undefined,
+              store: false,
+            });
+            const reply = extractInteractionText(interaction as { output_text?: string; steps?: unknown[] });
+            if (reply.trim() && !isNoiseTranscript(reply)) {
+              rawReply = reply;
+              lastAudioErr = null;
+              break;
+            }
+            console.warn(`revise-transcript-with-audio (${model}) returned empty; trying next model.`);
+          } catch (err) {
+            lastAudioErr = err;
+            console.warn(
+              `revise-transcript-with-audio (${model}) failed:`,
+              err instanceof Error ? err.message.slice(0, 200) : err
+            );
+          }
+        }
+        if (!rawReply.trim()) {
+          const msg = lastAudioErr instanceof Error ? lastAudioErr.message : 'Ses kaydı dinlenirken hata oluştu.';
+          res.status(isRateLimitOrQuotaError(lastAudioErr) ? 429 : 502).json({
+            error: isRateLimitOrQuotaError(lastAudioErr)
               ? 'Yapay zeka kotası geçici olarak doldu. Lütfen biraz sonra tekrar deneyin.'
               : `Ses kaydı analiz hatası: ${msg.slice(0, 220)}`,
           });
@@ -1813,7 +1867,7 @@ export function registerHighCouncilRoutes(
         const reportSys = [
           'Sen THE WITCHES COMMUNITY PORTAL Yüksek Konsey resmi toplantı raportörüsün.',
           'Güncellenen konuşma metnini ve kullanıcının talimatını dikkate alarak toplantı raporunu aynı JSON şemasıyla güncelle.',
-          '- En ufak hedefi, sayısal kotayı (ör. "20 çalışma satacağız"), "ben/sen yapacağım" görevlerini ve tarihleri eksiksiz koru/ekle.',
+          '- Yalnızca metinde ve/veya kullanıcının talimatında gerçekten geçen hedefleri, sayısal değerleri, görevleri, kararları ve tarihleri yaz; hiçbir şeyi uydurma.',
           '- Talimatla ilgisi olmayan doğru mevcut maddeleri silme.',
           '- Tüm çıktı resmi, açık ve düzenli Türkçe olsun.',
         ].join('\n');

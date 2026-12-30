@@ -2432,7 +2432,7 @@ export default function HighCouncilRoomView({
               [mt.id]: e.target.value,
             }))
           }
-          placeholder="Örn: '02:15 civarındaki satış sayısını ses kaydından tekrar dinleyip düzelt', 'Ahmet diye yazılan kişi aslında Mehmet', 'Eksik kalan görev dağılımını sesten ekle'..."
+          placeholder="Örn: '02:15 civarındaki cümleyi ses kaydından tekrar dinleyip düzelt', 'Yanlış yazılan konuşmacı ismini düzelt', 'Eksik kalan görev veya kararları sesten ekle'..."
           className="w-full resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/65 focus:border-[#C4C9D4] focus:outline-none"
         />
 
@@ -3451,7 +3451,7 @@ export default function HighCouncilRoomView({
                                           [mt.id]: e.target.value,
                                         }))
                                       }
-                                      placeholder="Eksik bir hedef, görev, sayı veya düzeltme varsa yazın (ör: '20 çalışma satış hedefini ekle', 'Ayşe ve Mehmet'in görevlerini ayır')..."
+                                      placeholder="Eksik bir hedef, görev, karar, sayı veya düzeltme varsa yazın (ör: 'Eksik kalan hedefleri dökümden ekle', 'Kişilere verilen görevleri ayır')..."
                                       className="w-full resize-y rounded-lg border border-[#C4C9D4]/25 bg-[#070609] px-3 py-2 text-xs text-[#EAECEF] placeholder-[#9A9FA8]/65 focus:border-[#C4C9D4] focus:outline-none"
                                     />
                                     <div className="flex flex-wrap items-center justify-between gap-2">
